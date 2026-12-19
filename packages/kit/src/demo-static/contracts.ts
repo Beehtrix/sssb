@@ -356,8 +356,8 @@ export interface DemoWorld {
     /** Cross-tenant queued/running/completed counts — the Actors tab's world strip. */
     jobCounts: { queued: number; running: number; completed: number }
     /** Twin of POST /api/jobs + the fake executor: honours the 'jobs-held' knob and, unheld, runs the first
-     *  attempt at once (`jobOutcome`, `jobRetry`), emitting the same terminal webhook + notification the server
-     *  emits. */
+     *  attempt at once (`jobOutcome`, `jobRetry`), emitting what the server emits: the job.status_changed webhook at
+     *  each hop (into running, and to the end) and the notification at the end. */
     startJob: (kind: string) => void
     /** Stable factories for the two actor-driver shapes; scope comes from the app's actor registry. */
     serviceDriver: (scope: DemoServiceScope, log: ActorLog) => ServiceDriver

@@ -114,7 +114,7 @@ describe('demo job retries', () => {
             expect.objectContaining({ status: 'queued', message: 'attempt 2 of 3, after: boom' }),
         ])
         expect(notified()).toEqual([])
-        expect(webhookStatuses()).toEqual(['failed'])
+        expect(webhookStatuses()).toEqual(['running', 'failed'])
 
         act(() => world.current.runPendingJobs())
         expect(rows('flaky-dockets')[1]).toMatchObject({ status: 'queued' })
@@ -126,7 +126,7 @@ describe('demo job retries', () => {
         expect(rows('flaky-dockets').map((job) => job.status)).toEqual(['failed', 'completed'])
         expect(rows('flaky-dockets')[1]!.runAfterMs).toBeNull()
         expect(notified()).toEqual([{ jobId: second!.id, jobKind: 'flaky-dockets', status: 'completed', attempts: 2 }])
-        expect(webhookStatuses()).toEqual(['failed', 'completed'])
+        expect(webhookStatuses()).toEqual(['running', 'failed', 'running', 'completed'])
     })
 
     it('fails every attempt: three rows, one notification at the end with attempts 3', async () => {

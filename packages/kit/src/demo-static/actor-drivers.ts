@@ -36,6 +36,9 @@ interface DemoDriverDeps {
      *  in for does: the service actor's, the job.status_changed webhook; the builder's, the webhook and the admin
      *  notification. */
     onCompleted: (job: DemoJob) => void
+    /** What the world emits as a job this driver moves to `running` gets there: the job.status_changed webhook the
+     *  server's recordJobStatus emits for that hop too. */
+    onRunning: (job: DemoJob) => void
 }
 
 /** The one team a service actor is scoped to — the twin of its minted token's tenant/org claims. */
@@ -45,7 +48,7 @@ export interface DemoServiceScope {
 }
 
 export function createDemoServiceDriver(
-    { jobsRef, setJobs, log, onCompleted }: DemoDriverDeps,
+    { jobsRef, setJobs, log, onCompleted, onRunning }: DemoDriverDeps,
     scope: DemoServiceScope,
 ): ServiceDriver {
     return {
@@ -71,6 +74,7 @@ export function createDemoServiceDriver(
             const job = jobsRef.current.find((j) => j.id === jobId)
             if (!job) return 'gone'
             if (job.status !== 'queued') return 'conflict'
+            onRunning(job)
             const at = new Date().toISOString()
             setJobs((prev) =>
                 prev.map((j) =>
@@ -112,7 +116,7 @@ export function createDemoServiceDriver(
 }
 
 export function createDemoBuilderDriver(
-    { jobsRef, setJobs, log, onCompleted }: DemoDriverDeps,
+    { jobsRef, setJobs, log, onCompleted, onRunning }: DemoDriverDeps,
     /** Teams already served by a dedicated service actor (@sssb/app-config/jobs' serviceManagedOrgSlugs) —
      *  excluded so the two actors' job pools stay disjoint, exactly like listPendingBuilds. */
     serviceManagedOrgSlugs: readonly string[],
@@ -150,6 +154,8 @@ export function createDemoBuilderDriver(
             // terminal (idempotent) job — mirror that call shape unconditionally too.
             log({ line: 'POST /api/simulator/actors/artifact → 200 (in-memory, no file)' })
             if (job.status === 'completed') return 'idempotent'
+            // A still-queued job walks through running first, and that hop emits as the server's does.
+            if (job.status === 'queued') onRunning(job)
             const now = Date.now()
             setJobs((prev) =>
                 prev.map((j) => {

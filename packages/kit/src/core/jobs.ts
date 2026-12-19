@@ -1,23 +1,12 @@
 import * as jobsSeam from '@sssb/app-config/jobs'
 import { appJobKinds, type AppJobKind } from '@sssb/app-config/jobs'
+import { JOB_STATUSES, type JobStatus } from './job-status'
 import { parseScheduleSpec, type ScheduleSpec } from './schedules'
-import { defineStateMachine } from './state-machine'
 import { backoffDelayMs } from './webhook-events'
 
-export const JOB_STATUSES = ['queued', 'running', 'completed', 'failed'] as const
-export type JobStatus = (typeof JOB_STATUSES)[number]
-
-/**
- * The job lifecycle. No queued -> completed shortcut on purpose: even an instant fake records the
- * full story (queued -> running -> completed), so the timeline reads identically whether the work
- * ran in-process (fake) or on CodeBuild (real). Both terminal states have no outgoing transitions.
- */
-export const jobStatusMachine = defineStateMachine<JobStatus>({
-    queued: ['running', 'failed'],
-    running: ['completed', 'failed'],
-    completed: [],
-    failed: [],
-})
+// The statuses, their machine and the hops that fire `job.status_changed` live in ./job-status.ts, which imports no seam
+// module, so the static demo can read them; they are this module's too.
+export { JOB_STATUS_CHANGED_STATUSES, JOB_STATUSES, type JobStatus, jobStatusMachine } from './job-status'
 
 // The FRAMEWORK's own job kinds. digest-email: the scheduled-work worked example — a
 // scheduler (packages/kit/src/db/schedules.ts) spawns it through this same jobs machinery, and its handler composes

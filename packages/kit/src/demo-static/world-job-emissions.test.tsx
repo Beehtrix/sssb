@@ -5,12 +5,14 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it } from 'vitest'
 import enFramework from '../i18n/messages/en.json'
 import { mergeMessages } from '../i18n/messages'
+import { JOB_STATUS_CHANGED_STATUSES } from '../core/job-status'
 import { useDemoWorld } from './world'
 
 /**
- * A job's terminal hop emits what the server emits, for the JOB's org, whoever is looking: the `job.status_changed`
- * webhook to that org's endpoints from every path, and the notification to its admins from every path but the
- * service actor's (its server route calls recordJobStatus alone).
+ * A job's hops emit what the server emits, for the JOB's org, whoever is looking: the `job.status_changed` webhook to
+ * that org's endpoints at every hop the server's recordJobStatus emits for (`JOB_STATUS_CHANGED_STATUSES`, the one list
+ * both read: into `running`, and to the end), from every path; and the notification to its admins at the end, from
+ * every path but the service actor's (its server route calls recordJobStatus alone).
  */
 
 type World = ReturnType<typeof useDemoWorld>
@@ -58,21 +60,36 @@ async function heldDepotJob() {
     const job = world.current.jobs[0]!
     expect(job).toMatchObject({ orgSlug: 'depot', status: 'queued' })
     const endpointOf = (org: string) => world.current.endpoints.find((e) => e.orgSlug === org)!.id
-    const deliveredTo = () => world.current.deliveries.map((d) => d.endpointId)
+    const deliveredTo = () => [...new Set(world.current.deliveries.map((d) => d.endpointId))]
+    /** The statuses the job's webhooks carried, in the order they were emitted (the list is newest first). */
+    const emitted = () =>
+        world.current.deliveries
+            .filter((d) => (d.payload as { jobId: string }).jobId === job.id)
+            .map((d) => (d.payload as { status: string }).status)
+            .reverse()
+    /** The hops the job's timeline records that the server emits for: what `emitted` must be. */
+    const hops = () =>
+        world.current.jobs
+            .find((j) => j.id === job.id)!
+            .timeline.slice(1)
+            .map((entry) => entry.status)
+            .filter((status) => (JOB_STATUS_CHANGED_STATUSES as readonly string[]).includes(status))
     const jobNotices = () => world.current.notifications.filter((n) => n.kind === 'job.completed').length
-    return { world, job, endpointOf, deliveredTo, jobNotices }
+    return { world, job, endpointOf, deliveredTo, jobNotices, emitted, hops }
 }
 
-describe('demo job terminal hop', () => {
+describe('demo job hops', () => {
     it("delivers a held job's webhook to the job's org, even when run from another org", async () => {
-        const { world, endpointOf, deliveredTo } = await heldDepotJob()
+        const { world, endpointOf, deliveredTo, emitted, hops } = await heldDepotJob()
         act(() => world.current.setActiveOrgSlug('annex'))
         act(() => world.current.runPendingJobs())
         expect(deliveredTo()).toEqual([endpointOf('depot')])
+        expect(emitted()).toEqual(['running', 'completed'])
+        expect(emitted()).toEqual(hops())
     })
 
     it('emits the webhook, and notifies no one, when a service actor completes the job (as its route does)', async () => {
-        const { world, job, endpointOf, deliveredTo, jobNotices } = await heldDepotJob()
+        const { world, job, endpointOf, deliveredTo, jobNotices, emitted, hops } = await heldDepotJob()
         const before = jobNotices()
         const driver = world.current.serviceDriver({ tenantSlug: 'harbor', orgSlug: 'depot' }, () => {})
         await act(async () => {
@@ -82,11 +99,13 @@ describe('demo job terminal hop', () => {
             expect(await driver.complete(job.id)).toBe('applied')
         })
         expect(deliveredTo()).toEqual([endpointOf('depot')])
+        expect(emitted()).toEqual(['running', 'completed'])
+        expect(emitted()).toEqual(hops())
         expect(jobNotices()).toBe(before)
     })
 
     it('emits them when the builder completes the job', async () => {
-        const { world, endpointOf, deliveredTo, jobNotices } = await heldDepotJob()
+        const { world, endpointOf, deliveredTo, jobNotices, emitted, hops } = await heldDepotJob()
         const before = jobNotices()
         const driver = world.current.builderDriver([], () => {})
         const [build] = await driver.listBuilds()
@@ -94,6 +113,9 @@ describe('demo job terminal hop', () => {
             expect(await driver.deliver(build!)).toBe('applied')
         })
         expect(deliveredTo()).toEqual([endpointOf('depot')])
+        // The builder's one completion walks a queued job through running, and each hop emits.
+        expect(emitted()).toEqual(['running', 'completed'])
+        expect(emitted()).toEqual(hops())
         expect(jobNotices()).toBeGreaterThan(before)
     })
 })

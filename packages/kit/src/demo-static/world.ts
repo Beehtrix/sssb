@@ -49,6 +49,7 @@ import {
     parseInboundRecipient,
 } from '../core/inbound-email'
 import { declaredPorts } from '../core/app-ports'
+import { JOB_STATUS_CHANGED_STATUSES, type JobStatus } from '../core/job-status'
 import { DEFAULT_LOCALE, isLocale } from '../core/locale'
 import {
     type NotificationKind,
@@ -863,15 +864,16 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     }
 
     /**
-     * The webhook half of a job's terminal hop, the twin of what the server's recordJobStatus emits: the
-     * job.status_changed webhook to the JOB's org (not the viewer's); an org-less job emits none. A service actor's
-     * completion takes only this half, as its server route calls recordJobStatus alone.
+     * What the server's recordJobStatus emits at a job's hop: the job.status_changed webhook to the JOB's org (not the
+     * viewer's), at every hop `JOB_STATUS_CHANGED_STATUSES` names (into `running`, and to the end); an org-less job
+     * emits none. A job's end calls it as the webhook half of its terminal hop; a service actor's completion takes only
+     * this half, as its server route calls recordJobStatus alone.
      */
     function emitJobWebhook(
         job: { id: string; kind: string; tenantSlug: string; orgSlug: string | null },
-        status: 'completed' | 'failed' = 'completed',
+        status: JobStatus = 'completed',
     ) {
-        if (job.orgSlug === null) return
+        if (job.orgSlug === null || !JOB_STATUS_CHANGED_STATUSES.includes(status)) return
         enqueueWebhookFor({ tenantSlug: job.tenantSlug, orgSlug: job.orgSlug }, 'job.status_changed', {
             jobId: job.id,
             jobKind: job.kind,
@@ -957,7 +959,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     /**
      * One attempt of a job, the twin of the in-process runner's (../jobs/run-in-process.ts) plus what
      * recordJobStatus arms (../db/jobs.ts). `jobOutcome` says how it ends: completed, or failed with its error.
-     * The timeline gets running at `startMs` and the end 200 ms later. A completion takes the whole terminal hop.
+     * The timeline gets running at `startMs` and the end 200 ms later; the hop into running emits its webhook first,
+     * as recordJobStatus does. A completion takes the whole terminal hop.
      * A failure takes the webhook; when the kind's `jobRetry` has attempts left it also builds the next attempt, a
      * new queued row (`retryOf` the first attempt's id) that waits until world-now plus the kind's delay, and
      * notifies no one; with none left it notifies as the server does. Returns the row as it ended and the armed
@@ -966,6 +969,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
      */
     function runAttempt(job: DemoJob, startMs: number, worldNowMs: number): { ran: DemoJob; retry: DemoJob | null } {
         const attempt = job.attempt ?? 1
+        // The hop into running, which the server's recordJobStatus emits for too, before the attempt's end.
+        emitJobWebhook(job, 'running')
         const outcome = jobOutcome?.({ kind: job.kind, attempt })
         const running = { status: 'running', at: new Date(startMs).toISOString() }
         const endedAt = new Date(startMs + 200).toISOString()
@@ -1050,8 +1055,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
      * Twin of POST /api/jobs + fakeJobs.start: when the 'jobs-held' knob is on the job stays 'queued'
      * for a later Run-pending step; otherwise its first attempt runs at once (runAttempt), with the full
      * queued → running → completed (or failed) story a few hundred ms apart, exactly like the fake adapter,
-     * and emits what the terminal path emits server-side — the job.status_changed webhook recordJobStatus
-     * sends, and the org-admin notification notifyJobTerminal sends.
+     * and emits what the server emits — the job.status_changed webhook recordJobStatus sends at each hop, and
+     * the org-admin notification notifyJobTerminal sends at the end.
      * DEGRADE: no downloadUrl — the static shell has no server to serve result bytes (physics forbid).
      */
     function startJob(kind: string) {
@@ -1173,6 +1178,15 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                 continue
             }
             const jobId = crypto.randomUUID()
+            // The digest's two hops, each emitted as the server's recordJobStatus emits them.
+            const digestJob = {
+                id: jobId,
+                kind: 'digest-email',
+                tenantSlug: schedule.tenantSlug,
+                orgSlug: schedule.orgSlug,
+            }
+            emitJobWebhook(digestJob, 'running')
+            emitJobWebhook(digestJob, 'completed')
             newJobs.push({
                 id: jobId,
                 kind: 'digest-email',
@@ -1258,7 +1272,13 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         (scope: DemoServiceScope, log: ActorLog) =>
             // The service route (POST /api/service/jobs/[id]/status) emits the webhook and notifies no one.
             createDemoServiceDriver(
-                { jobsRef, setJobs, log, onCompleted: (job) => jobCompletedRef.current.webhook(job) },
+                {
+                    jobsRef,
+                    setJobs,
+                    log,
+                    onRunning: (job) => jobCompletedRef.current.webhook(job, 'running'),
+                    onCompleted: (job) => jobCompletedRef.current.webhook(job),
+                },
                 scope,
             ),
         [],
@@ -1266,7 +1286,13 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     const builderDriver = useCallback(
         (serviceManagedOrgSlugs: readonly string[], log: ActorLog) =>
             createDemoBuilderDriver(
-                { jobsRef, setJobs, log, onCompleted: (job) => jobCompletedRef.current.terminal(job) },
+                {
+                    jobsRef,
+                    setJobs,
+                    log,
+                    onRunning: (job) => jobCompletedRef.current.webhook(job, 'running'),
+                    onCompleted: (job) => jobCompletedRef.current.terminal(job),
+                },
                 serviceManagedOrgSlugs,
             ),
         [],

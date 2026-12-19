@@ -1,5 +1,12 @@
 import type { Kysely, Transaction } from 'kysely'
-import { exportKeyPrefix, jobRetryFor, type JobStatus, jobStatusMachine, retryDelayMs } from '../core/jobs'
+import {
+    exportKeyPrefix,
+    JOB_STATUS_CHANGED_STATUSES,
+    jobRetryFor,
+    type JobStatus,
+    jobStatusMachine,
+    retryDelayMs,
+} from '../core/jobs'
 import { InvalidTransitionError } from '../core/state-machine'
 import type { Alongside, DbPort } from '../ports/db'
 import { DatabaseUnavailableError, NotFoundError } from '../ports/errors'
@@ -192,7 +199,7 @@ export async function recordJobStatus(
     // `running` throw would never run the handler, and one that saw `completed` throw would answer an
     // error for a job that finished. The event is lost and logged (console.warn reaches CloudWatch in
     // Lambda; SSSB has no logger port, as ../adapters/real/db.ts says).
-    if (job.orgId) {
+    if (job.orgId && JOB_STATUS_CHANGED_STATUSES.includes(next)) {
         try {
             await enqueueWebhookEvent(db, {
                 tenantId,
