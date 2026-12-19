@@ -126,8 +126,7 @@ export interface IssuedPersonalToken {
  * Mints a personal API token for `userId` in the team `orgId` and returns its text, ONCE: only its hash is stored.
  * Records `personal-token.created` in the same transaction.
  *
- * Call it ONLY for a person the caller has just authorized, from that person's own session, in the team their session
- * is acting in:
+ * Call it ONLY for a person authorized from their own session, in the team that session is acting in:
  *
  *     const user = await auth.requireUser()
  *     const tenantId = await tenantIdForSlug(db, user.tenantSlug)       // SSSB's lookups, for the session's slugs
@@ -136,10 +135,12 @@ export interface IssuedPersonalToken {
  *     if (await auth.secondFactorCoversPerson?.()) requireRecentSecondFactor(user, { maxAgeMinutes: 10 })
  *     const { token } = await issuePersonalToken({ tenantId, orgId, userId: user.id, label, expiresAt })
  *
- * That is how SSSB's own handler mints one (`mintPersonalTokenPOST`), and how an app's command-line login (a loopback
- * or device login it approves in a page of its own) must: the token acts as the person, so whatever calls this has
- * already decided that the person at the keyboard is its owner. It authorizes nothing itself, and nothing checks that
- * its caller did.
+ * That is how SSSB's own handler mints one (`mintPersonalTokenPOST`). An app's command-line login (a loopback or
+ * device login it approves in a page of its own) authorizes and steps up the same way in its APPROVAL, then calls this
+ * either there or in the route that trades the one-time code the approval recorded, with the person, tenant and team
+ * that approval recorded, never ones the trade's request names. The token acts as the person, so whatever calls this
+ * has already decided that the person at the keyboard is its owner. It authorizes nothing itself, and nothing checks
+ * that its caller did.
  *
  * @throws PersonalTokenRefusedError `invalid-label`, `invalid-expiry` (in the past, or more than a year away),
  *   `too-many` (the person already holds `PERSONAL_TOKENS_MAX_LIVE` live tokens in the team), or `erasing` (an

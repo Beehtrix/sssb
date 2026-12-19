@@ -2,6 +2,28 @@
 
 Read this before accepting a personal API token, a service key, a machine upload or inbound email, or granting anything by email address. It is one of the topics of SSSB's app guide, whose core (the `sssb-guide.md` your `CLAUDE.md` imports; `guide.md` in `@sssb/kit`) holds the rules every change keeps.
 
+- SSSB ships personal API tokens: a person mints one from their profile, through their session, and a command-line
+  tool, a script or an agent sends it in `x-sssb-token`, acting as that person in the team they were acting in when
+  they minted it. Mount the kit's handlers, one line each, from `@sssb/kit/server-lib/personal-token-handlers`:
+  `src/app/api/personal-tokens/route.ts` re-exports `personalTokensGET` as GET and `mintPersonalTokenPOST` as POST, and
+  `src/app/api/personal-tokens/[id]/route.ts` `revokePersonalTokenDELETE` as DELETE; render `PersonalTokensSection`
+  (`@sssb/kit/components/personal-tokens/personal-tokens-section`) on the profile, its mint call made through the
+  step-up hook (the second-factor topic), since minting asks for a recent second factor where the deployment requires
+  one. A route that takes a token resolves its caller with `requirePersonCaller(request, personalTokens)` (below),
+  `personalTokens` imported from `@sssb/kit/server-lib/personal-tokens`. SSSB stores only a hash, erases a person's
+  tokens with them, lists them (never the hash) in their copy of their data, and revokes a person's tokens in a team
+  when they are next used after the person left it, or at once when a manager removes them through the kit's team
+  handler. A token never mints another, never wields `manageAll`, and reaches a session-only subject only where your
+  `nonSessionAdministration` names `api-token`.
+- A login your app approves itself (a command-line tool's loopback or device login) issues its token with
+  `issuePersonalToken({ tenantId, orgId, userId, label, expiresAt })` from `@sssb/kit/server-lib/personal-tokens`. The
+  approval is a request from the person's own session that calls
+  `authorize(user, orgId, 'create', { type: 'PersonalToken', ownerId: user.id, orgId })` and the step-up
+  (`if (await auth.secondFactorCoversPerson?.()) requireRecentSecondFactor(user, { maxAgeMinutes: 10 })`), with the
+  session's tenant and active org from the kit's lookups. Issue the token there, or in the route that trades the code
+  the approval recorded (below), with the person, tenant and team that approval recorded, never ones the trade's
+  request names. The function authorizes nothing and checks no caller: whatever calls it has decided that the person
+  at the keyboard owns the token.
 - A route a person may call with a token of your own in a header (a command-line tool's personal API token) as well as
   with the session resolves the caller with `requirePersonCaller(request, verifier)` from
   `@sssb/kit/server-lib/person-caller`, inside `withPortErrors`, and authorizes its `actor`:
@@ -10,7 +32,9 @@ Read this before accepting a personal API token, a service key, a machine upload
   module of its own and is imported by name (or as a namespace import's member, never a property of an imported
   object); one written in the route fails the check. Its `header` is `x-` and
   lowercase letters, digits and hyphens, never `Authorization`, which the distribution replaces; `verify(token)` returns
-  the person, tenant, org and credential (`kind` one of your `AppPersonCredentialKind`s, `id` the token row's), or null.
+  the person, tenant, org and credential (`kind` one of your `AppPersonCredentialKind`s, never SSSB's `api-token`, `id`
+  the token row's), or null. Its optional `standingLost(credential)` is told when a token verified but its person is no
+  longer a member of its org, before the 401, so a store can revoke it.
   With the header present the token decides: one that does not verify, or a person no longer a member, is a 401, never
   the session. Without it, the session is read. Revoke a person's tokens when they leave a tenant: their standing is
   re-read by org, never which tenant their account names. The cross-site guard still runs first, so a token caller sends a JSON
