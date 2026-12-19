@@ -98,6 +98,14 @@ export const params = {
         // nothing left to run.
         retentionDays: undefined as number | undefined,
     },
+    server: {
+        // The server function's time limit, a whole number of seconds from 30 to 180; SssbApp sets the function's
+        // timeout and SERVER_TIMEOUT_SECONDS from it, and SSSB derives the scheduled tick's windows from it: every one
+        // but the sweep's moves later by as much as the limit exceeds 30, so a job a schedule or a retry runs inline
+        // under the in-process runner leaves the drains after it their time. Requests through the distribution still get
+        // CloudFront's 30 seconds; a job longer than the limit allows belongs on 'codebuild' (`ports.jobs`).
+        timeoutSeconds: 30 as number,
+    },
     clerk: {
         // cutover: auth-dev (development instance), auth-prod (production instance)
         publishableKeyName: 'PLACEHOLDER_CLERK_PUBLISHABLE_KEY_NAME',

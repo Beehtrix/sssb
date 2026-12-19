@@ -50,14 +50,20 @@ Read this before adding or changing a job kind, its handler, its schedule, its r
   runner's sweep on the scheduled tick, and retried like any failure. If the static demo starts the kind,
   pass the same map as `useDemoWorld`'s `jobRetry`.
 - Under the in-process jobs runner (`ports.jobs` `'in-process'`), a job that a schedule spawns or a retry starts runs
-  inside the scheduled tick, in the server's function, before the tick's later work. A long one starves that work: it
-  leaves the tick's job retries and webhook deliveries no time once it runs past their windows, and one that ends after
-  about 20 seconds leaves the tick's personal-data work less than its windows (after about 21 seconds it starts no copy of a
-  person's data, after 22 no erasure), so they wait for a later tick, for as long as that recurs: where every tick that would
-  run them also runs such a job, they are never carried out. Only a copy the tick reached with too little time left
-  to make it leaves a warning in the server's log (`export.deadline`); one it never reached leaves none. One that reaches the function's 30 seconds is cut
-  off, and a later tick's sweep fails it as lost once it has been running five minutes. Keep such a kind to a few seconds, or run the app's jobs on the CodeBuild runner
-  (`'codebuild'`, cutover row `job-runner`).
+  inside the scheduled tick, in the server's function, before the tick's later work. The tick's windows are set by the
+  server's time limit, `params.server.timeoutSeconds` (30 by default; call it T): schedules start until T less 24
+  seconds after the database answers, retries until T less 20, deliveries until T less 14 after the tick's start. A
+  long job starves that work: it leaves the tick's job retries and webhook deliveries no time once it runs past their
+  windows, and one that ends after about T less 10 seconds leaves the tick's personal-data work less than its windows
+  (after about T less 9 it starts no copy of a person's data, after T less 8 no erasure), so they wait for a later tick,
+  for as long as that recurs: where every tick that would run them also runs such a job, they are never carried out.
+  Only a copy the tick reached with too little time left to make it leaves a warning in the server's log
+  (`export.deadline`); one it never reached leaves none. One that reaches T is cut off, and a later tick's sweep fails
+  it as lost once it has been running five minutes. Keep such a kind to a few seconds, or run the app's jobs on the
+  CodeBuild runner (`'codebuild'`, cutover row `job-runner`). A raised limit (up to 180 seconds; `SssbApp` sets the
+  function's timeout from it) moves every window but the sweep's later by as much, which a job shorter than the extra
+  time leaves to the drains after it; a follow-up tick a few minutes after a long daily job's
+  (`scheduledTick.extraSchedules`) runs what its tick had no time for.
 - A route that submits a job for a person passes `requestedBy: user.id` to `submitJob` (`@sssb/kit/db/jobs`): when the
   team has no admin to tell (a fixed org source, `params.auth`, has none), the job's end reaches the person who started
   it, and a job submitted without one reaches no one. Under a fixed org source SSSB's `Job` rule admits no one (its

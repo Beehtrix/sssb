@@ -74,7 +74,8 @@ export function cronEvent({ secret, host, requestId, now }) {
  * How many times one run of the function invokes the server: a tick the route answers with a 503 (a database it could
  * not reach, or a tick it could not finish, safeinsights/sssb#361) or a 500 (a route that predates the 503) is invoked
  * once more, after the route's `Retry-After`, while the database the first attempt woke is still awake. Two server
- * invocations of at most 30 seconds each, and the wait, fit in the function's timeout (`../../scheduled-tick.js`).
+ * invocations of at most the server's timeout each, and the wait, fit in the function's timeout
+ * (`tickFunctionTimeoutSeconds`, `../../server-timeout.js`).
  */
 const TICK_ATTEMPTS = 2
 

@@ -19,6 +19,7 @@ import { makeTestTmpDir } from '../../../tests/support/tmp-dir'
 import { dataApiShapeProblems, lambdaBundles, lambdaFunction, secretGrantProblems } from '@sssb/tools/assembly-checks'
 import { kitDirOf } from '@sssb/tools/kit'
 import { handler as bodyHashHandler } from './assets/body-hash/index.mjs'
+import { MAX_RETRY_AFTER_SECONDS } from './assets/scheduled-tick/index.mjs'
 import { FORWARDED_HOST_SOURCE, forwardedHostSource } from './forwarded-host.js'
 import { databaseNameFor, SssbApp } from './index.js'
 import {
@@ -33,6 +34,12 @@ import {
 } from './auth-tenancy.js'
 import { AUDIT_RETENTION_MAX_DAYS, AUDIT_RETENTION_MIN_DAYS, auditEnvironment } from './audit-retention.js'
 import { isIanaTimeZone, uiEnvironment } from './display-time-zone.js'
+import {
+    SERVER_TIMEOUT_DEFAULT_SECONDS,
+    SERVER_TIMEOUT_MAX_SECONDS,
+    SERVER_TIMEOUT_MIN_SECONDS,
+    serverSettings,
+} from './server-timeout.js'
 import { PORT_SWITCHES } from './optional-ports.js'
 import { THEME_PRIMARY_COLOR_CHOICES, THEME_RADIUS_CHOICES } from './theme-tokens.js'
 import {
@@ -89,6 +96,7 @@ const APPS = readdirSync(path.join(REPO, 'apps')).filter((app) =>
  *   auth?: import('./index.d.ts').AuthTenancyParams,
  *   ui?: { timeZone?: string },
  *   audit?: { retentionDays?: number | undefined },
+ *   server?: { timeoutSeconds?: number },
  *   scheduledTick?: (stack: cdk.Stack) => import('./index.d.ts').ScheduledTickProps,
  *   extra?: (stack: cdk.Stack) => Partial<import('./index.d.ts').SssbAppProps>,
  * }} options
@@ -105,6 +113,7 @@ function synthesize({
     auth,
     ui,
     audit,
+    server,
     scheduledTick,
     extra,
 }) {
@@ -121,6 +130,7 @@ function synthesize({
             ...(auth && { auth }),
             ...(ui && { ui }),
             ...(audit && { audit }),
+            ...(server && { server }),
         },
         environment: production ? 'Production' : 'Staging',
         production,
@@ -601,6 +611,56 @@ describe.each(APPS)('the %s app, synthesized through SssbApp', (name) => {
             )
         }
         expect(() => auditEnvironment({ retentionDay: 365 })).toThrow(/params\.audit has no retentionDay/)
+    })
+
+    it("sets the server's time limit its params declare, on the function and for the framework (#951)", async () => {
+        const { APP_SLUG } = await import(pathToFileURL(path.join(appDir, 'config/app.ts')).href)
+        const { params } = await import(pathToFileURL(path.join(appDir, 'config/params.ts')).href)
+        const kitLimit = await import(pathToFileURL(path.join(kitDirOf(appDir), 'src/core/server-timeout.ts')).href)
+        const kitDeployment = await import(
+            pathToFileURL(path.join(kitDirOf(appDir), 'src/adapters/server-timeout.ts')).href
+        )
+        // The construct's bounds are the framework's.
+        expect([SERVER_TIMEOUT_DEFAULT_SECONDS, SERVER_TIMEOUT_MIN_SECONDS, SERVER_TIMEOUT_MAX_SECONDS]).toEqual([
+            kitLimit.SERVER_TIMEOUT_DEFAULT_MS / 1000,
+            kitLimit.SERVER_TIMEOUT_MIN_SECONDS,
+            kitLimit.SERVER_TIMEOUT_MAX_SECONDS,
+        ])
+        // And so is its verdict on a limit, the bounds' edges included.
+        for (const value of [29, 30, 31, 120, 180, 181, 30.5, '60', null, Number.NaN]) {
+            let took = true
+            try {
+                serverSettings({ timeoutSeconds: value })
+            } catch {
+                took = false
+            }
+            expect(took, JSON.stringify(value)).toBe(kitLimit.isServerTimeoutSeconds(value))
+        }
+        /** @param {{ timeoutSeconds?: number } | undefined} server */
+        const serverOf = (server) => {
+            const { all } = synthesize({ appDir, slug: APP_SLUG, transport: 'pg', bundle: false, server })
+            const fn = lambdaFunction(all, 'Server')
+            return { timeout: all[fn.id]?.Properties?.['Timeout'], env: fn.env }
+        }
+        // The apps say 30, SssbApp's default: the function's 30 seconds, and the server told so.
+        expect(params.server).toEqual({ timeoutSeconds: 30 })
+        const said = serverOf(params.server)
+        expect(said.timeout).toBe(30)
+        expect(kitDeployment.deploymentServerTimeoutMs(said.env)).toBe(30_000)
+        // Left out: 30 seconds, and nothing set, which the framework reads as 30.
+        const unsaid = serverOf(undefined)
+        expect(unsaid.timeout).toBe(30)
+        expect(unsaid.env).not.toHaveProperty(['SERVER_TIMEOUT_SECONDS'])
+        expect(kitDeployment.deploymentServerTimeoutMs(unsaid.env)).toBe(30_000)
+        // Longer: the function's timeout, and the framework derives its windows from the same number.
+        const longer = serverOf({ timeoutSeconds: 120 })
+        expect(longer.timeout).toBe(120)
+        expect(longer.env['SERVER_TIMEOUT_SECONDS']).toBe('120')
+        expect(kitDeployment.deploymentServerTimeoutMs(longer.env)).toBe(120_000)
+        // A limit out of bounds, or a key the construct does not know, fails the synth.
+        expect(() => serverOf({ timeoutSeconds: 300 })).toThrow(/params\.server\.timeoutSeconds must be a whole number/)
+        expect(() => serverSettings({ timeout: 60 })).toThrow(/params\.server has no timeout/)
+        expect(() => serverSettings('60')).toThrow(/params\.server must be an object/)
     })
 
     it("sets the switch of each optional port its params declare, with the framework's names and choices", async () => {
@@ -1320,6 +1380,36 @@ describe('the scheduled tick', () => {
         })
     }
 
+    it("gives its function two of a longer server's invocations and the wait between them (#951)", () => {
+        /** @param {number} timeoutSeconds */
+        const timeouts = (timeoutSeconds) => {
+            const { all } = synthesize({
+                appDir,
+                slug,
+                transport: 'pg',
+                bundle: false,
+                server: { timeoutSeconds },
+                scheduledTick: (stack) => ({
+                    webhookSecret: cdk.aws_secretsmanager.Secret.fromSecretCompleteArn(
+                        stack,
+                        'WebhookSecret',
+                        SECRET_ARN,
+                    ),
+                }),
+            })
+            const timeoutOf = (/** @type {string} */ name) => all[lambdaFunction(all, name).id]?.Properties?.['Timeout']
+            return { server: timeoutOf('Server'), tick: timeoutOf('ScheduledTick') }
+        }
+        expect(timeouts(30)).toEqual({ server: 30, tick: 120 })
+        expect(timeouts(45)).toEqual({ server: 45, tick: 150 })
+        expect(timeouts(120)).toEqual({ server: 120, tick: 300 })
+        expect(timeouts(180)).toEqual({ server: 180, tick: 420 })
+        // Always room for both attempts and the longest Retry-After the asset honours.
+        for (const seconds of [30, 31, 60, 90, 179, 180]) {
+            expect(timeouts(seconds).tick).toBeGreaterThanOrEqual(2 * seconds + MAX_RETRY_AFTER_SECONDS)
+        }
+    })
+
     it('is not there unless asked for: the default deployment has no schedule and no tick function', () => {
         const { all } = synthesize({ appDir, slug, transport: 'pg', bundle: false })
         expect(count(all, 'AWS::Events::Rule')).toBe(0)
@@ -1348,8 +1438,9 @@ describe('the scheduled tick', () => {
             expect(alarm?.Properties?.['MetricName']).toBe('Errors')
             expect(JSON.stringify(alarm?.Properties?.['Dimensions'])).toContain(tick.id)
             expect(tick.inVpc).toBe(false)
-            // Two of the server's 30-second invocations and the wait between them (`TICK_ATTEMPTS`).
+            // Two of the server's 30-second invocations (its default timeout) and the wait between them (`TICK_ATTEMPTS`).
             expect(all[tick.id]?.Properties?.['Timeout']).toBe(120)
+            expect(all[server.id]?.Properties?.['Timeout']).toBe(30)
             expect(tick.env['SERVER_FUNCTION_NAME']).toEqual({ Ref: server.id })
             expect(tick.env['WEBHOOK_SECRET_ARN']).toBe(SECRET_ARN)
             expect(JSON.stringify(tick.env['SERVER_HOST'])).toContain('FunctionUrl')
