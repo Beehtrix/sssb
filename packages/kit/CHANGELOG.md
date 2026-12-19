@@ -1,5 +1,17 @@
 # @sssb/kit
 
+## 0.34.0
+
+### Minor Changes
+
+- A step-up leans on Clerk's own reverification: SSSB no longer records second factors in Clerk
+
+### Patch Changes
+
+- Framework migration 0037 drops the second-factor sweep's table
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.34.0/docs/releases/v0.34.0.md
+
 ## 0.33.0
 
 ### Minor Changes
