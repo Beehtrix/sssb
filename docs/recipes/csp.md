@@ -114,7 +114,8 @@ The spec checks four things:
 
 Run the second check on the production build only: `next dev` adds scripts of its own without the nonce (Turbopack's
 HMR client, an empty inline script), which `'strict-dynamic'` lets the nonced scripts load and a production build never
-sends, so under `next dev` that check fails while the policy is sound. The other three hold under both.
+sends, so under `next dev` that check fails while the policy is sound. The other three hold under both, but for
+`'unsafe-eval'`, which React's development build needs and only `next dev` is given.
 
 Every other spec of your suite then runs under the policy too, so a page the policy breaks fails there.
 
