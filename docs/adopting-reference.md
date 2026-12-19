@@ -827,6 +827,22 @@ returns to the first. If you built your own index on `audit_events` to page it, 
 migration 0029 adds `audit_events_org_at_id_idx`. Each page of a search reads the team's whole trail for the people it
 may match, and a search that finds few rows walks most of it, so on a very long trail search is slow.
 
+The trail records sign-ins, which the list groups under "Sign-ins" (`sign-ins`, safeinsights/sssb#959):
+
+- **`sign-in.succeeded`**, a browser session's first request in a team: once per session per team, by the person, at
+  the moment the auth port first resolves it (`auth.getCurrentUser()` or `auth.requireUser()`), never for a session
+  still owing a required second factor or for a credential. Its detail is `session`, the first 16 hex digits of the
+  SHA-256 of the identity provider's session id (`AuthUser.session`), and `startedAt` where the provider says (the
+  simulated world does; Clerk's session token does not). Under the provider's organizations it is written for a person
+  with standing in a team bound to its provider organization; under a fixed org source, for everyone the port places
+  in the home org. Migration 0040's partial unique index keeps it to one row however many servers see the session at
+  once, and a process asks the database once per session per team; the write holds a request at most a second and
+  never fails one.
+- **`sign-in.failed`**, a personal API token refused against its own stored token ("People who call with a personal
+  API token"). The list leaves these out unless the reader asks: the screen's "Show failed sign-ins", `failed=1` in the
+  URL, which `parseAuditListQuery` reads as `query.failed` and `auditListQueryString` writes. That holds in every group,
+  the `sign-ins` group included, and in a search: choosing the group alone shows the successful ones.
+
 To show rows some other way, a page reads its org's rows of `audit_events` itself, inside `db.withTenant()`, after
 `authorize(user, user.orgSlug, 'read', await auditListSubjectFor(user))` (or a narrower subject of your own), never
 `Membership` or `Org`, which every member may read. It leaves out `PERSONAL_COPY_AUDIT_ACTIONS`
@@ -1157,7 +1173,10 @@ the team they were acting in when they minted it. To offer them, mount the kit's
 takes a token passes SSSB's verifier, `personalTokens` from `@sssb/kit/server-lib/personal-tokens`, to
 `requirePersonCaller`, below. A person's tokens are erased with them and listed, without their hashes, in their copy of
 their data; a token stops when it is revoked, when it expires, and when its person is no longer a member of its team.
-A command-line login your app approves itself (a loopback or device login: SSSB's own are later phases of #108) issues
+A stopped token that is sent again is a 401 like any other, and SSSB's verifier writes `sign-in.failed` on its team's
+audit trail, as its owner, with the token as the credential and the reason (`revoked`, `expired` or `standing`), at
+most once per token in 15 minutes ("Showing the audit trail"). A token that matches no stored token names no team: it is
+a line in the server's log, at most one a minute. A command-line login your app approves itself (a loopback or device login: SSSB's own are later phases of #108) issues
 its token with `issuePersonalToken` after its own `authorize` and step-up.
 
 A route a person may call from a command-line tool, with a personal API token, as well as from the browser with their
@@ -1210,7 +1229,7 @@ export async function POST(request: Request): Promise<Response> {
   the header through `headers()` inside itself is out of its sight: it would pass unseen, which is exactly the shape
   `requirePersonCaller` replaces.
 
-SSSB issues, stores and revokes no tokens yet (safeinsights/sssb#108); when it does, its verifier plugs in here.
+An app's own verifier records no `sign-in.failed`: that row is SSSB's personal API tokens' alone.
 
 ## Machines that call your app: service keys
 

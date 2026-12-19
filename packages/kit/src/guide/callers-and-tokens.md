@@ -45,6 +45,11 @@ Read this before accepting a personal API token, a service key, a machine upload
   `headers()` inside itself passes the check unseen, which is the shape this rule replaces. A login trade (a route that
   turns a one-time code a signed-in person approved into a token) acts as nobody: name it in `authz-exemptions.mjs`
   with a `calls` gate on the function that redeems the code.
+- SSSB's own verifier, `personalTokens`, records a token it refuses against its stored token (revoked, expired, or its
+  owner no longer a member of its team) on that team's audit trail as `sign-in.failed`, as the owner, at most once per
+  token in 15 minutes, and holds the 401 at most a second for it; the answer is the same 401 whether a row was written
+  or not. The tenant, team and person are the stored token's, never the request's. A token that matches none is a line
+  in the server's log. A verifier of your own records nothing of the kind.
 - A `service/` route, one a machine calls with a service key, is a call to SSSB's
   `withServiceCaller` (`@sssb/kit/server-lib/service-caller`):
   `export const POST = withServiceCaller(async ({ actor, identity }) => { authorize(actor, …); … }, options)`. It
