@@ -5,6 +5,7 @@ import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 import {
     type Gate,
+    type KitCallee,
     type Handler,
     type HandlerFacts,
     type ScanOptions,
@@ -6667,5 +6668,189 @@ describe('whose org a session authorize call is handed', () => {
                 /its org `body\.orgId` is taken from `body`, which the request, the client or an enclosing function supplied, not the session$/,
             ),
         ])
+    })
+})
+
+describe("a framework calls gate is the kit's function, by the file its import lands on (safeinsights/sssb#1001, #1013)", () => {
+    const GUARD = "import { refuseCrossSite } from '@sssb/kit/server-lib/cross-site'\n"
+    /** What the scan says of a handler under an exemption whose gate it does not pass. */
+    const GATE_FAILS = /sits under an exemption that holds only when the handler reaches a call to .* from SSSB's src\//
+    /** A route whose POST opens with the cross-site guard, then runs `body`, after `imports`. */
+    const guarded = (imports: string, body: string) =>
+        `${imports}${GUARD}export async function POST(request: Request) {\n` +
+        '    const refused = refuseCrossSite(request)\n    if (refused) return refused\n' +
+        `    ${body}\n    return Response.json({})\n}\n`
+    /** What the framework's policy says of the POST of `files`' `route.ts`, served at `rel`: undefined is a pass. */
+    function verdictAt(rel: string, files: Record<string, string>): string | undefined {
+        const route = scanTree(files).find((r) => r.rel === 'route.ts')
+        const handler = route?.handlers.find((h) => h.verb === 'POST')
+        if (!route || !handler) throw new Error('no POST in the case')
+        return judge({ ...route, rel }, handler, FRAMEWORK_POLICY)
+    }
+
+    /** Every framework exemption whose gate is a `calls` gate, with its one callee. */
+    const pinned = Object.entries(FRAMEWORK_POLICY.exemptFiles).flatMap(([rel, exemption]) => {
+        const gate = exemption.mustMatch
+        if (gate.kind !== 'calls') return []
+        return gate.callees.map((callee) => ({ rel, callee }))
+    })
+
+    it('pins every callee of every framework calls gate to a file of the kit', () => {
+        expect(pinned.map(({ rel }) => rel).sort()).toEqual([
+            'analytics/page-view/route.ts',
+            'auth/accept-invite/route.ts',
+            'auth/org/route.ts',
+            'auth/signout/route.ts',
+            'cli-login/token/route.ts',
+            'profile/route.ts',
+        ])
+        for (const { rel, callee } of pinned) expect(typeof callee, rel).toBe('object')
+    })
+
+    /**
+     * The route an app writes to reach each pinned callee: an import of the kit's published module, or, for the
+     * command-line login's redeeming function, whose module the kit does not publish, the re-export of its handler.
+     */
+    const reaching: Record<string, Record<string, string>> = {
+        'profile/route.ts': {
+            'route.ts': guarded(
+                "import { auth } from '@sssb/kit/adapters/index'\n",
+                "await auth.updateProfile({ name: 'Ada Keeper' })",
+            ),
+        },
+        'analytics/page-view/route.ts': {
+            'route.ts': guarded(
+                "import { analytics } from '@sssb/kit/adapters/index'\n",
+                "await analytics.capture('page_view', { path: '/harbor' })",
+            ),
+        },
+        'auth/org/route.ts': {
+            'route.ts': guarded(
+                "import { auth } from '@sssb/kit/adapters/index'\n",
+                "await auth.setActiveOrg('depot')",
+            ),
+        },
+        'auth/signout/route.ts': {
+            'route.ts': guarded("import { auth } from '@sssb/kit/adapters/index'\n", 'await auth.signOut()'),
+        },
+        'auth/accept-invite/route.ts': {
+            'route.ts': guarded(
+                "import { acceptInvite } from '@sssb/kit/adapters/fake/auth'\n",
+                "await acceptInvite('fixture-invite', { name: 'Ada Keeper' })",
+            ),
+        },
+        'cli-login/token/route.ts': {
+            'route.ts': "export { cliLoginTokenPOST as POST } from '@sssb/kit/server-lib/cli-login-handlers'\n",
+        },
+    }
+
+    /** The same call, to a function of the app's own module exported under the pinned name. */
+    function lookAlike(callee: KitCallee, namespace = false): Record<string, string> {
+        const exported =
+            callee.member === undefined
+                ? `export async function ${callee.name}(..._a: unknown[]) { return null }\n`
+                : `export const ${callee.name} = { ${callee.member}: async (..._a: unknown[]) => null }\n`
+        const called = `${callee.name}${callee.member === undefined ? '' : `.${callee.member}`}`
+        return {
+            'look-alike.ts': exported,
+            'route.ts': namespace
+                ? guarded("import * as depot from './look-alike'\n", `await depot.${called}()`)
+                : guarded(`import { ${callee.name} } from './look-alike'\n`, `await ${called}()`),
+        }
+    }
+
+    it.each(pinned.map(({ rel, callee }) => [rel, callee] as const))('%s passes for the kit’s own callee', (rel) => {
+        const files = reaching[rel]
+        if (!files) throw new Error(`no case reaches the gate of ${rel}: add one`)
+        expect(verdictAt(rel, files)).toBeUndefined()
+    })
+
+    it.each(pinned.map(({ rel, callee }) => [rel, callee] as const))(
+        "%s fails a function of the app's own under the gate's name, named or by namespace",
+        (rel, callee) => {
+            const pin = callee as KitCallee
+            expect(verdictAt(rel, lookAlike(pin))).toMatch(GATE_FAILS)
+            expect(verdictAt(rel, lookAlike(pin, true))).toMatch(GATE_FAILS)
+        },
+    )
+
+    it('names the pinned file in the failure', () => {
+        const callee = { kitFile: 'src/server-lib/cli-login.ts', name: 'redeemCliLoginCode' }
+        expect(verdictAt('cli-login/token/route.ts', lookAlike(callee))).toContain(
+            "redeemCliLoginCode(…) from SSSB's src/server-lib/cli-login.ts",
+        )
+    })
+
+    it("records the kit's function by its file and exported name, under any local name or a namespace import", () => {
+        const kitCalls = (files: Record<string, string>) => {
+            const handler = scanTree(files)
+                .find((r) => r.rel === 'route.ts')
+                ?.handlers.find((h) => h.verb === 'POST')
+            return [...(handler?.facts?.kitCalls ?? [])].sort()
+        }
+        expect(kitCalls(reaching['profile/route.ts']!)).toEqual([
+            'src/adapters/index.ts#auth.updateProfile',
+            'src/server-lib/cross-site.ts#refuseCrossSite',
+        ])
+        expect(kitCalls(reaching['cli-login/token/route.ts']!)).toEqual([
+            'src/server-lib/cli-login.ts#redeemCliLoginCode',
+            'src/server-lib/cross-site.ts#refuseCrossSite',
+        ])
+        const aliased = guarded(
+            "import { auth as port } from '@sssb/kit/adapters/index'\n",
+            'await port.updateProfile({})',
+        )
+        expect(kitCalls({ 'route.ts': aliased })).toContain('src/adapters/index.ts#auth.updateProfile')
+        expect(verdictAt('profile/route.ts', { 'route.ts': aliased })).toBeUndefined()
+        const namespaced = guarded(
+            "import * as adapters from '@sssb/kit/adapters/index'\n",
+            'await adapters.auth.updateProfile({})',
+        )
+        expect(verdictAt('profile/route.ts', { 'route.ts': namespaced })).toBeUndefined()
+    })
+
+    it('fails a bare import of the module the kit does not publish, which does not resolve', () => {
+        const route = guarded(
+            "import { redeemCliLoginCode } from '@sssb/kit/server-lib/cli-login'\n",
+            'await redeemCliLoginCode({})',
+        )
+        expect(verdictAt('cli-login/token/route.ts', { 'route.ts': route })).toMatch(GATE_FAILS)
+    })
+
+    it("fails the kit's own port through a barrel of the app's, which is the barrel", () => {
+        const files = {
+            'ports.ts': "export { auth } from '@sssb/kit/adapters/index'\n",
+            'route.ts': guarded("import { auth } from './ports'\n", 'await auth.updateProfile({})'),
+        }
+        expect(verdictAt('profile/route.ts', files)).toMatch(GATE_FAILS)
+    })
+
+    it('fails a file a tsconfig path makes the kit’s module, and a pinned call that never runs', () => {
+        const dir = path.join(SCRATCH, `case-${++caseNumber}`)
+        mkdirSync(path.join(dir, 'lib'), { recursive: true })
+        writeFileSync(path.join(dir, 'lib/adapters.ts'), 'export const auth = { updateProfile: async () => null }\n')
+        writeFileSync(
+            path.join(dir, 'tsconfig.json'),
+            JSON.stringify({
+                compilerOptions: {
+                    module: 'esnext',
+                    moduleResolution: 'bundler',
+                    baseUrl: '.',
+                    paths: { '@sssb/kit/adapters/index': ['lib/adapters.ts'] },
+                },
+            }),
+        )
+        writeFileSync(path.join(dir, 'route.ts'), reaching['profile/route.ts']!['route.ts']!)
+        const [route] = scanRoutes([
+            { label: 'case', dir, exemptDir: dir, tsconfig: path.join(dir, 'tsconfig.json') },
+        ]).filter((r) => r.rel === 'route.ts')
+        const handler = route!.handlers.find((h) => h.verb === 'POST')!
+        expect(judge({ ...route!, rel: 'profile/route.ts' }, handler, FRAMEWORK_POLICY)).toMatch(GATE_FAILS)
+
+        const never = guarded(
+            "import { auth } from '@sssb/kit/adapters/index'\n",
+            'const later = () => auth.updateProfile({})\n    void later',
+        )
+        expect(verdictAt('profile/route.ts', { 'route.ts': never })).toMatch(GATE_FAILS)
     })
 })

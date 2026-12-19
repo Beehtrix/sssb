@@ -1,0 +1,31 @@
+# A framework exemption's calls gate is the kit's function, by its file
+
+2026-12-19 · `fix/authz-calls-gate` · safeinsights/sssb#1001, safeinsights/sssb#1013
+
+A framework exemption whose gate is a `calls` gate matched its callee by name, from any module (`gateName`), so an app's
+route at `cli-login/token/route.ts` calling a `redeemCliLoginCode` of its own was exempt from `authorize(...)`; the same
+held for every framework `calls` gate (`profile/route.ts`, `analytics/page-view/route.ts`, `auth/org/route.ts`,
+`auth/signout/route.ts`, `auth/accept-invite/route.ts`).
+
+- **Each framework callee is pinned to a file of the kit and the name it exports there** (`KitCallee` in
+  `packages/kit/src/authz/route-scan.ts`: `{ kitFile, name, member? }`). A call counts when its head is a value import
+  that lands, by the rule `sameModule` already applies to `authorize`, on that file of the `@sssb/kit` the app resolves:
+  a relative specifier by its own path, a bare one only through the kit's `exports` map. The name is the export's, so a
+  local alias or a namespace import of the module counts; a barrel of the app's that re-exports it is the barrel.
+- **The pin is the kit's source path (`src/server-lib/cli-login.ts`), not a published subpath.** The redeeming
+  function's module is not published, and publishing it only to name it in a gate would widen the kit's surface for
+  the scan's sake. Since an app cannot import that module, the only route that reaches it is SSSB's own
+  `cliLoginTokenPOST`, re-exported: what #1013 proposed as "a one-line re-export the scan follows", reached by pinning
+  rather than by a new gate kind. `auth`, `analytics` (`src/adapters/index.ts`) and `acceptInvite`
+  (`src/adapters/fake/auth.ts`) are pinned the same way.
+- **An app's own `calls` gates stay by name.** They name the app's own calls, which have no kit file; an app entry with a
+  pinned callee is refused (`appExemptionsFrom`), so the kit-path vocabulary stays the framework's.
+- **The fixture's `profile` and `analytics/page-view` routes import SSSB's own `auth` and `analytics`** from
+  `@sssb/kit/adapters/index` (one of the fixture's preset operations already imports that registry); their stand-ins
+  are gone, since a stand-in is now a look-alike, as it became for `withServiceCaller` in safeinsights/sssb#942.
+- **Rejected: a new gate kind for "the route re-exports this kit handler".** It would have closed `cli-login/token` and
+  `accept-invite` only, left the four port-call gates matched by name, and added a kind every consumer of the policy
+  learns.
+- **What it does not prove**, as before: the KIND of route. A route at `profile/route.ts` that also writes something
+  else after `auth.updateProfile` passes, and a path into the kit's files written to fool the scan (a relative path
+  through `node_modules`, which `sssb/no-path-into-kit` already refuses) is outside ADR-0012's threat model.

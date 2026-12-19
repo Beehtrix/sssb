@@ -1,4 +1,5 @@
-import { auth, withPortErrors } from '../stand-ins'
+import { auth } from '@sssb/kit/adapters/index'
+import { withPortErrors } from '../stand-ins'
 
 /**
  * FIXTURE ROUTE — SCANNED, NEVER SERVED. See ../dockets/route.ts for what this tree is.
@@ -10,9 +11,9 @@ import { auth, withPortErrors } from '../stand-ins'
  * user. A route that updates some OTHER user by id cannot be written through it, and therefore cannot
  * inherit this exemption just by being named `profile/route.ts`.
  *
- * `auth` is imported from ../stand-ins.ts, typed `Pick<AuthPort, …>` there on purpose: a port rename then
- * breaks the build instead of silently leaving the exemption's `mustMatch` pointed at a call that no longer
- * exists.
+ * `auth` is SSSB's own (@sssb/kit/adapters/index), not a stand-in: the gate is pinned to the kit's file and the
+ * name it exports there (safeinsights/sssb#1001), so a stand-in `auth.updateProfile` would not be the gate, as an
+ * app's own look-alike is not. A port rename breaks the build here too.
  */
 export async function PUT(request: Request): Promise<Response> {
     return withPortErrors(request, async () => {

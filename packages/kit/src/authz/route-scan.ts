@@ -200,10 +200,13 @@ import { parentDomainProblem } from '../server-lib/cross-site'
  * handler's path, whatever a `try` around it does with its failure (a `calls` gate says what the route's mutation is,
  * so what matters is that it runs). One in a function that never runs, or runs only later and not for the handler (a
  * same-file callee the scan does not follow, a lazy iterator, a timer, a listener, a `.catch` handler, an `after`
- * callback), does not count. `withWebhookSecret`, `auth.updateProfile`,
- * `isSimulated` count only when the name (the head of a dotted one) is a value import kept under the name it is
- * exported by, from any module; a namespace member reads under its own name. A local look-alike
- * (`const isSimulated = true`) or an alias (`import { identity as withWebhookSecret }`) is not the gate.
+ * callback), does not count. `withWebhookSecret`, `isSimulated` and an app's own `calls` callee (`partner.ping`)
+ * count only when the name (the head of a dotted one) is a value import kept under the name it is exported by, from
+ * any module; a namespace member reads under its own name. A local look-alike (`const isSimulated = true`) or an alias
+ * (`import { identity as withWebhookSecret }`) is not the gate. A framework `calls` gate's callee (`auth.updateProfile`,
+ * `redeemCliLoginCode`) is pinned instead, as `authorize` is, to the kit's file and the name it exports there
+ * (`KitCallee`, safeinsights/sssb#1001): a function of the app's own under that name, imported from any other module,
+ * is not it.
  *
  * A handler the module cannot resolve at all (a destructured export, a `let`, a reassigned function, an
  * unresolvable re-export, a file that does not parse, a module that is not an ES module) is REFUSED with
@@ -337,7 +340,10 @@ export interface ScanRoot {
  *
  * - `wrapped-by`: the handler IS a call to one of `callees` (`export const POST = withWebhookSecret(…)`).
  *   For a guard that wraps the handler, reaching it is not enough: the guard has to be what Next calls.
- * - `calls`: the handler reaches a call to one of `callees` (dotted names, `auth.updateProfile`).
+ * - `calls`: the handler reaches a call to one of `callees`: a dotted name (`partner.ping`), matched by name
+ *   (`gateName`), as an app's own entry names its own call; or a `KitCallee`, the kit's function pinned to the kit file
+ *   its import lands on and the name that file exports it under (safeinsights/sssb#1001), which is how every framework
+ *   `calls` gate names its callee, so a look-alike of the app's own with the right name is not the gate.
  * - `opens-with-simulated-404`: the handler's FIRST statement (after a directive prologue) is `if (!isSimulated)`
  *   and its branch does nothing but return or throw a response built from literals (`return new Response(null,
  *   { status: 404 })`, `return Response.json(…)`, `throw new NotFoundError(…)` with the error imported from
@@ -357,9 +363,38 @@ export interface ScanRoot {
  */
 export type Gate =
     | { kind: 'wrapped-by'; callees: readonly string[] }
-    | { kind: 'calls'; callees: readonly string[] }
+    | { kind: 'calls'; callees: readonly (string | KitCallee)[] }
     | { kind: 'opens-with-simulated-404' }
     | { kind: 'reads-only'; names: Readonly<Record<string, string>> }
+
+/**
+ * A `calls` gate's callee pinned to the kit (safeinsights/sssb#1001, #1013), as `authorize` and `withServiceCaller` are
+ * (the header, "A MODULE IS ITS FILE"): a call counts only when its head is a value import that lands, by real path, on
+ * `kitFile` of the `@sssb/kit` the app resolves (`RootScanner.kitCallKey`), and the import names `name`, the export of
+ * that file, under any local name (a namespace import of the file, `adapters.auth`, names its member). `member`, when
+ * given, is the one member called on it (`auth.updateProfile` is `{ name: 'auth', member: 'updateProfile' }`).
+ *
+ * `kitFile` is the module's source file, relative to the kit's package directory (`src/adapters/index.ts`), not a
+ * published subpath, so a function of a module the kit does not publish (`src/server-lib/cli-login.ts`) can be pinned:
+ * an app cannot import that module at all, so the only route that reaches its function is the kit's own handler,
+ * re-exported, whose body imports it relatively. A framework pin only: an app's own entry names its callees by name.
+ */
+export interface KitCallee {
+    kitFile: string
+    name: string
+    member?: string
+}
+
+/** The key a pinned callee is recorded under in `HandlerFacts.kitCalls`: `src/adapters/index.ts#auth.updateProfile`. */
+export function kitCalleeKey(callee: KitCallee): string {
+    return `${callee.kitFile}#${callee.member === undefined ? callee.name : `${callee.name}.${callee.member}`}`
+}
+
+/** A pinned callee as a failure names it. */
+function describeKitCallee(callee: KitCallee): string {
+    const called = callee.member === undefined ? callee.name : `${callee.name}.${callee.member}`
+    return `${called}(…) from SSSB's ${callee.kitFile}`
+}
 
 /**
  * Where one name a handler reads comes from (`HandlerFacts.outsideSources`): the import's specifier, whether it
@@ -399,6 +434,12 @@ export interface HandlerFacts {
     wrappedBy: string | null
     /** Gate name (`gateName`) of every call on the handler's path that has one (`auth.updateProfile`). */
     calls: ReadonlySet<string>
+    /**
+     * The kit's function every call on the handler's path reaches through an import that lands on a file of the kit
+     * (`RootScanner.kitCallKey`), keyed as `kitCalleeKey` writes a pinned callee (`src/adapters/index.ts#auth.updateProfile`).
+     * What a `KitCallee` in a `calls` gate is matched against. Absent is empty.
+     */
+    kitCalls?: ReadonlySet<string>
     /** The handler opens with the inert `if (!isSimulated)` gate and no parameter runs code (`opensWithSimulated404`). */
     opensWithSimulated404: boolean
     /**
@@ -965,7 +1006,11 @@ export function gateHolds(gate: Gate, facts: HandlerFacts, verb?: string): boole
         case 'wrapped-by':
             return facts.wrappedBy !== null && gate.callees.includes(facts.wrappedBy)
         case 'calls':
-            return gate.callees.some((callee) => facts.calls.has(callee))
+            return gate.callees.some((callee) =>
+                typeof callee === 'string'
+                    ? facts.calls.has(callee)
+                    : (facts.kitCalls?.has(kitCalleeKey(callee)) ?? false),
+            )
         case 'opens-with-simulated-404':
             return facts.opensWithSimulated404
     }
@@ -1023,12 +1068,17 @@ export function describeSource(source: ImportSource): string {
 }
 
 export function describeGate(gate: Gate): string {
-    const names = (callees: readonly string[]) => callees.map((c) => `${c}(…)`).join(' or ')
+    const names = (callees: readonly (string | KitCallee)[]) =>
+        callees.map((c) => (typeof c === 'string' ? `${c}(…)` : describeKitCallee(c))).join(' or ')
     switch (gate.kind) {
         case 'wrapped-by':
             return `the handler is itself a call to an imported ${names(gate.callees)}, as in \`export const <VERB> = ${gate.callees[0]}(…)\``
         case 'calls':
-            return `the handler reaches a call to an imported ${names(gate.callees)} on its own path`
+            return gate.callees.every((c) => typeof c !== 'string')
+                ? `the handler reaches a call to ${names(gate.callees)} on its own path, known by the file its ` +
+                      "import lands on, never by its name: a function of the app's own, or one it re-exports, under " +
+                      'that name is not it'
+                : `the handler reaches a call to an imported ${names(gate.callees)} on its own path`
         case 'reads-only':
             return (
                 `the handler is a read (GET, HEAD or OPTIONS, or a page's export) that names nothing from outside itself but inert values ` +
@@ -1378,6 +1428,47 @@ class RootScanner {
             this.kitFiles.set(spelled, own && !this.insideKit ? undefined : file)
         }
         return this.kitFiles.get(spelled)
+    }
+
+    /**
+     * The key (`kitCalleeKey`) of the kit's function `callee` calls, or undefined where it calls none: its head must be
+     * a value import (named, default, or a namespace import whose first member is the export) whose module lands, by the
+     * rule `sameModule` applies, on a file of `@sssb/kit`'s package directory as the app resolves it (`kitFileOf`, so not
+     * the app's own code unless `insideKit`), outside any `node_modules` in it. A relative specifier (the kit's own
+     * source, `./cli-login`) lands by its own path (`lexicalFile`); a bare one only when it names `@sssb/kit` and
+     * resolves through its `exports` map to the file it lands on from the app (`importedFile`), so an unpublished module
+     * is reached only from inside the kit. The name is the one the file exports, whatever the local alias; a barrel that
+     * re-exports it is the barrel (safeinsights/sssb#1001).
+     */
+    kitCallKey(src: Source, callee: ts.Expression): string | undefined {
+        const members: string[] = []
+        let head = unwrap(callee)
+        while (ts.isPropertyAccessExpression(head)) {
+            if (!ts.isIdentifier(head.name)) return undefined
+            members.unshift(head.name.text)
+            head = unwrap(head.expression)
+        }
+        if (!ts.isIdentifier(head)) return undefined
+        const imported = valueImportOf(declarationOf(src, head))
+        if (!imported) return undefined
+        const name = imported.kind === 'namespace' ? members.shift() : imported.name
+        if (name === undefined) return undefined
+        const root = this.kitFileOf('@sssb/kit/package.json')
+        if (root === undefined) return undefined
+        let file: string | undefined
+        if (RELATIVE_SPECIFIER.test(imported.module)) file = lexicalFile(src.fileName, imported.module)
+        else if (packageNameOf(imported.module) === '@sssb/kit') {
+            const target = this.kitFileOf(imported.module)
+            file =
+                target !== undefined && this.importedFile(src.fileName, imported.module, target) === target
+                    ? target
+                    : undefined
+        }
+        const kitDir = path.dirname(root)
+        if (file === undefined || !isWithin(file, kitDir)) return undefined
+        const rel = path.relative(kitDir, file).split(path.sep)
+        if (rel.includes('node_modules')) return undefined
+        return `${rel.join('/')}#${[name, ...members].join('.')}`
     }
 
     /**
@@ -1850,6 +1941,7 @@ class RootScanner {
             kind,
             'fn' in node ? node.fn : undefined,
             (src, specifier, spelled) => this.sameModule(src, specifier, spelled),
+            (src, callee) => this.kitCallKey(src, callee),
         )
         if ('fn' in node) {
             reach.invoke(node.fn)
@@ -1883,6 +1975,7 @@ class RootScanner {
                 actorRefusals: [...reach.actorRefusals],
                 wrappedBy: null,
                 calls: reach.calls,
+                kitCalls: reach.kitCalls,
                 opensWithSimulated404: opensWithSimulated404(node.src, node.fn),
                 reachesCrossSiteGuard: this.opensWithGuard(node.src, node.fn),
                 outsideNames,
@@ -1897,6 +1990,7 @@ class RootScanner {
             actorRefusals: [...reach.actorRefusals],
             wrappedBy: this.wrapperName(node.src, node.call.expression),
             calls: reach.calls,
+            kitCalls: reach.kitCalls,
             opensWithSimulated404: false,
             // A wrapper's result (`export const POST = withX(…)`) is not a shape the guard rule reads: the request the
             // function it returns receives is out of sight, so such a mutation passes only as a machine route's.
@@ -2120,6 +2214,8 @@ const dropped = (outer: Outcome): Outcome => ({ thrown: false, returned: false, 
 /** Walks one handler's path, collecting the calls on it. One instance per handler, never shared. */
 class Reach {
     readonly calls = new Set<string>()
+    /** The kit's functions called on the path, by `kitCalleeKey` (`RootScanner.kitCallKey`). */
+    readonly kitCalls = new Set<string>()
     authorize = false
     /** Each `authorize` call on the path that did not count for its actor, with why (`actorRefusal`). */
     readonly actorRefusals = new Set<string>()
@@ -2164,6 +2260,8 @@ class Reach {
      * or as the kit's own relative import of it. Default: by spelling alone.
      */
     private readonly sameModule: (src: Source, specifier: string, spelled: string) => boolean
+    /** The kit function a callee calls, by its key (`RootScanner.kitCallKey`). Default: none. */
+    private readonly kitCallKey: (src: Source, callee: ts.Expression) => string | undefined
     /** What the handler is: a route's (its wrapper's parameters are the wrapper's), a page's, or a Server Action. */
     private readonly kind: 'route' | 'page' | 'action'
     /** The function Next calls with the request, the page's props or the client's arguments, when the handler is one. */
@@ -2176,12 +2274,14 @@ class Reach {
         entry?: ts.FunctionLikeDeclaration,
         sameModule: (src: Source, specifier: string, spelled: string) => boolean = (_, specifier, spelled) =>
             specifier === spelled,
+        kitCallKey: (src: Source, callee: ts.Expression) => string | undefined = () => undefined,
     ) {
         this.src = src
         this.authorizeModules = authorizeModules
         this.kind = kind
         this.entry = entry
         this.sameModule = sameModule
+        this.kitCallKey = kitCallKey
     }
 
     /** Whether `specifier`, imported by this handler's file, is one of the authorize modules (`sameModule`). */
@@ -2463,6 +2563,8 @@ class Reach {
         // handler) does not.
         const name = gateName(this.src, callee)
         if (name && outcome.runs) this.calls.add(name)
+        const kitCall = outcome.runs ? this.kitCallKey(this.src, callee) : undefined
+        if (kitCall !== undefined) this.kitCalls.add(kitCall)
         // `authorize` throws synchronously, so its denial reaches the outcome wherever a throw here does. It counts only
         // with an actor the handler resolved for this request (the header's "WHOSE ACTOR").
         if (outcome.thrown && this.isAuthorize(callee)) {
@@ -3939,9 +4041,10 @@ function valueImportOf(decl: ts.Declaration | undefined): ValueImport | undefine
  * counts under its local one.
  *
  * WHICH module exports the name is not checked: an app may re-export SSSB's `isSimulated` from its own module, and
- * the webhook wrappers are the app's. `withServiceCaller` is the exception, pinned to SSSB's file (`wrapperName`,
- * `isKitServiceCaller`). So a module that exports a fake under the real name passes. The scan catches a
- * route that lost its gate; it does not stand against one written to fool it (ADR-0012).
+ * the webhook wrappers are the app's. `withServiceCaller` is an exception, pinned to SSSB's file (`wrapperName`,
+ * `isKitServiceCaller`), and so is every framework `calls` gate's callee (`KitCallee`, `RootScanner.kitCallKey`).
+ * Elsewhere a module that exports a fake under the real name passes. The scan catches a route that lost its gate; it
+ * does not stand against one written to fool it (ADR-0012).
  */
 function gateName(src: Source, callee: ts.Expression): string | undefined {
     const members: string[] = []
