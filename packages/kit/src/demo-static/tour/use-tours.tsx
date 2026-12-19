@@ -952,11 +952,11 @@ export function useTours(
         derailedRef.current = derailed
     })
     /**
-     * The step whose script press never left its page (`pageStayed`), and the miss it recorded: if the page does go after
-     * all, later than the wait for it (a cold server's answer), the new page carries on after the press, as it would have,
-     * and the miss is taken back.
+     * The step whose script press was taken to have never left its page (`pageStayed`), the miss it recorded and the run
+     * it was in: if that page goes after all, later than the wait for it (a cold server's answer), and no other move has
+     * replaced the press's in the meantime, the new page carries on after the press, without the miss (`onPageHide`).
      */
-    const stayedRef = useRef<{ tourId: string; idx: number; miss: TourMiss } | null>(null)
+    const stayedRef = useRef<{ tourId: string; idx: number; miss: TourMiss; token: number } | null>(null)
     const [report, setReport] = useState<{ steps: number; misses: StepMiss[] } | null>(null)
     const [speed, setSpeed] = useState<TourSpeed>('normal')
     // The click guard's prompt (safeinsights/sssb#520): up after a stray click or Esc, until Continue or Leave.
@@ -1730,7 +1730,7 @@ export function useTours(
             target: `${what} (its page never left${at >= 0 && cut > 0 ? `; ${cut} later action(s) not run` : ''})`,
         }
         addMiss(miss, next)
-        stayedRef.current = { tourId: target.id, idx: next, miss }
+        stayedRef.current = { tourId: target.id, idx: next, miss, token }
         finishEntry(token, target, step, next, lit)
     }
 
@@ -2582,6 +2582,8 @@ export function useTours(
                 setAdvancing(false)
                 setEntering(null)
             }
+            // At once, not at the commit: a wait that ends before it (`pageStayed`) must not finish a step on this page.
+            derailedRef.current = true
             setDerailed(true)
         }, DERAIL_POLL_MS)
         return () => clearInterval(id)
@@ -2877,6 +2879,28 @@ export function useTours(
         const onPageHide = () => {
             const flagged = own
             own = null
+            // The press whose page was taken to have stayed (`pageStayed`, safeinsights/sssb#1004), its document come after
+            // all: no other move has replaced its record since, and the run is still the one it was in. The new page
+            // carries on after the press (the marker's `ran` says how far), with no place on this page and without the miss.
+            const stayed = stayedRef.current
+            stayedRef.current = null
+            if (flagged && stayed && stayed.idx === flagged.idx && stayed.token === runTokenRef.current) {
+                const current = readResumeMarker()
+                if (current && !current.replay && current.tourId === stayed.tourId && current.idx === stayed.idx) {
+                    const rest: ResumeMarker = { ...current }
+                    delete rest.place
+                    rest.misses = (current.misses ?? []).filter(
+                        (miss) =>
+                            !(
+                                miss.step === stayed.idx &&
+                                miss.action === stayed.miss.action &&
+                                miss.target === stayed.miss.target
+                            ),
+                    )
+                    writeResumeMarker(rest)
+                }
+                return
+            }
             if (!flagged || Date.now() - flagged.at > OWN_MOVE_UNLOAD_MS) return
             const current = readResumeMarker()
             if (!current || current.replay || current.idx !== flagged.idx) return
@@ -2903,33 +2927,6 @@ export function useTours(
             navigation.removeEventListener('navigate', onNavigate)
             window.removeEventListener('pagehide', onPageHide)
         }
-    }, [touring])
-
-    useEffect(() => {
-        // A step whose press was taken for one that never left its page (`pageStayed`) whose page goes after all: the
-        // press did open its document, only late. The new page carries on after it (the marker's `ran` says how far, and
-        // that it navigated), with no place on this page and without the miss.
-        if (!touring) return
-        const onPageHide = () => {
-            const stayed = stayedRef.current
-            stayedRef.current = null
-            if (!stayed) return
-            const current = readResumeMarker()
-            if (!current || current.replay || current.tourId !== stayed.tourId || current.idx !== stayed.idx) return
-            const rest: ResumeMarker = { ...current }
-            delete rest.place
-            rest.misses = (current.misses ?? []).filter(
-                (miss) =>
-                    !(
-                        miss.step === stayed.idx &&
-                        miss.action === stayed.miss.action &&
-                        miss.target === stayed.miss.target
-                    ),
-            )
-            writeResumeMarker(rest)
-        }
-        window.addEventListener('pagehide', onPageHide)
-        return () => window.removeEventListener('pagehide', onPageHide)
     }, [touring])
 
     useEffect(() => {

@@ -455,6 +455,8 @@ const marker = () =>
         idx: number
         replay?: { to: number }
         ran?: { idx: number; done: number; pressed?: boolean; navigated?: boolean }
+        misses?: Array<{ step: number; action: string; target: string }>
+        place?: string
     } | null
 
 /** Wait for the world rather than for a clock: a loaded machine runs the driver's timers late. */
@@ -501,6 +503,8 @@ async function mount(
          * document: `beforeunload` is dispatched before the click returns.
          */
         linkUnloads?: boolean
+        /** Called inside a press on `app-link`, as the browser's `navigate` for its document fires then. */
+        onLink?: () => void
     } = {},
 ): Promise<Mounted> {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -571,6 +575,7 @@ async function mount(
                     href="https://elsewhere.example.test/"
                     onClick={() => {
                         counts.link += 1
+                        options.onLink?.()
                         if (options.linkUnloads) window.dispatchEvent(new Event('beforeunload'))
                     }}
                 >
@@ -1343,10 +1348,46 @@ describe('useTours, a press that reloads the page (safeinsights/sssb#567)', () =
         expect(stepMisses()).toBe('0')
         expect(byTestId('tour-bar')?.getAttribute('data-miss-list') ?? '').not.toContain('its page never left')
         expect(byTestId('tour-spotlight')?.getAttribute('data-lit') ?? null).toBeNull()
+        // Exit ends the advance still waiting: the driver is the page's, and nothing of it may drive on into the next test.
+        await press('tour-exit')
+        await until(() => !driver.isDriving())
+        expect(driver.isDriving()).toBe(false)
     })
 
+    /**
+     * A Navigation API whose `navigate` fires inside the link's press, as a browser's does for the link's document, and
+     * one more move the test makes itself (the viewer's reload).
+     */
+    function linkNavigation() {
+        const listeners = new Set<(event: unknown) => void>()
+        Object.defineProperty(window, 'navigation', {
+            value: {
+                addEventListener: (_type: string, listener: (event: unknown) => void) => void listeners.add(listener),
+                removeEventListener: (_type: string, listener: (event: unknown) => void) =>
+                    void listeners.delete(listener),
+            },
+            configurable: true,
+            writable: true,
+        })
+        cleanups.push(() => {
+            delete (window as { navigation?: unknown }).navigation
+        })
+        const fire = (navigationType: 'push' | 'reload', userInitiated: boolean) => {
+            for (const listener of listeners)
+                listener({
+                    navigationType,
+                    userInitiated,
+                    cancelable: false,
+                    destination: { url: 'https://elsewhere.example.test/', key: null },
+                    preventDefault: () => undefined,
+                })
+        }
+        return { onLink: () => fire('push', false), viewerReload: () => act(() => fire('reload', true)) }
+    }
+
     it('takes the miss back, and carries on after the press, when the page goes after all (#1004)', async () => {
-        await stayAfterLink('linking')
+        const { onLink } = linkNavigation()
+        await stayAfterLink('linking', { onLink })
         await runOut()
         await until(() => settledOn() === '1')
         expect(marker()?.misses).toHaveLength(1)
@@ -1358,6 +1399,19 @@ describe('useTours, a press that reloads the page (safeinsights/sssb#567)', () =
         expect(marker()?.misses).toEqual([])
         expect(marker()?.place).toBeUndefined()
         expect(marker()?.ran).toMatchObject({ idx: 0, done: 1, navigated: true })
+    })
+
+    it('keeps the miss and the place when the page goes by another move, the viewer’s reload (#1004)', async () => {
+        const { onLink, viewerReload } = linkNavigation()
+        await stayAfterLink('linking', { onLink })
+        await runOut()
+        await until(() => settledOn() === '1')
+        viewerReload()
+        await act(async () => {
+            window.dispatchEvent(new Event('pagehide'))
+        })
+        expect(marker()?.misses).toHaveLength(1)
+        expect(marker()?.place).toBeDefined()
     })
 
     it("lets the wait for the link's document go when the engine unmounts, so no state is set after it (#785)", async () => {

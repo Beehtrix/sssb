@@ -22,6 +22,11 @@ has run out with the page still here, the engine now:
 
 Only a story nothing has moved since the wait began finishes this way: the run token one past the step's own (the
 press's bump; a Back, an Exit or a remount moves it), no Next pressed since (an advance moves the run token only once
-it lands), and no derail. And if the page does go after all, later than the wait (a cold server's answer), the
-`pagehide` takes the record back: the marker loses the step's place and the miss, and keeps `ran`, so the new page
-carries on after the press as it did before this change.
+it lands), and no derail (the location poll marks one at once, not at its render's commit).
+
+If the page does go after all, later than the wait (a cold server's answer), the `pagehide` takes the record back: the
+marker loses the step's place and the miss, and keeps `ran`, so the new page carries on after the press as it did before
+this change. It does so only when the last `navigate` the page saw is still the press's own and the run is the one the
+step stayed in: a reload, the viewer's Back, the address bar or a later step's move keep the place and the miss. Where
+the browser has no Navigation API, which says what kind of move a `navigate` is, the record is never taken back: a late
+leave there comes up derailed, as before.
