@@ -1,14 +1,17 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { auth, db } from '../adapters/index'
 import { describeFailure } from '../adapters/people-directory'
+import { issuedBeforeMembership } from '../authz/authorize'
 import type { Credential } from '../core/abilities'
 import { orgIdentityForId } from '../db/org-lookup'
+import { tenantSlugForId } from '../db/personal-data-lookups'
 import {
     type PersonalTokenRow,
     insertPersonalToken,
     listPersonalTokens,
     revokePersonalToken,
     revokePersonalTokensInTeam,
+    revokeLivePersonalToken,
     findAndTouchLivePersonalToken,
     findDeadPersonalToken,
 } from '../db/personal-tokens'
@@ -31,8 +34,8 @@ export { PERSONAL_TOKENS_MAX_DAILY, PERSONAL_TOKENS_MAX_LIVE } from '../db/perso
  *     authorize(actor, 'create', { type: 'Item', orgId: org.id })
  *
  * The person mints, lists and revokes their tokens through the kit's handlers (`@sssb/kit/server-lib/personal-token-handlers`)
- * and the profile's `PersonalTokensSection`. A command-line tool's loopback login is SSSB's (./cli-login.ts, mounted
- * through ./cli-login-handlers.ts); an app that approves a login of its own (a device login) issues the token with
+ * and the profile's `PersonalTokensSection`. A command-line tool's loopback and device logins are SSSB's (./cli-login.ts
+ * and ./device-login.ts, mounted through their handlers); an app that approves a login of its own issues the token with
  * {@link issuePersonalToken}, after its own `authorize` and step-up.
  *
  * THE TOKEN. `sssb_pat_<tenant>_<secret>`: the tenant's id (32 hex digits, its uuid without hyphens), so the row can be
@@ -44,10 +47,13 @@ export { PERSONAL_TOKENS_MAX_DAILY, PERSONAL_TOKENS_MAX_LIVE } from '../db/perso
  * time it is used (`requirePersonCaller`): once they are no longer a member there, a call with it is refused (401),
  * though it still matches its row. SSSB revokes it (`standing`) when it is next used and the team's member list,
  * read without error and naming someone, lacks them (never under a fixed org source, whose teams list no one), or at
- * once when a manager removes them through SSSB's team handler (`member-removed`). It
- * never wields an operator's `manageAll`, and reaches a session-only subject only where the app's
- * `nonSessionAdministration` widens that subject to `api-token`. It never mints another token: `PersonalToken` create
- * takes a session.
+ * once when a manager removes them through SSSB's team handler (`member-removed`). A token minted before its owner's
+ * current membership of the team began is refused and revoked too (`standing`; safeinsights/sssb#1009), and so is one
+ * minted without a second factor once the deployment requires one of its owner (`second-factor`, #985). After a
+ * database restore, the restore guard revokes every live token of the tenant (`restore`, #991,
+ * ./personal-token-restore-guard.ts). It never wields an operator's `manageAll`, and reaches a session-only subject only where the app's
+ * `nonSessionAdministration` widens that subject to `api-token`. It never mints, lists or revokes tokens: the
+ * `PersonalToken` subject takes a session for each (#1011).
  */
 
 /** The header a token arrives in. */
@@ -79,6 +85,74 @@ const KEPT_RECHECK_MS = 5 * 60 * 1_000
 const KEPT_MAX = 1_000
 /** Token row id → until when `standingLost` leaves it alone. */
 const keptUntil = new Map<string, number>()
+
+/**
+ * How long a person the deployment does not require a second factor of is not asked about again, for a token minted
+ * without one: each ask reads their teams from the identity provider. In this process only.
+ */
+const UNCOVERED_RECHECK_MS = 5 * 60 * 1_000
+/** The most people {@link uncoveredUntil} remembers; past it, it forgets them all. */
+const UNCOVERED_MAX = 1_000
+/** `<tenant id> <user id>` → until when a token of theirs minted without a second factor is not asked about. */
+const uncoveredUntil = new Map<string, number>()
+/**
+ * How long after it was given a "not required" answer still stands when an ask fails (the identity provider throttles
+ * or is down), so a provider's bad minute does not refuse every token minted without a second factor; and how long a
+ * failed ask waits before the next. In this process only.
+ */
+const UNCOVERED_STALE_MS = 15 * 60 * 1_000
+const FAILED_ASK_BACKOFF_MS = 60 * 1_000
+/** Whether the missing coverage read has been said once, in this process. */
+let warnedNoAccountCheck = false
+/** `<tenant id> <user id>` → when the provider last said a factor is not required of them. */
+const uncoveredAt = new Map<string, number>()
+
+/**
+ * Whether the deployment requires a second factor of the owner of a token minted without one (safeinsights/sssb#985),
+ * asked of the auth port and remembered for {@link UNCOVERED_RECHECK_MS} when it does not. Throws what the port throws.
+ */
+async function secondFactorNowRequired(tenantId: string, userId: string): Promise<boolean> {
+    if (!auth.secondFactorCoversAccount) {
+        if (!warnedNoAccountCheck) {
+            warnedNoAccountCheck = true
+            console.warn(
+                'SSSB personal tokens: the auth port has no secondFactorCoversAccount, so a token minted without a second ' +
+                    'factor is never revoked when one becomes required (safeinsights/sssb#985)',
+            )
+        }
+        return false
+    }
+    const key = `${tenantId} ${userId}`
+    const now = Date.now()
+    if ((uncoveredUntil.get(key) ?? 0) > now) return false
+    let covered: boolean
+    try {
+        const tenantSlug = await tenantSlugForId(db, tenantId)
+        if (tenantSlug === null) return false
+        covered = await auth.secondFactorCoversAccount(tenantSlug, userId)
+    } catch (error) {
+        // The provider said "not required" recently enough: that stands, and it is asked again after a short wait, so
+        // a failing provider is not asked on every use. Past the stale window the failure refuses.
+        const at = uncoveredAt.get(key)
+        if (at !== undefined && now - at < UNCOVERED_STALE_MS) {
+            uncoveredUntil.set(key, Math.min(now + FAILED_ASK_BACKOFF_MS, at + UNCOVERED_STALE_MS))
+            return false
+        }
+        throw error
+    }
+    if (covered) {
+        uncoveredUntil.delete(key)
+        uncoveredAt.delete(key)
+        return true
+    }
+    if (uncoveredUntil.size >= UNCOVERED_MAX || uncoveredAt.size >= UNCOVERED_MAX) {
+        uncoveredUntil.clear()
+        uncoveredAt.clear()
+    }
+    uncoveredUntil.set(key, now + UNCOVERED_RECHECK_MS)
+    uncoveredAt.set(key, now)
+    return false
+}
 
 /**
  * Why {@link issuePersonalToken} refused: a 400 for the first two, a 409 for `too-many` and `erasing`, and a 503 for
@@ -136,6 +210,12 @@ export interface IssuePersonalTokenInput {
      */
     credential?: Credential | null
     /**
+     * Whether the session that minted it, or approved the login that issues it, had passed a second factor of a person
+     * who has one set up (`sessionPassedOwnSecondFactor(user)`, `@sssb/kit/core/second-factor`). A token issued without one is revoked once the deployment requires a
+     * second factor of its person (reason `second-factor`). Absent reads as `false`.
+     */
+    secondFactor?: boolean
+    /**
      * How the token was asked for, recorded on the audit row as `via`: a lower-case slug of up to 32 characters, such as
      * SSSB's `cli-login`. Absent for a mint on the profile.
      */
@@ -159,10 +239,11 @@ export interface IssuedPersonalToken {
  *     const orgId = await orgIdForSlug(db, tenantId, user.orgSlug)
  *     authorize(user, orgId, 'create', { type: 'PersonalToken', ownerId: user.id, orgId })
  *     if (await auth.secondFactorCoversPerson?.()) requireRecentSecondFactor(user, { maxAgeMinutes: 10 })
- *     const { token } = await issuePersonalToken({ tenantId, orgId, userId: user.id, label, expiresAt })
+ *     const secondFactor = sessionPassedOwnSecondFactor(user)     // @sssb/kit/core/second-factor
+ *     const { token } = await issuePersonalToken({ tenantId, orgId, userId: user.id, label, expiresAt, secondFactor })
  *
- * That is how SSSB's own handler mints one (`mintPersonalTokenPOST`). An app's command-line login (a loopback or
- * device login it approves in a page of its own) authorizes and steps up the same way in its APPROVAL, then calls this
+ * That is how SSSB's own handler mints one (`mintPersonalTokenPOST`). An app's own command-line login (one it approves
+ * in a page of its own) authorizes and steps up the same way in its APPROVAL, then calls this
  * either there or in the route that trades the one-time code the approval recorded, with the person, tenant and team
  * that approval recorded, never ones the trade's request names. The token acts as the person, so whatever calls this
  * has already decided that the person at the keyboard is its owner. It authorizes nothing itself, and nothing checks
@@ -201,6 +282,7 @@ export async function issuePersonalToken(input: IssuePersonalTokenInput): Promis
         label,
         hash: hashOf(token),
         expiresAt,
+        secondFactor: input.secondFactor === true,
         audit: {
             actorUserId: userId,
             credential: input.credential ?? null,
@@ -301,7 +383,15 @@ async function refused(tenantId: string, hash: string): Promise<void> {
  * moves its last use to now (at most once a minute). When `requirePersonCaller` then finds its person no longer a
  * member of its team, the caller is refused, and `standingLost` revokes every live token of theirs in that team
  * (reason `standing`, recorded by `system:personal-tokens`) once the team's member list confirms they are gone, so the
- * list shows why it stopped.
+ * list shows why it stopped. When the list still names them, it revokes only this token, and only where the member
+ * read says their membership began after it was minted (`issuedAt`, more than five minutes after).
+ *
+ * A token minted without a second factor (`second_factor` false, every token from before migration 0044 included) is
+ * judged before it acts: where the auth port says the deployment requires a second factor of its person
+ * (`secondFactorCoversAccount`), it is refused and revoked (`second-factor`). A "not required" answer is kept for five
+ * minutes in the process, and while the provider cannot answer it stands for fifteen minutes from when it was given,
+ * asking again at most once a minute; past that, or with no answer yet, the call is refused and nothing revoked. A port
+ * without the read leaves such a token alone, and says so once in the server's log.
  *
  * A token refused against its own row, revoked, expired, or its owner no longer a member of its team, is recorded on
  * the team's audit trail as `sign-in.failed` (reason `revoked`, `expired` or `standing`), as its owner, at most once
@@ -326,11 +416,33 @@ export const personalTokens: PersonCredentialVerifier = Object.freeze({
             await withinRefusalBudget(refused(tenantId, hash))
             return null
         }
+        if (!live.secondFactor) {
+            // Minted without a second factor: refused, and revoked so its owner's list says why, once the deployment
+            // requires one of its person. A read that fails refuses this call and revokes nothing.
+            let required: boolean
+            try {
+                required = await secondFactorNowRequired(live.tenantId, live.userId)
+            } catch (error) {
+                console.error(`[personal-tokens] a token's second factor was not judged: ${describeFailure(error)}`)
+                return null
+            }
+            if (required) {
+                await revokeLivePersonalToken(db, {
+                    tenantId: live.tenantId,
+                    id: live.id,
+                    reason: 'second-factor',
+                    by: { actorUserId: TOKENS_ACTOR },
+                })
+                await withinRefusalBudget(refused(tenantId, hash))
+                return null
+            }
+        }
         return {
             userId: live.userId,
             tenantId: live.tenantId,
             orgId: live.orgId,
             credential: { kind: PERSONAL_TOKEN_KIND, id: live.id },
+            issuedAt: live.createdAt,
         }
     },
     async standingLost(verified: VerifiedPersonCredential): Promise<void> {
@@ -356,6 +468,19 @@ export const personalTokens: PersonCredentialVerifier = Object.freeze({
         if (!org) return
         const members = await auth.listMembers(org.slug, { tenantId: verified.tenantId })
         if (members.length === 0 || members.some((m) => m.status === 'active' && m.id === verified.userId)) {
+            // Listed: refused because the token was issued to an earlier membership (safeinsights/sssb#1009), which
+            // the standing read again says for certain, so it is revoked; or for a state that may pass (a ban), kept.
+            // Only this token: their tokens of the membership they hold now are theirs to keep.
+            const standing = await auth.getMember(org.slug, verified.userId, { tenantId: verified.tenantId })
+            if (standing && issuedBeforeMembership(verified.issuedAt, standing.memberSince)) {
+                await revokeLivePersonalToken(db, {
+                    tenantId: verified.tenantId,
+                    id: verified.credential.id,
+                    reason: 'standing',
+                    by: { actorUserId: TOKENS_ACTOR },
+                })
+                return
+            }
             if (keptUntil.size >= KEPT_MAX) keptUntil.clear()
             keptUntil.set(verified.credential.id, now + KEPT_RECHECK_MS)
             return

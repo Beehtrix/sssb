@@ -88,6 +88,20 @@ export function passedSecondFactor(
     return maxAgeMinutes === undefined || age <= maxAgeMinutes
 }
 
+/**
+ * Whether `user`'s session passed a second factor of a person who has one set up: what a credential minted from the
+ * session records (safeinsights/sssb#985). A provider may count a check that is no factor of the person's (Clerk's
+ * emailed code for a new device) as the session's second factor, so passing one is not enough alone.
+ */
+export function sessionPassedOwnSecondFactor(
+    user:
+        | { secondFactor?: SecondFactorState | undefined; sessionSecondFactor?: SessionSecondFactor | undefined }
+        | null
+        | undefined,
+): boolean {
+    return hasSecondFactor(user) && passedSecondFactor(user)
+}
+
 /** How many backup codes a person is given at once. */
 export const BACKUP_CODE_COUNT = 10
 

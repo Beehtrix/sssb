@@ -21,6 +21,8 @@ export interface NewCliLoginCode {
     redirectUri: string
     label: string
     expiresInDays: number | null
+    /** Whether the approving session had passed a second factor: the token the trade issues carries it. */
+    secondFactor: boolean
     /** How long the code lives, in milliseconds (at most ten minutes, the table's CHECK). */
     lifetimeMs: number
 }
@@ -33,6 +35,8 @@ export interface TakenCliLoginCode {
     redirectUri: string
     label: string
     expiresInDays: number | null
+    /** Whether the approving session had passed a second factor. */
+    secondFactor: boolean
 }
 
 /** How many command-line logins one person may approve in one team in a day: a loop of approvals is bounded. */
@@ -83,6 +87,7 @@ export async function insertCliLoginCode(
                 // judges expiry by the database's.
                 eb.cast<string>(eb.val(new Date(now).toISOString()), 'timestamptz').as('created_at'),
                 eb.cast<string>(eb.val(new Date(now + code.lifetimeMs).toISOString()), 'timestamptz').as('expires_at'),
+                eb.cast<boolean>(eb.val(code.secondFactor), 'boolean').as('second_factor'),
             ])
             .where(({ not, exists, selectFrom }) =>
                 not(
@@ -141,6 +146,7 @@ export async function insertCliLoginCode(
                 'expires_in_days',
                 'created_at',
                 'expires_at',
+                'second_factor',
             ])
             .expression(source)
             .returning('id')
@@ -212,6 +218,7 @@ export async function takeCliLoginCode(db: DbPort, tenantId: string, hash: strin
                 'redirect_uri',
                 'label',
                 'expires_in_days',
+                'second_factor',
                 eb('expires_at', '>', family.currentTime()).as('live'),
             ])
             .executeTakeFirst()
@@ -223,6 +230,7 @@ export async function takeCliLoginCode(db: DbPort, tenantId: string, hash: strin
             redirectUri: row.redirect_uri,
             label: row.label,
             expiresInDays: row.expires_in_days,
+            secondFactor: row.second_factor === true,
         }
     })
 }

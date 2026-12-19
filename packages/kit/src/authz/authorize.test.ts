@@ -373,6 +373,25 @@ describe('abilityActorFromCredential (a person who arrived without a session)', 
     const depot = orgIdentity('org-depot', 'depot')
     const badge = { kind: 'fixture-badge', id: 'badge-7' } as const
 
+    test('gives no standing to a credential issued before the membership began, past five minutes of skew (#1009)', async () => {
+        const since = '2026-12-19T12:00:00.000Z'
+        const w = world({ 'fixture-lead': { role: 'admin', restricted: false, memberSince: since } })
+        const input = (issuedAt?: string) => ({
+            userId: 'fixture-lead',
+            org: depot,
+            credential: badge,
+            ...(issuedAt === undefined ? {} : { issuedAt }),
+        })
+        expect(await abilityActorFromCredential(w.auth, input('2026-12-19T11:54:59.000Z'))).toBeNull()
+        expect(await abilityActorFromCredential(w.auth, input('2026-12-19T11:55:01.000Z'))).not.toBeNull()
+        expect(await abilityActorFromCredential(w.auth, input('2026-12-20T00:00:00.000Z'))).not.toBeNull()
+        // Either side unsaid, or unreadable: judged by membership alone.
+        expect(await abilityActorFromCredential(w.auth, input())).not.toBeNull()
+        expect(await abilityActorFromCredential(w.auth, input('not a time'))).not.toBeNull()
+        w.members.set('fixture-lead', { role: 'admin', restricted: false })
+        expect(await abilityActorFromCredential(w.auth, input('2000-01-01T00:00:00.000Z'))).not.toBeNull()
+    })
+
     test('is the PERSON, with the standing the auth port reports and the credential that proved them', async () => {
         const w = world({ 'fixture-lead': { role: 'admin', restricted: false } })
         const actor = await abilityActorFromCredential(w.auth, {
