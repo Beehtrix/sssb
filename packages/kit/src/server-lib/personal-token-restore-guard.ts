@@ -21,10 +21,13 @@ import { checkErasureLogKey, ERASURE_LOG_PREFIX, type ErasureLogDeps } from './e
  * `system:personal-tokens`), and every person mints again; the tokens minted after the backup were lost with their rows
  * anyway. A warning says so in the server's log.
  *
- * What it misses: a revocation no tick noted before the restore (a backup, a revocation and a restore within one tick's
- * interval). A storage read that is out of date only makes storage look behind, which never revokes anything; a write
- * that fails leaves the database ahead, and the next tick writes it. With storage `none` there is no guard, as there is
- * no erasure log: a restore then brings revoked tokens back.
+ * What it misses: a revocation no tick noted before the restore (a backup, a revocation and a restore before the guard
+ * next stepped the tenant: one tick, or more on a deployment with more tenants than one tick steps). A storage read
+ * that is out of date only makes storage look behind, which never revokes anything; a write that fails leaves the
+ * database ahead, and the next tick writes it. Two ticks that overlap can still leave storage one counter behind until
+ * the next tick (safeinsights/sssb#1032). With storage `none` there is no guard, as there is no erasure log: a restore
+ * then brings revoked tokens back. It fails safe the other way: anything that loses the counter rows while storage
+ * keeps its objects reads as a restore, and revokes every live token (../db/personal-token-restore-guard.ts).
  *
  * THE OBJECT. `personal-data-log/personal-tokens/<tenant id>.json`: `{ version: 1, tenantId, beat, mac }`, the MAC an
  * HMAC-SHA256 under `ERASURE_LOG_KEY` of the tenant and the counter, so an object someone else put in the bucket is
@@ -130,9 +133,9 @@ export interface RestoreGuardResult {
 }
 
 /**
- * The most of a tick the guard takes, and never more than half of what is left of the window it is given: the rest
- * goes to the audit purge behind it. Once it detects a restore it takes the whole window, since a restore is the whole
- * database's and every tenant has tokens to revoke.
+ * The most of a tick the guard takes, and never more than half of what is left of the window it is given (none, once
+ * the window has passed: then only its first round runs): the rest goes to the audit purge behind it. Once it detects
+ * a restore it takes the whole window, since a restore is the whole database's and every tenant has tokens to revoke.
  */
 const RESTORE_GUARD_SLICE_MS = 2_000
 
@@ -140,13 +143,13 @@ const RESTORE_GUARD_SLICE_MS = 2_000
 const RESTORE_GUARD_CONCURRENCY = 8
 
 /**
- * The guard over every tenant, for the scheduled tick (./scheduled-tick.ts), which runs it after the personal-data work
- * in the audit purge's window, where storage keeps the erasure log. Each tenant's step is one storage read, one short
- * transaction and, when something moved, a second read and a write. It takes at most {@link RESTORE_GUARD_SLICE_MS} of
- * the window it is given, runs {@link RESTORE_GUARD_CONCURRENCY} tenants' steps at once, and takes the tenants in a new
- * random order each tick (`shuffled`), so a deployment with more tenants than one slice steps reaches each in turn. The
- * deadline is checked before each tenant's step starts; past it, the rest are `deferred`. A tenant's failure is a
- * warning, and the others go on.
+ * The guard over every tenant: the last step of the personal-data tick (./personal-data-tick.ts), where storage keeps
+ * the erasure log, in the budget the scheduled tick gives it, the audit purge's window (./scheduled-tick.ts). Each
+ * tenant's step is one storage read, one short transaction and, when something moved, a second read and a write. It
+ * runs {@link RESTORE_GUARD_CONCURRENCY} tenants' steps at once, starts the first round of them whatever the clock says,
+ * and starts no further step past its slice ({@link RESTORE_GUARD_SLICE_MS}); the tenants it did not start are
+ * `deferred`. It takes the tenants in a new random order each tick (`shuffled`), so a deployment with more tenants than
+ * one tick steps reaches each of them over several. A tenant's failure is a warning, and the others go on.
  */
 export async function runPersonalTokenRestoreGuard(
     db: DbPort,

@@ -80,7 +80,8 @@ export interface CliLoginApproval {
     label: string
     expiresInDays: number | null
     /**
-     * Whether the approving session had passed a second factor (`user.sessionSecondFactor !== undefined`): the token the
+     * Whether the approving session had passed a second factor of a person who has one set up
+     * (`sessionPassedOwnSecondFactor(user)`, `@sssb/kit/core/second-factor`): the token the
      * trade issues carries it, and one without it is revoked once the deployment requires a second factor of its
      * person. Absent reads as `false`.
      */

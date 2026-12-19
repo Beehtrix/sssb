@@ -15,10 +15,10 @@ Read this before accepting a personal API token, a service key, a machine upload
   no longer a member of its team; SSSB revokes it then when the team's member list confirms they left (never under a
   fixed org source, whose teams list no one), and at once when a manager removes them through the kit's team handler.
   A token minted before its person's current membership of its team began (removed and added again since, at the
-  identity provider directly) is refused and revoked. A token never mints, lists or revokes tokens (only a session
+  identity provider directly) is refused and revoked, where the identity provider says when it began (Clerk does). A token never mints, lists or revokes tokens (only a session
   does), never wields `manageAll`, and reaches a session-only subject only where your `nonSessionAdministration` names
-  `api-token`. After a database restore, the scheduled tick revokes every live token of a tenant where one had been
-  revoked since the backup, and each person mints again: SSSB keeps a counter of revocations beside the erasure log, in
+  `api-token`. After a database restore, the scheduled tick revokes every live token of a tenant where a revocation made
+  since the backup had been counted, and each person mints again: SSSB keeps a counter of revocations beside the erasure log, in
   storage, which a restore does not touch. With storage `none` nothing is kept, and a restore brings revoked tokens
   back.
 - SSSB ships a command-line login a CLI on the person's own machine runs (OAuth's for a native app, with PKCE): the

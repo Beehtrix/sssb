@@ -34,8 +34,8 @@ export { PERSONAL_TOKENS_MAX_DAILY, PERSONAL_TOKENS_MAX_LIVE } from '../db/perso
  *     authorize(actor, 'create', { type: 'Item', orgId: org.id })
  *
  * The person mints, lists and revokes their tokens through the kit's handlers (`@sssb/kit/server-lib/personal-token-handlers`)
- * and the profile's `PersonalTokensSection`. A command-line tool's loopback login is SSSB's (./cli-login.ts, mounted
- * through ./cli-login-handlers.ts); an app that approves a login of its own (a device login) issues the token with
+ * and the profile's `PersonalTokensSection`. A command-line tool's loopback and device logins are SSSB's (./cli-login.ts
+ * and ./device-login.ts, mounted through their handlers); an app that approves a login of its own issues the token with
  * {@link issuePersonalToken}, after its own `authorize` and step-up.
  *
  * THE TOKEN. `sssb_pat_<tenant>_<secret>`: the tenant's id (32 hex digits, its uuid without hyphens), so the row can be
@@ -47,10 +47,13 @@ export { PERSONAL_TOKENS_MAX_DAILY, PERSONAL_TOKENS_MAX_LIVE } from '../db/perso
  * time it is used (`requirePersonCaller`): once they are no longer a member there, a call with it is refused (401),
  * though it still matches its row. SSSB revokes it (`standing`) when it is next used and the team's member list,
  * read without error and naming someone, lacks them (never under a fixed org source, whose teams list no one), or at
- * once when a manager removes them through SSSB's team handler (`member-removed`). It
- * never wields an operator's `manageAll`, and reaches a session-only subject only where the app's
- * `nonSessionAdministration` widens that subject to `api-token`. It never mints another token: `PersonalToken` create
- * takes a session.
+ * once when a manager removes them through SSSB's team handler (`member-removed`). A token minted before its owner's
+ * current membership of the team began is refused and revoked too (`standing`; safeinsights/sssb#1009), and so is one
+ * minted without a second factor once the deployment requires one of its owner (`second-factor`, #985). After a
+ * database restore, the restore guard revokes every live token of the tenant (`restore`, #991,
+ * ./personal-token-restore-guard.ts). It never wields an operator's `manageAll`, and reaches a session-only subject only where the app's
+ * `nonSessionAdministration` widens that subject to `api-token`. It never mints, lists or revokes tokens: the
+ * `PersonalToken` subject takes a session for each (#1011).
  */
 
 /** The header a token arrives in. */
@@ -207,8 +210,8 @@ export interface IssuePersonalTokenInput {
      */
     credential?: Credential | null
     /**
-     * Whether the session that minted it, or approved the login that issues it, had passed a second factor
-     * (`user.sessionSecondFactor !== undefined`). A token issued without one is revoked once the deployment requires a
+     * Whether the session that minted it, or approved the login that issues it, had passed a second factor of a person
+     * who has one set up (`sessionPassedOwnSecondFactor(user)`, `@sssb/kit/core/second-factor`). A token issued without one is revoked once the deployment requires a
      * second factor of its person (reason `second-factor`). Absent reads as `false`.
      */
     secondFactor?: boolean
@@ -236,11 +239,11 @@ export interface IssuedPersonalToken {
  *     const orgId = await orgIdForSlug(db, tenantId, user.orgSlug)
  *     authorize(user, orgId, 'create', { type: 'PersonalToken', ownerId: user.id, orgId })
  *     if (await auth.secondFactorCoversPerson?.()) requireRecentSecondFactor(user, { maxAgeMinutes: 10 })
- *     const secondFactor = user.sessionSecondFactor !== undefined
+ *     const secondFactor = sessionPassedOwnSecondFactor(user)     // @sssb/kit/core/second-factor
  *     const { token } = await issuePersonalToken({ tenantId, orgId, userId: user.id, label, expiresAt, secondFactor })
  *
- * That is how SSSB's own handler mints one (`mintPersonalTokenPOST`). An app's command-line login (a loopback or
- * device login it approves in a page of its own) authorizes and steps up the same way in its APPROVAL, then calls this
+ * That is how SSSB's own handler mints one (`mintPersonalTokenPOST`). An app's own command-line login (one it approves
+ * in a page of its own) authorizes and steps up the same way in its APPROVAL, then calls this
  * either there or in the route that trades the one-time code the approval recorded, with the person, tenant and team
  * that approval recorded, never ones the trade's request names. The token acts as the person, so whatever calls this
  * has already decided that the person at the keyboard is its owner. It authorizes nothing itself, and nothing checks
@@ -380,7 +383,15 @@ async function refused(tenantId: string, hash: string): Promise<void> {
  * moves its last use to now (at most once a minute). When `requirePersonCaller` then finds its person no longer a
  * member of its team, the caller is refused, and `standingLost` revokes every live token of theirs in that team
  * (reason `standing`, recorded by `system:personal-tokens`) once the team's member list confirms they are gone, so the
- * list shows why it stopped.
+ * list shows why it stopped. When the list still names them, it revokes only this token, and only where the member
+ * read says their membership began after it was minted (`issuedAt`, more than five minutes after).
+ *
+ * A token minted without a second factor (`second_factor` false, every token from before migration 0044 included) is
+ * judged before it acts: where the auth port says the deployment requires a second factor of its person
+ * (`secondFactorCoversAccount`), it is refused and revoked (`second-factor`). A "not required" answer is kept for five
+ * minutes in the process, and while the provider cannot answer it stands for fifteen minutes from when it was given,
+ * asking again at most once a minute; past that, or with no answer yet, the call is refused and nothing revoked. A port
+ * without the read leaves such a token alone, and says so once in the server's log.
  *
  * A token refused against its own row, revoked, expired, or its owner no longer a member of its team, is recorded on
  * the team's audit trail as `sign-in.failed` (reason `revoked`, `expired` or `standing`), as its owner, at most once

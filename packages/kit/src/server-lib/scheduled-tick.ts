@@ -297,8 +297,8 @@ export interface ScheduledTickOptions {
 
 /**
  * Runs one tick: the wake, then the jobs port's sweep, then the due schedules, then the due job retries, then the due
- * deliveries, then the due personal-data erasures, the replay after a backup restore and the due exports, then the
- * one-time second-factor sweep and the audit purge, each drain bounded by `options.budget` (the defaults, for any value
+ * deliveries, then the due personal-data erasures, the replay after a backup restore, the due exports and the personal
+ * API tokens' restore guard (in the audit purge's window), then the one-time second-factor sweep and the audit purge, each drain bounded by `options.budget` (the defaults, for any value
  * left out) and fair across tenants.
  * `options.clock` is the wall clock the wake and the windows are read against, `Date.now` unless a test passes its own;
  * it never sets "now" for what is due. `options.random` is the draws that shuffle the tenants and their rows,
