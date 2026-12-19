@@ -182,6 +182,16 @@ export interface StartedDeviceLogin {
 }
 
 /**
+ * `text` with its trailing slashes removed, by a loop: the regex it replaces (`/\/+$/`) backtracks over a long run of
+ * slashes that does not end the string, polynomial time on input an origin could carry.
+ */
+function withoutTrailingSlashes(text: string): string {
+    let end = text.length
+    while (end > 0 && text.charCodeAt(end - 1) === 0x2f) end--
+    return text.slice(0, end)
+}
+
+/**
  * Starts a device login for a CLI that is nobody yet: a request in its tenant, and the codes. `origin` is the app's
  * public origin and `locale` the page's, for the address the person opens; `address` is `clientAddress(request)`.
  *
@@ -233,7 +243,7 @@ export async function startDeviceLogin(input: {
             return {
                 deviceCode,
                 userCode: `${user.slice(0, 4)}-${user.slice(4)}`,
-                verificationUri: `${input.origin.replace(/\/+$/, '')}/${input.locale}/device`,
+                verificationUri: `${withoutTrailingSlashes(input.origin)}/${input.locale}/device`,
                 expiresIn: LIFETIME_MS / 1_000,
                 interval: INTERVAL_SECONDS,
             }

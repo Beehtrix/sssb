@@ -33,7 +33,7 @@ const CODES_STEP = `
  *   days, or null for none), as the person approved them.
  * - `created_at`, `expires_at`: the code is valid at most ten minutes (CHECK); the service gives it five, both ends
  *   on the server's clock. A trade deletes any code it is handed, an approval the person's own expired codes, and an
- *   erasure the person's; an untraded code otherwise stays expired in the table.
+ *   erasure the person's; the scheduled tick deletes the rest fifteen minutes after they expire (0044).
  *
  * `app_user` gets SELECT, INSERT and DELETE, and no UPDATE: a code is taken by deleting it (`DELETE … RETURNING`), so
  * two trades of one code cannot both succeed, and the approval deletes the person's expired codes. Nothing can change

@@ -31,7 +31,7 @@ Read this before accepting a personal API token, a service key, a machine upload
   sign in without the page's query: the page sends them itself, with its whole address (path and query) as `returnTo`
   for `auth.signInPath`, and send `frame-ancestors 'self'` (or `'none'`) for it, so no other origin frames its Approve
   button. A code lives five minutes, is used once (a trade whose verifier or redirect does not match
-  spends it, and a person no longer in the team gets nothing for theirs), and is erased with its person; the token's audit row says `via: 'cli-login'`. Your CLI copies SSSB's
+  spends it, and a person no longer in the team gets nothing for theirs), and is erased with its person; the scheduled tick deletes an untraded one fifteen minutes after it expires. The token's audit row says `via: 'cli-login'`. Your CLI copies SSSB's
   reference client (SSSB's recipe `cli-login`).
 - For a CLI on a machine the person's browser cannot reach (over SSH, an agent in a sandbox), SSSB ships a device login
   (OAuth's device authorization grant): the CLI asks for a device code and a short user code, shows the person the
@@ -44,7 +44,7 @@ Read this before accepting a personal API token, a service key, a machine upload
   page at `device/` under your locale segment, with the session's team and lookup and decide calls (the decision made
   through the step-up hook), outside a layout that drops the page's address on sign-in, and framed by no other origin.
   The page must never read a code from its address: the person types it, so a link someone sends cannot pre-fill it.
-  A request names its tenant (the CLI sends its slug) unless the deployment has one; it lives ten minutes; a request's polls are
+  A request names its tenant (the CLI sends its slug) unless the deployment has one; it lives ten minutes, and the scheduled tick deletes it fifteen minutes later, collected or not; a request's polls are
   held by its interval (`slow_down`), requests asked for are capped per network, and the page's lookups and decisions
   per person. The token's audit row says
   `via: 'device-login'`. SSSB's reference client has a device mode (SSSB's recipe `cli-login`).
