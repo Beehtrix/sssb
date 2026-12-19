@@ -3,6 +3,7 @@ import { strFromU8, unzipSync } from 'fflate'
 import { Kysely } from 'kysely'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { openPglite, PGliteDialect } from '../adapters/fake/pglite-dialect'
+import { FRAMEWORK_EXPORT_COLUMNS, FRAMEWORK_EXPORT_SECTIONS } from '../core/personal-data-copy'
 import type { AppPersonalData, PersonalDataPolicy } from '../core/personal-data'
 import { family } from '../db/family'
 import { migrateRegistryToLatest } from '../db/migrate'
@@ -697,6 +698,20 @@ describe('the export run', () => {
         for (const row of endpoints) expect(row).not.toHaveProperty('secret')
         const notice = section('notifications').teams[0]!.rows[0]!
         expect(Object.keys(notice).sort()).toEqual(['created_at', 'kind', 'org_id', 'read_at'])
+        // Every framework row holds exactly its section's columns, in order: the one list the static demo's copy is made
+        // from too (`@sssb/kit/core/personal-data-copy`).
+        for (const name of FRAMEWORK_EXPORT_SECTIONS) {
+            const { teams, rows } = section(name)
+            for (const row of [...teams.flatMap((group) => group.rows), ...rows]) {
+                expect(Object.keys(row), name).toEqual([...FRAMEWORK_EXPORT_COLUMNS[name]])
+            }
+        }
+        // Every section but the tokens (this world mints none) holds a row here, so the loop above judged it.
+        const judged = FRAMEWORK_EXPORT_SECTIONS.filter((name) => {
+            const { teams, rows } = section(name)
+            return rows.length > 0 || teams.some((group) => group.rows.length > 0)
+        })
+        expect(judged).toEqual(FRAMEWORK_EXPORT_SECTIONS.filter((name) => name !== 'personalTokens'))
         expect(typeof notice['created_at']).toBe('string')
         // The directory's row, by team: their name and address and when they were seen, never the team's binding.
         expect(section('peopleDirectory').teams).toEqual([

@@ -383,6 +383,8 @@
         "inboundAddressPreview": "Entregado a {address}",
         "inboundHandlersHint": "Controladores conocidos: {handlers}",
         "inboundSubjectLabel": "Asunto",
+        "inboundAuthenticatedLabel": "Firmado por su propio dominio (pasa la autenticación del remitente)",
+        "inboundAuthenticatedHint": "Sin marcar, la recepción trata al remitente como no autenticado, como con un dominio que no firma su correo: un manejador no recibe remitente que emparejar.",
         "inboundBodyLabel": "Cuerpo",
         "inboundSendButton": "Enviar a la app",
         "inboundListHeading": "Entrantes",

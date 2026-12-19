@@ -754,7 +754,8 @@ function trimmed(body: Record<string, unknown> | null, key: string): string {
 }
 
 /**
- * POST `inbound/compose` `{ from, tenantSlug, orgSlug, handler, subject, body }`: the world emails the app. It is
+ * POST `inbound/compose` `{ from, tenantSlug, orgSlug, handler, subject, body, senderAuthenticated? }`: the world emails
+ * the app. It is
  * addressed to the tenant's org's handler on the demo domain and taken in by `intakeInboundEmail`, the same intake the real inbound webhook calls,
  * so it reaches the app's registered handlers through their registry and no other way. The outcome says what intake did
  * with it (`handled`, `unmatched` or `failed`); a reply the handler sends lands in the Mail tab.
@@ -768,6 +769,9 @@ async function inboundCompose(request: Request): Promise<Response> {
     if (!from || !tenantSlug || !orgSlug || !handler) return badRequest('invalid-payload')
     const subject = body?.['subject']
     const text = body?.['body']
+    // Signed by its own domain unless the compose says it is not (`senderAuthenticated: false`), as a domain that does
+    // not sign its mail is: then there is no verdict, and intake treats the sender as unauthenticated.
+    const authenticated = body?.['senderAuthenticated'] !== false
     // A demo's message, not a mailbox's: bounded, since each one is a row, a handler run and often a reply.
     const oversized =
         from.length > COMPOSE_LIMITS.address ||
@@ -779,8 +783,9 @@ async function inboundCompose(request: Request): Promise<Response> {
         intakeInboundEmail(db, auth, {
             to: formatInboundRecipient({ tenantSlug, orgSlug, handler, domain: DEMO_INBOUND_DOMAIN }),
             from,
-            // The simulated world's mail is signed by its sender's domain: the same intake, verdict and all.
-            senderVerdict: simulatedSenderVerdict(from),
+            // The simulated world's mail is signed by its sender's domain unless composed as not: the same intake,
+            // verdict and all.
+            senderVerdict: authenticated ? simulatedSenderVerdict(from) : null,
             subject: typeof subject === 'string' ? subject : '',
             bodyText: typeof text === 'string' ? text : '',
         })

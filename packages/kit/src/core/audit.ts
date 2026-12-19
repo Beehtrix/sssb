@@ -103,6 +103,14 @@ export const FRAMEWORK_AUDIT_ACTIONS = [
     'personal-data.export-expired',
 ] as const
 
+/**
+ * SSSB's writers of the system events on the trail, as the server's drains record them and the static demo's twins
+ * record them too: a schedule that fired or was turned off (`../db/schedules.ts`), a webhook delivery that was delivered
+ * or died (`../db/webhooks.ts`).
+ */
+export const SCHEDULER_AUDIT_ACTOR = 'system:scheduler'
+export const WEBHOOKS_AUDIT_ACTOR = 'system:webhooks'
+
 /** SSSB's own audit verbs (`recordAuditEventIn` and `recordAuditEvent` take these and the app's `AppAuditAction`). */
 export type FrameworkAuditAction = (typeof FRAMEWORK_AUDIT_ACTIONS)[number]
 

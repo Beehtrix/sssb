@@ -383,6 +383,8 @@
         "inboundAddressPreview": "Delivered to {address}",
         "inboundHandlersHint": "Known handlers: {handlers}",
         "inboundSubjectLabel": "Subject",
+        "inboundAuthenticatedLabel": "Signed by its own domain (passes sender authentication)",
+        "inboundAuthenticatedHint": "Unchecked, intake treats the sender as unauthenticated, as for a domain that does not sign its mail: a handler gets no sender to match.",
         "inboundBodyLabel": "Body",
         "inboundSendButton": "Send to app",
         "inboundListHeading": "Inbound",
