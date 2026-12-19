@@ -118,6 +118,33 @@ describe('AuditListScreen', () => {
         expect(one('audit-list-detail')?.textContent).toBe('only a line')
     })
 
+    it('badges how an actor came when it was not a session, in words, never the kind itself', async () => {
+        const { all } = await mount({
+            rows: [
+                row({ id: 'token', credentialKind: 'api-token' }),
+                row({ id: 'key', credentialKind: 'service-key' }),
+                row({ id: 'mail', credentialKind: 'inbound-email' }),
+                row({ id: 'app', credentialKind: 'fixture-badge' }),
+                row({ id: 'session', credentialKind: 'session' }),
+                row({ id: 'none', credentialKind: null }),
+                row({ id: 'unsaid' }),
+            ],
+        })
+        const badges = all('audit-list-row').map(
+            (tr) => tr.querySelector('[data-testid="audit-list-credential"]')?.textContent ?? null,
+        )
+        expect(badges).toEqual([
+            'by API token',
+            'by service key',
+            'by email',
+            'by another credential',
+            null,
+            null,
+            null,
+        ])
+        expect(all('audit-list-table')[0]!.textContent).not.toContain('fixture-badge')
+    })
+
     it('shows the filters, with SSSB’s and the app’s group labels', async () => {
         const { one } = await mount()
         const options = [...one('audit-list-group')!.querySelectorAll('option')].map((o) => o.textContent)

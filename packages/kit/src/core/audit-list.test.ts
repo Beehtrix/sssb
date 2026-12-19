@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest'
+import en from '../i18n/messages/en.json'
+import es from '../i18n/messages/es.json'
 import { FRAMEWORK_AUDIT_ACTIONS, PERSONAL_COPY_AUDIT_ACTIONS, auditActorsOf } from './audit'
 import {
     type AuditListRow,
     FRAMEWORK_AUDIT_GROUPS,
     auditActorWire,
+    auditCredentialLabelKey,
     auditGroupLabelKey,
     auditGroupsOf,
     auditHookRows,
@@ -185,9 +188,36 @@ describe('what reaches a browser', () => {
             action: 'ticket.created',
             which: null,
             actor: { kind: 'person', label: null },
+            credentialKind: null,
             detail: 'to Bo',
         })
         expect(items[1]!.detail).toBeUndefined()
+    })
+
+    it('carries how each actor came, as recorded, and null where nothing was', () => {
+        const items = toAuditListItems(
+            [
+                row({ id: 'a', credentialKind: 'api-token' }),
+                row({ id: 'b', credentialKind: 'session' }),
+                row({ id: 'c', credentialKind: null }),
+                row({ id: 'd' }),
+            ],
+            null,
+        )
+        expect(items.map((item) => item.credentialKind)).toEqual(['api-token', 'session', null, null])
+    })
+
+    it("words a badge for every credential but a session's, never with the kind's own text", () => {
+        expect(auditCredentialLabelKey('api-token')).toBe('auditList.credential.api-token')
+        expect(auditCredentialLabelKey('service-key')).toBe('auditList.credential.service-key')
+        expect(auditCredentialLabelKey('inbound-email')).toBe('auditList.credential.inbound-email')
+        // An app's own kind, or anything a row was written with, is "another credential".
+        expect(auditCredentialLabelKey('fixture-badge')).toBe('auditList.credential.other')
+        expect(auditCredentialLabelKey('constructor')).toBe('auditList.credential.other')
+        for (const none of ['session', null, undefined]) expect(auditCredentialLabelKey(none)).toBeNull()
+        for (const locale of [en, es])
+            for (const key of ['api-token', 'service-key', 'inbound-email', 'other'])
+                expect(typeof (locale.auditList.credential as Record<string, unknown>)[key], key).toBe('string')
     })
 
     it('never repeats an erasure token through which thing a framework verb acted on', () => {
@@ -226,7 +256,10 @@ describe('what a detail hook sees and gives', () => {
             subjectType: 'Ticket',
             subjectId: 'ticket-1',
             detail: { assignee: 'user_bo' },
+            credentialKind: null,
         })
+        // How the actor came, which is no one's identifier, reaches the hook as it was recorded.
+        expect(auditHookRows([row({ credentialKind: 'api-token' })])[0]!.credentialKind).toBe('api-token')
     })
 
     it('keeps a string detail, cut to 120 code points, and a path on this origin, and drops the rest', () => {

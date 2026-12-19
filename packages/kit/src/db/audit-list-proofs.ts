@@ -60,7 +60,12 @@ export const auditListProofs: RlsProofSuite = async (context) => {
             ...Array.from({ length: 7 }, (_, index) =>
                 row(alphaOrg, alphaTenantId, batchAt, 'person-a', 'membership.invited', `member-${index}`),
             ),
-            row(alphaOrg, alphaTenantId, laterAt, 'person-b', 'job.submitted', 'job-1'),
+            // Submitted with a personal API token: the row says how its actor came.
+            {
+                ...row(alphaOrg, alphaTenantId, laterAt, 'person-b', 'job.submitted', 'job-1'),
+                credential_kind: 'api-token',
+                credential_id: `token-${stamp}`,
+            },
             row(alphaOrg, alphaTenantId, laterAt, 'person-b', 'job.submitted', 'job-2'),
             row(alphaOrg, alphaTenantId, latestAt, erased, 'membership.invited', 'member-erased'),
             row(alphaOrg, alphaTenantId, latestAt, 'system:scheduler', 'schedule.fired', 'schedule-1'),
@@ -125,6 +130,9 @@ export const auditListProofs: RlsProofSuite = async (context) => {
     expect(all.map((r) => r.at).join() === [...all.map((r) => r.at)].sort().reverse().join()).toBe(true)
     // The instant keeps its microseconds, as Postgres renders it, on every driver.
     expect(all.filter((r) => r.at === '2021-05-06T07:08:09.123456Z').length).toBe(7)
+    // Each row carries how its actor came (`credential_kind`), and null where its writer recorded none.
+    expect(all.find((r) => r.subjectId === 'job-1')?.credentialKind).toBe('api-token')
+    expect(all.filter((r) => r.subjectId !== 'job-1').every((r) => r.credentialKind === null)).toBe(true)
 
     // (b) each filter holds on every page of a walk.
     const byActor = await walk(alpha, { actorIds: ['person-a'] }, 3)

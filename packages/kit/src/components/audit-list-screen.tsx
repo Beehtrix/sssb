@@ -2,6 +2,7 @@
 
 import {
     Anchor,
+    Badge,
     Button,
     Group,
     NativeSelect,
@@ -19,6 +20,7 @@ import {
     type AuditGroup,
     type AuditListItem,
     type AuditListQuery,
+    auditCredentialLabelKey,
     auditGroupLabelKey,
     auditListQueryString,
     auditWireActorLabel,
@@ -49,8 +51,9 @@ export interface AuditListScreenProps extends ScreenLayoutProps {
 /**
  * A team's activity (safeinsights/sssb#473): the audit rows a server loaded with `loadAuditPage`, with the filters
  * and "Show more". Router-agnostic and fetch-free: the app's glue holds the filters in the URL, fetches, and hands
- * back new props. It shows a row's actor, verb and which, its time in the display zone, and the line and link an
- * app's detail hook gave. It never sees an actor's id: ids reach it only as the actor filter's options.
+ * back new props. It shows a row's actor, verb and which, its time in the display zone, a badge saying how the actor
+ * came when it was not a browser session (an API token, a service key, an email), and the line and link an app's
+ * detail hook gave. It never sees an actor's id: ids reach it only as the actor filter's options.
  *
  * The filters apply together, when the form is submitted, so changing one control never moves the reader.
  */
@@ -293,6 +296,8 @@ function Rows({ rows, parts }: { rows: readonly AuditListItem[]; parts: ScreenPa
                             row.which === null
                                 ? line('auditTrail.line', { who, what })
                                 : line('auditTrail.lineWhich', { who, what, which: row.which })
+                        // How the actor came, when it was not a browser session: worded by SSSB, never the kind itself.
+                        const credential = auditCredentialLabelKey(row.credentialKind)
                         return (
                             <Table.Tr key={row.id} data-testid="audit-list-row" data-action={row.action}>
                                 <Table.Td>
@@ -301,7 +306,24 @@ function Rows({ rows, parts }: { rows: readonly AuditListItem[]; parts: ScreenPa
                                     </time>
                                 </Table.Td>
                                 <Table.Td>
-                                    <Text size="sm">{sentence}</Text>
+                                    <Text size="sm">
+                                        {sentence}
+                                        {credential === null ? null : (
+                                            <>
+                                                {' '}
+                                                <Badge
+                                                    component="span"
+                                                    size="sm"
+                                                    variant="light"
+                                                    color="gray"
+                                                    tt="none"
+                                                    data-testid="audit-list-credential"
+                                                >
+                                                    {line(credential, {})}
+                                                </Badge>
+                                            </>
+                                        )}
+                                    </Text>
                                     {row.href ? (
                                         <Anchor href={row.href} size="sm" data-testid="audit-list-link">
                                             {row.detail ?? t('open')}

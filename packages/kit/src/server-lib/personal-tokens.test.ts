@@ -168,6 +168,29 @@ describe('a token at a route (requirePersonCaller with personalTokens)', () => {
         expect(listed!.lastUsedAt).not.toBe(null)
     })
 
+    test('records the api-token credential on what its person writes, as the audit list reads it', async () => {
+        const { auditActorOf, recordAuditEventIn } = await import('../db/audit')
+        const { token, row } = await issue()
+        const { actor, tenantId, org } = await requirePersonCaller(call(token), personalTokens)
+        await fakeDb.withTenant(tenantId, (trx) =>
+            recordAuditEventIn(fakeDb, trx, {
+                orgId: org.id,
+                ...auditActorOf(actor),
+                action: 'docket.created',
+                subjectType: 'Docket',
+                subjectId: `docket-${who}`,
+            }),
+        )
+        const written = await fakeDb.withTenant(tenantId, (trx) =>
+            trx
+                .selectFrom('audit_events')
+                .select(['actor_user_id', 'credential_kind', 'credential_id'])
+                .where('subject_id', '=', `docket-${who}`)
+                .executeTakeFirstOrThrow(),
+        )
+        expect(written).toEqual({ actor_user_id: who, credential_kind: 'api-token', credential_id: row.id })
+    })
+
     test('anything else in the header is a 401: garbage, another secret, another tenant, a revoked token', async () => {
         const { token, row } = await issue()
         const forged = `${token.slice(0, -1)}${token.endsWith('0') ? '1' : '0'}`

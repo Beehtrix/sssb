@@ -49,10 +49,12 @@ export type AuditEventFilter = AuditRowFilter
 
 /**
  * One row of the list, camel-cased: an `AuditListRow`, its `at` as Postgres renders it, in UTC with microseconds
- * (`2026-12-10T09:30:00.123456Z`). `detail` is the row's own, unchecked: render it as text or not at all.
+ * (`2026-12-10T09:30:00.123456Z`). `detail` is the row's own, unchecked: render it as text or not at all. `credentialKind`
+ * is its `credential_kind`, null where the writer recorded none.
  */
 export interface AuditEventRow extends AuditListRow {
     detail: unknown
+    credentialKind: string | null
 }
 
 const EMPTY: KeysetPage<AuditEventRow> = { rows: [], nextCursor: null }
@@ -112,7 +114,16 @@ export async function listAuditEvents(
     const build = (trx: Transaction<DB>) => {
         let query = trx
             .selectFrom('audit_events')
-            .select(['id', 'org_id', 'actor_user_id', 'action', 'subject_type', 'subject_id', 'detail'])
+            .select([
+                'id',
+                'org_id',
+                'actor_user_id',
+                'action',
+                'subject_type',
+                'subject_id',
+                'detail',
+                'credential_kind',
+            ])
             .where('tenant_id', '=', scope.tenantId)
             .where('org_id', '=', scope.orgId)
             .where('action', 'not in', PERSONAL_COPY_AUDIT_ACTIONS)
@@ -144,6 +155,7 @@ export async function listAuditEvents(
             subjectType: row.subject_type,
             subjectId: row.subject_id,
             detail: row.detail,
+            credentialKind: row.credential_kind,
         })),
         nextCursor: result.nextCursor,
     }

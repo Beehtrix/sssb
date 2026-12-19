@@ -893,6 +893,12 @@
         "actor": {
             "machine": "A service credential"
         },
+        "credential": {
+            "api-token": "by API token",
+            "service-key": "by service key",
+            "inbound-email": "by email",
+            "other": "by another credential"
+        },
         "groups": {
             "team": "Team",
             "jobs": "Jobs and schedules",

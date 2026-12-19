@@ -1,7 +1,7 @@
 import type { AppSubjectType } from '@sssb/app-config/abilities'
 import * as auditSeam from '@sssb/app-config/audit'
 import type { AuthUser } from '../ports/auth'
-import type { AbilitySubject } from './abilities'
+import type { AbilitySubject, FrameworkPersonCredentialKind } from './abilities'
 import {
     type AuditActors,
     type AuditActorView,
@@ -281,6 +281,11 @@ export interface AuditListRow {
     subjectType: string
     subjectId: string | null
     detail?: unknown
+    /**
+     * How the actor proved who they were (`credential_kind`, migration 0014): `session`, `api-token`, `service-key`,
+     * `inbound-email`, or a kind of the app's own; null (or absent) where the writer recorded none.
+     */
+    credentialKind?: string | null
 }
 
 /**
@@ -396,6 +401,23 @@ export function auditWireActorLabel(translator: AuditTranslator, actor: AuditAct
     }
 }
 
+/** The credential kinds SSSB words itself on a row (`auditList.credential.<kind>`); every other kind but `session` is "another". */
+const WORDED_CREDENTIALS: ReadonlySet<string> = new Set([
+    'api-token',
+    'service-key',
+    'inbound-email',
+] satisfies ReadonlyArray<Exclude<FrameworkPersonCredentialKind, 'session'> | 'service-key'>)
+
+/**
+ * The catalog key of the badge a row shows for how its actor proved who they were, or null for none: none for a
+ * session, or where no credential was recorded; `auditList.credential.<kind>` for SSSB's own kinds; and
+ * `auditList.credential.other` for any other (an app's own kind), so the kind's own text is never shown.
+ */
+export function auditCredentialLabelKey(kind: string | null | undefined): string | null {
+    if (kind === null || kind === undefined || kind === 'session') return null
+    return `auditList.credential.${WORDED_CREDENTIALS.has(kind) ? kind : 'other'}`
+}
+
 /** What an app's detail hook adds to a row: a line of text, and a link to the subject while it exists. */
 export interface AuditRowExtra {
     detail?: string
@@ -410,6 +432,12 @@ export interface AuditListItem {
     /** For SSSB's verbs, which thing it acted on (`auditWhich`); null for an app's, whose detail its hook gives. */
     which: string | null
     actor: AuditActorWire
+    /**
+     * The credential's kind (`AuditListRow.credentialKind`), or null where none was recorded: always set by
+     * `toAuditListItems`, optional so an item written by hand (a story, a test) need not say. The screen shows a badge
+     * for any kind but `session`, worded from the catalog, never the kind itself (`auditCredentialLabelKey`).
+     */
+    credentialKind?: string | null
     detail?: string
     href?: string
 }
@@ -453,6 +481,11 @@ export interface AuditHookRow {
     subjectType: string
     subjectId: string | null
     detail: unknown
+    /**
+     * How the actor proved who they were: `AuditListRow.credentialKind`, null where none was recorded. Always set on
+     * the rows SSSB hands a hook; optional so a row an app's test seeds (`expectAuditHooksScoped`) need not say.
+     */
+    credentialKind?: string | null
 }
 
 /**
@@ -470,6 +503,7 @@ export function auditHookRows(rows: readonly AuditListRow[]): AuditHookRow[] {
             subjectType: row.subjectType,
             subjectId: row.subjectId,
             detail: row.detail ?? null,
+            credentialKind: row.credentialKind ?? null,
         }))
 }
 
@@ -508,6 +542,7 @@ export function toAuditListItems(
             // An erasure rewrites a detail string equal to the person's id or address, which `which` can repeat.
             which: which === null || holdsErasureToken(which) ? null : which,
             actor: auditActorWire(resolveAuditActor(row, actors)),
+            credentialKind: row.credentialKind ?? null,
             // By name, so nothing else an extra carries can stand in for the fields above.
             ...(extra?.detail === undefined ? {} : { detail: extra.detail }),
             ...(extra?.href === undefined ? {} : { href: extra.href }),
