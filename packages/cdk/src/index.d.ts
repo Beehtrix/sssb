@@ -143,8 +143,8 @@ export interface SssbAppProps {
      */
     readonly slug: string
     /**
-     * The app's deployment params (`config/params.ts`); the construct reads `database.transport`, `ports`, `auth` and
-     * `ui`.
+     * The app's deployment params (`config/params.ts`); the construct reads `database.transport`, `ports`, `auth`,
+     * `ui` and `audit`.
      */
     readonly params: {
         readonly database: { readonly transport: DatabaseTransport }
@@ -156,6 +156,12 @@ export interface SssbAppProps {
          * `theme`: the theme tokens, checked and not set (safeinsights/sssb#456).
          */
         readonly ui?: { readonly timeZone?: string | undefined; readonly theme?: ThemeTokensParams }
+        /**
+         * The audit trail. `retentionDays`: how long it is kept, a whole number of days from 30 to 36,500
+         * (safeinsights/sssb#982), set as `AUDIT_RETENTION_DAYS`, after which the scheduled tick deletes a row; left
+         * undefined, the trail is kept forever.
+         */
+        readonly audit?: { readonly retentionDays?: number | undefined }
     }
     /** The deployment's name, as the app's own policy spells it (`Staging`, `Production`). */
     readonly environment: string

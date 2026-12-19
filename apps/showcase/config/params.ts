@@ -91,6 +91,12 @@ export const params = {
         // The deployment's look (./theme.ts); SssbApp validates it at synth. Empty: the seed's themes, else SSSB's.
         theme,
     },
+    audit: {
+        // How many days the audit trail is kept, from 30 to 36500; SssbApp sets AUDIT_RETENTION_DAYS from it, and the
+        // scheduled tick deletes what is older, a batch per tenant per tick. Left undefined, the trail is kept forever.
+        // Records the trail holds as evidence (an erasure's, a person's copy of their data) go with the rest.
+        retentionDays: undefined as number | undefined,
+    },
     clerk: {
         // cutover: auth-dev (development instance), auth-prod (production instance)
         publishableKeyName: 'PLACEHOLDER_CLERK_PUBLISHABLE_KEY_NAME',

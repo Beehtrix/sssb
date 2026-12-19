@@ -13,6 +13,7 @@ import { kitDirOf, kitVersionOf, resolveAppsKit } from '@sssb/tools/kit'
 import { databaseNameFor, SLUG } from './database-name.js'
 import { forwardedHostSource } from './forwarded-host.js'
 import { authEnvironment } from './auth-tenancy.js'
+import { auditEnvironment } from './audit-retention.js'
 import { uiEnvironment } from './display-time-zone.js'
 import { MACHINE_UPLOAD_STAGED_EXPIRY_DAYS, MACHINE_UPLOAD_STAGED_PREFIX } from './machine-upload-lifecycle.js'
 import { PERSONAL_DATA_COPY_EXPIRY_DAYS, PERSONAL_DATA_COPY_PREFIX } from './personal-data-lifecycle.js'
@@ -476,6 +477,8 @@ export class SssbApp extends Construct {
         assertUiTheme(props.params?.ui)
         // The display settings (DISPLAY_TIME_ZONE), from `params.ui`: validated here too.
         const uiEnv = uiEnvironment(props.params?.ui)
+        // The audit trail's retention period (AUDIT_RETENTION_DAYS), from `params.audit`: validated here too.
+        const auditEnv = auditEnvironment(props.params?.audit)
         // Storage left out is the framework's default, `s3`: the bucket below exists for `s3` alone. `s3-compatible`
         // keeps its objects in a store this stack does not own (R2, MinIO, B2), and `none` stores nothing.
         const storesObjects = (portsEnv['STORAGE_PROVIDER'] ?? 's3') === 's3'
@@ -730,6 +733,7 @@ export class SssbApp extends Construct {
                 ...portsEnv,
                 ...authEnv,
                 ...uiEnv,
+                ...auditEnv,
             },
         })
         grantDatabase(server)
