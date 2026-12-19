@@ -8,8 +8,8 @@
  * Headers are ALLOWLISTED, by exact name, because a credential's header is not always one SSSB names: an app's
  * `PersonCredentialVerifier` picks its own (`x-acme-pat`), and a provider signs its webhooks in a header of its own.
  * Sentry 11 replaces the value of a header whose name holds `auth`, `token`, `secret`, `key` or a few other snippets
- * with `[Filtered]` (`SENSITIVE_KEY_SNIPPETS` in `@sentry/core`), which covers every header SSSB itself defines, but
- * not those (safeinsights/sssb#992).
+ * with `[Filtered]` (`SENSITIVE_KEY_SNIPPETS` in `@sentry/core`), which covers every credential header SSSB itself defines
+ * (`cookie` is dropped outright, the baseline's `cookies` being `false`), but not those (safeinsights/sssb#992).
  */
 
 /**
@@ -94,8 +94,8 @@ const USER_ATTRIBUTES = ['user.email', 'user.ip_address']
 
 /**
  * Generic over the SDK's span type so Sentry's beforeSendSpan signature typechecks unchanged. It reads the streamed
- * span's `attributes`, the shape Sentry 11 passes a `beforeSendSpan` that is not wrapped in `withStaticSpan`, under the
- * default `traceLifecycle` (`'stream'`); `baseline.test.ts` pins both.
+ * span's `attributes`, the shape Sentry 11 passes a `beforeSendSpan` that is not wrapped in `withStaticSpan`, under
+ * `traceLifecycle: 'stream'`, which the baseline sets; `baseline.test.ts` pins both.
  */
 export function scrubSpan<T extends object>(span: T): T {
     const attributes = (span as { attributes?: Record<string, unknown> }).attributes

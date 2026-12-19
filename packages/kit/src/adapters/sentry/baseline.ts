@@ -68,7 +68,6 @@ function withV10DefaultsOnly<T extends Integration>(defaults: T[]): T[] {
  * - `attachStacktrace: false`: v10's default; v11 turned it on, which adds a synthetic stack trace with source
  *   context to `captureMessage` events.
  * - `integrations`: keeps only the default integrations v10 had (or their renamed successors), above.
- *
  * - `traceLifecycle: 'stream'`: the default, set so `SENTRY_TRACE_LIFECYCLE` in the environment cannot switch the
  *   server or edge SDK to `'static'`, which ignores the inits' `beforeSendSpan` (`scrubSpan`) and sends spans unscrubbed.
  *

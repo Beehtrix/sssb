@@ -91,8 +91,8 @@ describe.each([
             sampled: true,
         })
         span.end()
-        // `captureSpan` returns the serialized span plus `_`-prefixed references to the live segment span, which the
-        // SDK reads for the trace context and never sends; the rest is what goes on the wire.
+        // `captureSpan` returns the serialized span plus `_segmentSpan` and `_segmentNameAtCapture`, which the span
+        // buffer reads and strips before it sends (`spanBuffer.js`, @sentry/core); the rest is what goes on the wire.
         const sent = Object.fromEntries(
             Object.entries(core.captureSpan(span, client())).filter(([k]) => !k.startsWith('_')),
         )
