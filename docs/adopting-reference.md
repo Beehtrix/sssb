@@ -418,8 +418,8 @@ files, and the declared `exports` surface goes back to being what it is without 
 declaration. The generated `knip.json` carries a few narrow entries beside the app's entry files: at the root,
 `vitest.contract.config.ts` as an entry (knip's Vitest plugin reads only `vitest.config.ts`) and `esbuild` as an
 ignored dependency (`@sssb/cdk` bundles the migrator with the root's esbuild at synth); in the app,
-`@sssb/app-config`, `@vitejs/plugin-react` and `vite-plugin-singlefile` as ignored dependencies (the seam the
-framework resolves, and two tools SSSB's presets load from the app's directory); and the seam, a workspace of its own
+`@vitejs/plugin-react` and `vite-plugin-singlefile` as ignored dependencies (two tools SSSB's presets load from the
+app's directory); and the seam, a workspace of its own
 to knip, with every `.ts` file an entry, since what reads most of it is the framework, from `node_modules`, which knip does not follow. Their reasons are in
 `packages/create/src/files.js`, since JSON holds no comments.
 
