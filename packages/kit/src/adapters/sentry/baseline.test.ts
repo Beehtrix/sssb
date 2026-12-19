@@ -76,6 +76,10 @@ describe.each([
         const feedback = { type: 'feedback', request: { url: '/en/x?state=s' }, user: { email: 'a@example.test' } }
         hooks.get('beforeSendEvent')!(feedback)
         expect(feedback).toStrictEqual({ type: 'feedback', request: { url: '/en/x' }, user: {} })
+        // So is an error event with no `type`: the SDK's own "internal exception" event skips `beforeSend`.
+        const internal = { message: 'failed /en/x?state=s', user: { email: 'a@example.test' } }
+        hooks.get('beforeSendEvent')!(internal)
+        expect(internal).toStrictEqual({ message: 'failed /en/x', user: {} })
         const session = { sid: 's1', did: 'ada@example.test', ipAddress: '10.0.0.1', attrs: { release: 'r1' } }
         hooks.get('beforeSendSession')!(session)
         expect(session).toStrictEqual({ sid: 's1', attrs: { release: 'r1' } })

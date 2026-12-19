@@ -280,11 +280,39 @@ describe('withoutQueries', () => {
         expect(withoutQueries('why? a ? b C# #1 x?y q=1')).toBe('why? a ? b C# #1 x?y q=1')
     })
 
+    // A query whose first parameter has no `=` still holds a credential after it (`?flag&token=…`).
+    test('cuts a query with no path before it at its ? or #, wherever the = in it stands', () => {
+        expect(withoutQueries('invite?flag&token=s ?flag&t=s ?&t=s ?=s x#y&t=s a?b?c=s')).toBe('invite    x a')
+        expect(withoutQueries('host?secret why?not C#9 q=1?x')).toBe('host?secret why?not C#9 q=1?x')
+    })
+
+    // A connection string or a proxy URL in a driver's error text: `scheme://user:password@host`, any scheme.
+    test("removes a URL's user name and password, whatever its scheme, and keeps its host", () => {
+        expect(
+            withoutQueries(
+                'connect postgres://app:p@ss?w#rd@db.internal:5432/app?sslmode=require failed via ' +
+                    'https://u:s@h.test/p?x=1 redis://:s@cache:6379/0 //u:s@cdn.test/a.js user@example.test',
+            ),
+        ).toBe(
+            'connect postgres://db.internal:5432/app failed via https://h.test/p redis://cache:6379/0 ' +
+                '//cdn.test/a.js user@example.test',
+        )
+    })
+
     // It runs on every string Sentry is sent, so a long one must cost time in its length, never its square.
     test('takes linear time on a long word of slashes with no query', () => {
         const started = performance.now()
-        for (const hostile of ['/'.repeat(512 * 1024), `?${'a'.repeat(1024)}`.repeat(512)]) {
-            expect(withoutQueries(hostile)).toBe(hostile)
+        for (const hostile of [
+            '/'.repeat(512 * 1024),
+            `?${'a'.repeat(1024)}`.repeat(512),
+            '?'.repeat(1024 * 1024),
+            `//${'a'.repeat(1024 * 1024)}`,
+            `//${'a@'.repeat(512 * 1024)}`,
+            '//a'.repeat(340 * 1024),
+            `a${'://'.repeat(340 * 1024)}`,
+            `${'a'.repeat(1024 * 1024)}:`,
+        ]) {
+            expect(withoutQueries(hostile).length).toBeLessThanOrEqual(hostile.length)
         }
         expect(performance.now() - started).toBeLessThan(1000)
     })
@@ -308,6 +336,33 @@ test('scrubTelemetry walks a log or metric and drops the user, parameterized mes
         message: 'fetched /k',
         attributes: { 'user.id': 'fixture-lead', 'sentry.message.parameter.0': '/k' },
     })
+})
+
+test("cuts a URL's user name and password off a URL key's value too", () => {
+    const event = scrubEvent({
+        request: { url: 'https://u:s@app.test/api?x=1' },
+        breadcrumbs: [{ category: 'http', data: { url: 'postgres://app:s@db:5432/app' } }],
+    })
+    expect(event.request.url).toBe('https://app.test/api')
+    expect(event.breadcrumbs[0]!.data.url).toBe('postgres://db:5432/app')
+})
+
+// The `beforeSendEvent` hook runs it again on an error event `beforeSend` already scrubbed.
+test('scrubEvent is idempotent: a second pass changes nothing', () => {
+    const raw = () => ({
+        message: 'GET /a?b=1 then invite?flag&t=s and postgres://u:p@db/x?y=1#z and a?b/c?d',
+        request: {
+            url: 'https://u:p@app.test/p?q=1#f',
+            headers: { ...CREDENTIAL_HEADERS, accept: 'text/html' },
+            cookies: 'c=1',
+            query_string: 'q=1',
+        },
+        user: { id: 'fixture-lead', email: 'a@example.test', ip_address: '10.0.0.1', username: 'ada' },
+        breadcrumbs: [{ data: { from: '/x?t=s#f', to: '//u:p@h/y?t=s', 'url.query': 't=s' } }],
+        extra: { nested: [{ link: 'x#y&t=s ?=s' }] },
+    })
+    const once = scrubEvent(raw())
+    expect(scrubEvent(structuredClone(once))).toStrictEqual(once)
 })
 
 test('the walk fails closed: what it cannot read is replaced, and a nested query_string dropped', () => {

@@ -26,14 +26,17 @@ function cutRootSpanName(span: Span): void {
 
 /**
  * The client's hooks the scrubbing needs beyond `beforeSend` and `beforeSendSpan`, which an event of another type than
- * an error, a session envelope, the trace context (in every envelope's header and in outgoing `baggage`) and a
+ * an error, the SDK's internal exception event, a session envelope, the trace context (in every envelope's header and in outgoing `baggage`) and a
  * segment's live name all pass by. Both inits call it right after `Sentry.init`.
  */
 export function registerScrubHooks(client: Client | undefined): void {
-    // `beforeSend` sees error events alone; a feedback event (`Sentry.captureFeedback`) carries the same request,
-    // breadcrumbs and user, and every event passes this hook just before its envelope is built.
+    // Every event passes this hook just before its envelope is built, so it scrubs every one. `beforeSend` sees error
+    // events alone: a feedback event (`Sentry.captureFeedback`) carries the same request, breadcrumbs and user, and the
+    // SDK's own "internal exception" event (a hint with `data.__sentry__`, raised when its pipeline rejects) is an
+    // error event that skips `beforeSend` and the event processors (`_processEvent`, @sentry/core). An error event
+    // `beforeSend` already scrubbed is scrubbed again, which changes nothing: `scrubEvent` is idempotent.
     client?.on('beforeSendEvent', (event) => {
-        if (event.type !== undefined) scrubEvent(event)
+        scrubEvent(event)
     })
     client?.on('beforeSendSession', (session) => scrubSession(session))
     client?.on('createDsc', (dsc) => scrubDsc(dsc))
