@@ -1497,6 +1497,21 @@ describe("a multi tenancy's invitee with no tenant claim (safeinsights/sssb#1064
         error.mockRestore()
     })
 
+    it('does not ask again for a minute about an account with no tenant to write, and asks after it', async () => {
+        vi.useFakeTimers({ now: Date.UTC(2026, 11, 19), toFake: ['Date'] })
+        try {
+            const { auth, invitedTenants } = invitee([{ ...DEPOT, providerOrgId: 'org_elsewhere' }])
+            await auth.getCurrentUser()
+            await auth.getCurrentUser()
+            expect(invitedTenants).toHaveBeenCalledOnce()
+            vi.setSystemTime(Date.UTC(2026, 11, 19) + 61_000)
+            await auth.getCurrentUser()
+            expect(invitedTenants).toHaveBeenCalledTimes(2)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
     it('leaves them in no team when the write fails, and tries again on the next request', async () => {
         const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
         const { auth, writeTenantClaim } = invitee([DEPOT])

@@ -896,4 +896,33 @@ describe('acceptInvite — an existing account is a sign-in as it (safeinsights/
         // of the invitation's tenant (the configured port's binding and claim checks).
         expect((await fakeIdentitySource.account('fixture-limited'))?.tenantClaim).toBe('lakeside')
     })
+
+    test("in a world written before, with an account of the address in each tenant, the team's own comes first", async () => {
+        const { readFileSync, writeFileSync, existsSync } = await import('node:fs')
+        const { dataDir } = await import('./data-dir')
+        const { acceptInvite } = await import('./auth')
+        const file = `${dataDir('auth')}/people.json`
+        const dynamic = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as unknown[]) : []
+        // What the old acceptInvite left: a second account of a seed person's address, in another tenant.
+        writeFileSync(
+            file,
+            JSON.stringify([
+                ...dynamic,
+                {
+                    id: 'person-invited-old',
+                    name: 'Di Again',
+                    email: 'di.steward@example.test',
+                    tenantSlug: 'lakeside',
+                    memberships: [],
+                    restricted: false,
+                },
+            ]),
+        )
+        const invite = await invited('di.steward@example.test', 'wharf')
+        expect(await acceptInvite(invite.id, { name: 'Di' })).toMatchObject({
+            status: 'complete',
+            id: 'person-invited-old',
+            tenantSlug: 'lakeside',
+        })
+    })
 })

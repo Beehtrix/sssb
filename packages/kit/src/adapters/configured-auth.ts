@@ -264,6 +264,14 @@ export interface InvitedTeam {
 /** People whose invited teams named several tenants, each logged once per process: a bounded set. */
 const AMBIGUOUS_INVITEES_REMEMBERED = 500
 
+/**
+ * How long, and for how many people, an account found to have no tenant to write is not asked again: the question
+ * reads the account and its memberships, which a route handler pays for again on each request, and an account of
+ * another product on a shared instance never gets one. Short, so an invitation accepted meanwhile places them soon.
+ */
+const UNCLAIMABLE_REMEMBERED_MS = 60_000
+const UNCLAIMABLE_REMEMBERED = 1000
+
 /** An org row as the binding check reads it (`organizations`, migration 0026). */
 export interface OrgBinding {
     id: string
@@ -760,11 +768,15 @@ export function configuredAuth(
      * tenant the invitation named counts only where that team is this deployment's: an org row in that tenant, bound to
      * the very organization the membership is in. Another deployment sharing the instance invites too, and its tenants
      * are not this one's to grant. One such tenant is written to the account and used; none leaves the person in no
-     * team; several are left for an operator, logged once. A failed write leaves them in no team for this request, and
-     * the next one tries again. A claim the account holds, even an empty one, is never asked about, so none is moved.
+     * team; several are left for an operator, logged once. Either is not asked again for a minute
+     * (`UNCLAIMABLE_REMEMBERED_MS`). A failed write leaves them in no team for this request, and the next one tries again. A claim the account holds, even an empty one, is never asked about, so none is moved.
      */
+    const unclaimable = new Map<string, number>()
     const claimInvitedTenant = async (user: AuthUser): Promise<AuthUser> => {
         if (!source.invitedTenants || !source.writeTenantClaim) return user
+        const until = unclaimable.get(user.id)
+        if (until !== undefined && until > Date.now()) return user
+        unclaimable.delete(user.id)
         const tenants = new Set<string>()
         for (const team of await source.invitedTenants(user.id)) {
             if (await bound(team.orgSlug, team.providerOrgId, { tenantSlug: team.tenantSlug }))
@@ -778,7 +790,12 @@ export function configuredAuth(
                     'tenants: write their claim by hand; until then they act in no team',
             )
         }
-        if (tenants.size !== 1) return user
+        if (tenants.size !== 1) {
+            // In insertion order, so the oldest is forgotten first once it is full.
+            if (unclaimable.size >= UNCLAIMABLE_REMEMBERED) unclaimable.delete(unclaimable.keys().next().value!)
+            unclaimable.set(user.id, Date.now() + UNCLAIMABLE_REMEMBERED_MS)
+            return user
+        }
         const tenantSlug = [...tenants][0]!
         try {
             await source.writeTenantClaim(user.id, tenantSlug)
