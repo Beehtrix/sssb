@@ -508,7 +508,7 @@ export const realAuth: AuthPort = {
     async getCurrentUser(): Promise<AuthUser | null> {
         // Once per process, in the background: logs an error when the instance has reverification off.
         checkClerkReverificationOnce()
-        const { userId, factorVerificationAge } = await sessionAuth()
+        const { userId, sessionId, factorVerificationAge } = await sessionAuth()
         if (!userId) return null
         // Both reads at once, each shared with the rest of the request.
         const [user, memberships] = await Promise.all([signedInAccount(userId), myMemberships(userId)])
@@ -823,7 +823,7 @@ export const clerkIdentitySource: ProviderIdentitySource = {
     accounts: clerkAccounts,
     async current() {
         checkClerkReverificationOnce()
-        const { userId, factorVerificationAge } = await sessionAuth()
+        const { userId, sessionId, factorVerificationAge } = await sessionAuth()
         if (!userId) return null
         const user = await signedInAccount(userId)
         if (!user || user.banned) return null
