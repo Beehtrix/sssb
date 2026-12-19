@@ -1088,8 +1088,9 @@ the conformance suite's `job-schedules` check fails an app kind the seed alone s
   route that still calls it directly answers 500, not 200 (which `SssbApp`'s function tries again too). The Data API
   runbook (`docs/runbooks/data-api.md` in SSSB's repository, "A paused cluster") has the numbers.
 - **The command-line logins' leftovers** go on the same tick (safeinsights/sssb#1003), after the personal-data work
-  and before the audit purge, starting no tenant after 24 seconds: a command-line login code or a device login request
-  fifteen minutes after it expired, traded, collected or not, and a device login rate window fifteen minutes after it
+  and before the audit purge, starting no tenant after 24 seconds (and, where the audit purge runs after it, none more
+  than 2 seconds after the sweep began): a command-line login code nobody traded, or a device login request nobody
+  collected, fifteen minutes after it expired, decided or not, and a device login rate window fifteen minutes after it
   began. In each tenant, in a fresh random order, at most 1,000 rows of each table per tick, through
   `sssb_sweep_logins` (framework migration 0045), a function only the server's own database connection may call and
   `app_user` never can. It skips a row another transaction holds, such as an erasure deleting its person's codes, so it

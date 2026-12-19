@@ -12,7 +12,8 @@ import type { DbPort } from '../ports/db'
 
 /**
  * THE LOGIN SWEEP (safeinsights/sssb#1003): the scheduled tick deletes the command-line logins' dead rows, after the
- * personal-data work and before the audit purge, in its own window (`LOGIN_SWEEP_WINDOW_MS`, ../db/drain-budget.ts):
+ * personal-data work and before the audit purge, in its own window (`LOGIN_SWEEP_WINDOW_MS`, ../db/drain-budget.ts, and
+ * where the purge runs, at most `LOGIN_SWEEP_SLICE_MS` of it):
  * phase 2's untraded codes (`cli_login_codes`), phase 3's device requests nobody collected (`device_logins`) and its
  * closed rate windows (`device_login_rates`). A code or a request goes fifteen minutes after it expired, decided or
  * not, and a rate window fifteen minutes after it began: migration 0045 says why those are safe, and why a decided

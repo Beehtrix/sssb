@@ -244,22 +244,25 @@ export const PERSONAL_DATA_EXPORT_MIN_START_MS = PERSONAL_DATA_EXPORT_DEADLINE_M
 /**
  * How long after the tick's start the login sweep (safeinsights/sssb#1003, ../server-lib/login-sweep.ts) may start a
  * tenant's batch: 24 seconds under the server's 30-second limit (later by as much as a longer limit exceeds it:
- * `tickWindowsFor`), after the personal-data work and before the audit purge, on what they leave. A batch is one
- * transaction of three bounded DELETEs (`LOGIN_SWEEP_BATCH` rows of each table at most, found by an index), and what
- * it deletes lived minutes, so a tenant has few or none: the one started last is expected to end well inside the
- * server's limit, with the purge's window still a second away. It comes before the purge because what it deletes names
- * a person and lived minutes, where an audit row a tick leaves is a day past its period at most; and it leaves the
- * purge at least the last second of its window, as each drain leaves the next. What a tick leaves, the next sweeps: a
- * dead row stays dead.
+ * `tickWindowsFor`), after the personal-data work and before the audit purge, on what they leave; where the purge runs,
+ * also at most `LOGIN_SWEEP_SLICE_MS` from where the sweep starts. A batch is one transaction of three bounded DELETEs
+ * (`LOGIN_SWEEP_BATCH` rows of each table at most, found by an index), a transaction even for a tenant with nothing
+ * dead, and what it deletes lived minutes, so a tenant has few rows or none: the one started last is expected to end
+ * well inside the server's limit, with the purge's window still a second away. It comes before the purge because what
+ * it deletes names a person and lived minutes, where an audit row a tick leaves is a day past its period at most; and
+ * it leaves the purge at least the last second of its window, as each drain leaves the next. What a tick leaves, the
+ * next sweeps: a dead row stays dead.
  */
 export const LOGIN_SWEEP_WINDOW_MS = 24_000
 /**
- * The most wall-clock time one tick's login sweep may spend starting batches, from when it starts: 2 seconds, inside
- * `LOGIN_SWEEP_WINDOW_MS`. A tenant's batch is a transaction even when it has nothing dead (about four calls on the RDS
- * Data API), so on a deployment with many tenants the window alone would let the sweep spend from the end of the
- * personal-data work to 24 seconds on tenants that are mostly empty, and leave the audit purge one second. Under the
- * slice it serves a fresh random set of tenants each tick and the purge keeps the rest of its window; a tenant it does
- * not reach is swept by a later tick, its rows dead a few ticks longer.
+ * The most wall-clock time one tick's login sweep may spend starting batches, from when it starts, where the audit purge
+ * runs after it (the deployment sets a period): 2 seconds, inside `LOGIN_SWEEP_WINDOW_MS`. A tenant's batch is a
+ * transaction even when it has nothing dead (about four calls on the RDS Data API), so on a deployment with many tenants
+ * the window alone would let the sweep spend from the end of the personal-data work to 24 seconds on tenants that are
+ * mostly empty, and leave the audit purge one second. Under the slice it serves a fresh random set of tenants each tick
+ * and the purge keeps the rest of its window; a tenant it does not reach is swept by a later tick, so with T tenants
+ * and k swept a tick, a tenant waits about T/k ticks on average. Where no purge runs, nothing after the sweep needs the
+ * time, and it keeps its whole window.
  */
 export const LOGIN_SWEEP_SLICE_MS = 2_000
 /**

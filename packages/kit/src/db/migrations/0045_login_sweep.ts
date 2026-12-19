@@ -3,9 +3,9 @@ import { type Kysely, sql } from 'kysely'
 /**
  * The login sweep (safeinsights/sssb#1003): the scheduled tick deletes what the command-line logins leave behind once
  * nothing can use it (../../server-lib/login-sweep.ts). Until now an untraded code of phase 2 (`cli_login_codes`, 0040)
- * stayed in the table after it expired, until its person approved again or was erased, and phase 3's device requests
- * and rate windows (`device_logins`, `device_login_rates`, 0043) were never deleted at all but by a poll that saw the
- * end.
+ * stayed in the table after it expired, until its person approved again or was erased; phase 3's device requests
+ * (`device_logins`, 0043) were deleted only by a poll that saw their end, or with their person, and its rate windows
+ * (`device_login_rates`) only by an erasure, which deletes its person's lookup window.
  *
  * `public.sssb_sweep_logins(p_limit integer) RETURNS jsonb`:
  *

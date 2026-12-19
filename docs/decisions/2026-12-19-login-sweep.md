@@ -36,7 +36,11 @@ DELETEs, at most 1,000 rows of each table (`LOGIN_SWEEP_BATCH`), each found by a
 expiry (or the window's start), so a tick costs one short transaction per tenant whether or not anything is dead.
 Before the purge, because what it deletes names a person and lived minutes, where an audit row a tick leaves is a day
 past its period at most. The tenants go in a fresh random order, at most 100 per tick; what a tick leaves, a later one
-takes. It writes no audit row: a login nobody used is not something a team did, and its approval has its row already.
+takes. A batch is a transaction even for a tenant with nothing dead, about four calls on the RDS Data API, so where the
+purge runs after it the sweep also stops starting batches 2 seconds after it starts (`LOGIN_SWEEP_SLICE_MS`, a review
+finding): a deployment with many tenants then sweeps a fresh random set each tick, and the purge keeps the rest of its
+window. Where no period is set nothing runs after the sweep, and it keeps its whole window. The personal API tokens'
+restore guard (safeinsights/sssb#991) runs before it, inside the personal-data work, with a slice of its own. It writes no audit row: a login nobody used is not something a team did, and its approval has its row already.
 
 **Proofs.** The shared suite (`packages/kit/src/db/login-sweep-proofs.ts`) proves the grants, the role guard, the tenant,
 the grace, the bound and the order on every engine and pass. That it never waits on an erasure takes two transactions
