@@ -31,7 +31,9 @@ const CODES_STEP = `
  *   (0018's pair) and cascades on its deletion.
  * - `label`, `expires_in_days`: the token's label (1 to 100 characters with something printable) and life (1 to 366
  *   days, or null for none), as the person approved them.
- * - `created_at`, `expires_at`: the code lives at most ten minutes (CHECK); the service gives it five.
+ * - `created_at`, `expires_at`: the code is valid at most ten minutes (CHECK); the service gives it five, both ends
+ *   on the server's clock. A trade deletes any code it is handed, an approval the person's own expired codes, and an
+ *   erasure the person's; an untraded code otherwise stays expired in the table.
  *
  * `app_user` gets SELECT, INSERT and DELETE, and no UPDATE: a code is taken by deleting it (`DELETE … RETURNING`), so
  * two trades of one code cannot both succeed, and the approval deletes the person's expired codes. Nothing can change

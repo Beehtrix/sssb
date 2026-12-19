@@ -12,11 +12,11 @@ in and signed out, approving and denying, so the copy you take is one that works
 
 ## What the client does
 
-1. Listens on `127.0.0.1`, on a port the system picks, for one `GET /callback`.
+1. Listens on `127.0.0.1`, on a port the system picks, for `GET /callback`.
 2. Makes a PKCE verifier (32 random bytes, base64url) and its `S256` challenge, and a random `state`.
 3. Opens the app's approval page, `/<locale>/cli-login`, with `redirect_uri` (`http://127.0.0.1:<port>/callback`),
    `code_challenge`, `code_challenge_method=S256`, `state` and a `label` the person may change.
-4. On the redirect: refuses one whose `state` is not its own; a redirect with `error` (`access_denied` when the person
+4. On the redirect: answers one whose `state` is not its own with a 400 and keeps listening; a redirect with `error` (`access_denied` when the person
    denied, `invalid_request` when the app could not read the request) ends the login; otherwise it POSTs
    `{ code, codeVerifier, redirectUri }` as JSON to `/api/cli-login/token` and takes `token` from the answer.
 
@@ -33,14 +33,17 @@ The token goes in `x-sssb-token` on every call, to routes that resolve their cal
 
 ## What to keep when you adapt it
 
-- **The loopback address is an IP literal.** The approval route refuses `localhost` (a hosts file or resolver can
-  point it anywhere) and anything but `http://127.0.0.1:<port>/…` or `http://[::1]:<port>/…`, with no query or fragment.
+- **The loopback address is an IP literal and the path is `/callback`.** The approval route refuses `localhost` (a
+  hosts file or resolver can point it anywhere) and anything but `http://127.0.0.1:<port>/callback` or
+  `http://[::1]:<port>/callback`.
 - **Check `state` before trading.** Another page on the machine can send the browser to your port; the state is how
   the client knows the redirect answers its own request.
 - **The verifier never leaves the CLI** until the trade, and the code is useless without it.
+- **Follow no redirect on the trade**, and use `https` to any origin not on this machine: the code and the verifier
+  cross that connection.
 - **One code, one trade.** A trade whose verifier or redirect does not match spends the code; start again.
-- **Store the token like a password**, and offer a logout that revokes it (`DELETE /api/personal-tokens/<id>` from the
-  browser, or the profile's list).
+- **Store the token like a password.** The CLI cannot revoke it (the revoke route takes a session): tell the person to
+  revoke it from their profile's list when they are done with it.
 
 A machine with no browser (over SSH, in a sandbox) cannot complete a loopback login: that is the device flow, phase 3
 of safeinsights/sssb#108.

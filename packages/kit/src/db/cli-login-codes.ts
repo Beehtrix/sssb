@@ -51,7 +51,9 @@ const APPROVE_DEADLINE_LEAD_MAX_MS = 3 * 60 * 1_000
  * - `'erasing'` while an erasure of the person in the tenant is running or settling;
  * - `'too-many'` once the person has approved {@link CLI_LOGIN_APPROVALS_MAX_DAILY} logins in the team in a day
  *   (counted from the audit trail, since a code is deleted when it is traded; a soft bound);
- * - `'late'` once two minutes have passed since the approval began, by the database's clock.
+ * - `'late'` once two minutes have passed since the approval began: its deadline is the server's clock plus two
+ *   minutes, judged by the database's clock, so a server clock more than two minutes behind the database's, or more
+ *   than a minute ahead of it, makes every approval `late`.
  *
  * As a token's mint does (./personal-tokens.ts), the transaction's first statement after the tenant scope's setting is
  * the insert, whose source checks all three and sets `idle_in_transaction_session_timeout`, so a server frozen before

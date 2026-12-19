@@ -79,7 +79,7 @@ export async function startLoopbackLogin(options: LoopbackLoginOptions): Promise
             settle?.reject(new Error(`the sign-in was refused: ${refused ?? 'no code'}`))
             return
         }
-        done(200, 'Signed in. You can close this tab and return to your terminal.')
+        done(200, 'Approved. You can close this tab; your terminal finishes the sign-in.')
         fetch(`${origin}/api/cli-login/token`, {
             method: 'POST',
             // A redirect would re-send the code and the verifier somewhere else, before the app has spent the code.

@@ -28,7 +28,7 @@ import {
  * "authorization code MUST NOT be used more than once").
  */
 
-/** How long a code lives, in milliseconds. The table's CHECK allows ten minutes, for a server clock off by a few. */
+/** How long a code lives, in milliseconds. The table's CHECK allows at most ten, a backstop for a caller of its own. */
 const CODE_LIFETIME_MS = 5 * 60 * 1_000
 
 /** The `via` a token minted through this login records on its `personal-token.created` audit row. */

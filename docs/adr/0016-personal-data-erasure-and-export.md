@@ -564,8 +564,9 @@ expires, was last used and was revoked, and why. The decisions above apply to it
 ## Addendum (2026-12-19): command-line login codes (safeinsights/sssb#108)
 
 Migration 0040 adds `cli_login_codes`: one row per approved command-line login, holding the person, their team, a
-SHA-256 of the one-time code, the PKCE challenge, the loopback redirect and the token's label and life, for at most
-ten minutes (five as SSSB writes them). The decisions above apply:
+SHA-256 of the one-time code, the PKCE challenge, the loopback redirect and the token's label and life, valid for five
+minutes (the CHECK allows at most ten). A row outlives its validity until it is traded, its person approves again or is
+erased (a tick's sweep is safeinsights/sssb#1003). The decisions above apply:
 
 - **Erasure.** The rows are purely the person's own, so `sssb_erase_person` deletes them. 0040 replaces the function
   from 0039's body with that statement added, filtering the tenant explicitly, and reports it as `cli_login_codes`.
