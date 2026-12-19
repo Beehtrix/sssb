@@ -46,13 +46,14 @@ code that approval recorded, with what the approval recorded. That is the call a
 
 **Deferred, not built.** `sign-in.failed` audit rows for refused tokens wait for safeinsights/sssb#557 and #959, which
 decide those rows for browser sign-ins too; no such verb is added here. A second-factor mark per token (refusing
-tokens minted before a deployment began requiring a factor) is a follow-up issue: the guide already says turning the
-setting on revokes no token. The loopback and device logins are phases 2 and 3 of safeinsights/sssb#108.
+tokens minted before a deployment began requiring a factor) is safeinsights/sssb#985: the guide already says turning
+the setting on revokes no token. The loopback and device logins are phases 2 and 3 of safeinsights/sssb#108.
 
 **The showcase only.** The showcase mounts the routes and shows the section on its profile. The starter does not:
 it is the minimum an adopter keeps, and tokens are an offer an app chooses, which the guide's
 `callers-and-tokens` topic says how to mount in three lines. The static demo shows no token section (a server
-capability, with no twin yet), and its copy of a person's data has an empty `personalTokens` section.
+capability, with no twin yet: safeinsights/sssb#986), and its copy of a person's data has an empty `personalTokens`
+section.
 
 **Migration 0038.** 0037 is left to the audit-retention slice of the same wave, written at the same time, so neither
 renumbers; the gap is harmless (0002, 0006, 0007 and 0022 are gaps already).
