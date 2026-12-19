@@ -86,7 +86,8 @@ export function outProblem(appDir, out, inputs) {
         // Letter case ignored, whatever the file system: a part of either path that does not exist yet keeps the case
         // it was typed in, and on a file system that ignores case `PUBLIC` would become the app's `public/`.
         const rel = path.relative(canonical(parent).toLowerCase(), canonical(child).toLowerCase())
-        return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
+        // By segment: `..x` is a name inside `parent`, not a step out of it.
+        return rel === '' || (rel.split(path.sep)[0] !== '..' && !path.isAbsolute(rel))
     }
     if (within(out, appDir)) return 'it holds the app itself, which would be deleted'
     for (const input of inputs) {
