@@ -64,7 +64,10 @@ Either way, the copy names no panel; a test holds both catalogs to that, and to 
 
 **An app's own frame.** `frame` takes the control's parts (`DemoFillParts`): the heading, the stand-in line, the body,
 and an id for labelling. The app draws them in a frame of its own, such as its own "outside this app" frame. It keeps
-the heading and the stand-in line, which say what plays the keeper.
+the heading and the stand-in line, which say what plays the keeper. A page can hold more than one control of a kind (an
+offer to save a key, then a field that unlocks with it), which a spec or a tour step must tell apart, so `testId` gives
+each its own ids (`<testId>-fill`, `-save`, `-show`, `-copy`, `-value`, `-status`, `-frame`). Without it the ids are
+4a's, the Fill button's `demo-fill-<kind>` among them.
 
 **The guard, on the app's side.** 4a's kit test reads the kit's own import graph. A new conformance check,
 `simulated-only` (`packages/kit/src/testing/conformance/simulated-only.ts`), reads the app's. It starts from the files a

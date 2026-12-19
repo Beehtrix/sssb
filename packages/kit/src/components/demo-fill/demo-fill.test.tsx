@@ -174,6 +174,37 @@ describe("the keeper's stand-in", () => {
         }
     })
 
+    it('takes a test id prefix, so two controls of one kind on a page are told apart', async () => {
+        const { app } = appKey(PEM)
+        const container = await render(
+            <>
+                <DemoFill secret={{ kind: 'app:encryption-key' }} offerToSave="new key" testId="keys-save-pm" />
+                <DemoFill secret={{ kind: 'app:encryption-key' }} onFill={vi.fn()} testId="keys-unlock-pm" />
+                <DemoFill
+                    secret={{ kind: 'app:encryption-key' }}
+                    onFill={vi.fn()}
+                    testId="results-unlock-pm"
+                    frame={(parts) => <div data-testid={`${parts.testId}-frame`}>{parts.body}</div>}
+                />
+            </>,
+            { sources: {}, app },
+        )
+        for (const id of [
+            'keys-save-pm-save',
+            'keys-save-pm-frame',
+            'keys-unlock-pm-fill',
+            'keys-unlock-pm-show',
+            'keys-unlock-pm-copy',
+            'keys-unlock-pm-value',
+            'keys-unlock-pm-status',
+            'keys-unlock-pm-frame',
+            'results-unlock-pm-fill',
+            'results-unlock-pm-frame',
+        ])
+            expect(byTestId(container, id), id).not.toBeNull()
+        expect(byTestId(container, 'demo-fill-app:encryption-key')).toBeNull()
+    })
+
     it('draws in the frame an app passes, from its parts', async () => {
         const seen: DemoFillParts[] = []
         const container = await render(

@@ -70,7 +70,7 @@ const SAID = {
  * field has gone (the person moved on) is dropped too. A value with line breaks (a PEM key) is shown and filled with
  * them.
  */
-function DemoFillControl({ secret, onFill, offerToSave, frame }: DemoFillProps) {
+function DemoFillControl({ secret, onFill, offerToSave, frame, testId }: DemoFillProps) {
     const t = useTranslations('shell')
     const { sources, nameOf } = useContext(SourcesContext)
     const source = sources[secret.kind]
@@ -190,7 +190,9 @@ function DemoFillControl({ secret, onFill, offerToSave, frame }: DemoFillProps) 
     const name = nameOf(personOf(secret))
     const copy = HEADING[from.keeper]
     const heading = name === null ? t(copy.unnamed) : t(copy.named, { name })
-    const id = `demo-fill-${secret.kind}`
+    const id = testId ?? `demo-fill-${secret.kind}`
+    // Fill keeps the id it had before a prefix could be given (`demo-fill-<kind>`); under a prefix, `<prefix>-fill`.
+    const fillId = testId === undefined ? id : `${id}-fill`
     const button = (action: Action, label: string, testId: string) => (
         <Button
             key={testId}
@@ -213,7 +215,7 @@ function DemoFillControl({ secret, onFill, offerToSave, frame }: DemoFillProps) 
             : [
                   button('show', shown === null ? t('demoFillShow') : t('demoFillHide'), `${id}-show`),
                   button('copy', t('demoFillCopy'), `${id}-copy`),
-                  button('fill', t('demoFillFill'), id),
+                  button('fill', t('demoFillFill'), fillId),
               ]
 
     const body = (
@@ -237,7 +239,14 @@ function DemoFillControl({ secret, onFill, offerToSave, frame }: DemoFillProps) 
         </Stack>
     )
 
-    const parts: DemoFillParts = { kind: secret.kind, heading, standIn: t('demoFillStandIn'), body, headingId }
+    const parts: DemoFillParts = {
+        kind: secret.kind,
+        heading,
+        standIn: t('demoFillStandIn'),
+        body,
+        headingId,
+        testId: id,
+    }
     return (
         <div data-demo-fill={secret.kind} data-demo-fill-mode={offerToSave === undefined ? 'fill' : 'save'}>
             {frame ? frame(parts) : <OutsideFrame parts={parts} />}
@@ -255,7 +264,7 @@ function OutsideFrame({ parts }: { parts: DemoFillParts }) {
         <Box
             role="group"
             aria-labelledby={parts.headingId}
-            data-testid={`demo-fill-${parts.kind}-frame`}
+            data-testid={`${parts.testId}-frame`}
             style={{ background: tourToken('outside-frame-bg'), padding: 4, borderRadius: 8 }}
         >
             <Stack gap={4} p="xs" style={{ background: 'var(--mantine-color-body)', borderRadius: 6 }}>

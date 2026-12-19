@@ -62,6 +62,8 @@ export interface DemoFillParts {
     body: ReactNode
     /** For the frame's own labelling: put it on the heading, and label the frame by it (`aria-labelledby`). */
     headingId: string
+    /** The control's test id prefix (`testId`, else `demo-fill-<kind>`): a frame of the app's own names itself `<testId>-frame`. */
+    testId: string
 }
 
 interface DemoFillPresentation {
@@ -70,6 +72,13 @@ interface DemoFillPresentation {
      * tour's `outside-frame-bg`), headed by the keeper and the stand-in line.
      */
     frame?: ((parts: DemoFillParts) => ReactNode) | undefined
+    /**
+     * The test ids' prefix, for a page with more than one control of a kind (a save offer and an unlock field for the
+     * same key, say), which a spec or a tour step tells apart by it: `<testId>-fill`, `-save`, `-show`, `-copy`,
+     * `-value`, `-status` and `-frame`. Without it: `demo-fill-<kind>` for Fill, and `demo-fill-<kind>-save`, `-show`,
+     * `-copy`, `-value`, `-status` and `-frame` for the rest.
+     */
+    testId?: string | undefined
 }
 
 /**

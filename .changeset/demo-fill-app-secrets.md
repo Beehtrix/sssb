@@ -37,6 +37,8 @@
     4. Render `<DemoFill secret={{ kind: 'app:<name>' }} onFill={…} />` beside the field.
     5. Render `<DemoFill secret={{ kind: 'app:<name>' }} offerToSave={value} />` where the person is given a new one.
 - **For your own frame**, pass `frame={(parts) => …}`, and keep `parts.heading` and `parts.standIn` in it.
+- **For two controls of one kind on a page**, give each a `testId`; its buttons are then `<testId>-fill`, `-save`,
+  `-show` and `-copy`.
 
 **Now deletable.**
 
