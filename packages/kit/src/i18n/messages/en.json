@@ -485,6 +485,7 @@
         "acceptButton": "Accept invitation",
         "agreementsNotice": "By joining, you also accept this site's current terms and policies, effective now — they're listed on your profile, and you'll be asked again here if they change.",
         "acceptError": "Something went wrong accepting this invitation. Please try again.",
+        "tooManyAttempts": "Too many wrong codes. Wait a few minutes, then accept the invitation again.",
         "invalidTitle": "Invitation not found",
         "invalidBody": "This invitation link is invalid or has already been used.",
         "backToSignIn": "Back to sign in",

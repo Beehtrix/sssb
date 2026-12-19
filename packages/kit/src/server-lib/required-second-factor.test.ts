@@ -176,6 +176,7 @@ describe('a simulated world that requires a second factor of every session', () 
             acceptPageUrl: 'http://localhost:3000/en/accept-invite',
         })
         const accepted = await acceptInvite(invite.id, { name: 'Newcomer' })
+        if (accepted.status !== 'complete') throw new Error(`not accepted: ${accepted.status}`)
         expect(await simulatedAuthNow().getCurrentUser()).toBeNull()
         expect(await simulatedAuthNow().pendingSecondFactor?.()).toMatchObject({ id: accepted.id })
     })
