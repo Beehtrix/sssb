@@ -11,6 +11,9 @@ conformanceSuite({
             "the seed's nightly export-tickets for the frontline desk shows one team's own schedule in the simulated " +
             'world; the reference app is deployed nowhere, so no real team needs it (an app that is would create it ' +
             'with ensureTeamSchedule)',
+        'sms-channel':
+            "the showcase lists 'sms' to show SMS in the simulated world's Messages tab; it is deployed nowhere, so it " +
+            "supplies no real channel (an app that is deployed exports its SMS adapter as the server seam's smsChannel)",
     },
     orgIdSources: {
         'src/domain/db/escalations.ts': {

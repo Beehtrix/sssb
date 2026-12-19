@@ -1,7 +1,7 @@
 # Recipe: web-push browser notifications
 
 SSSB's notification registry (`packages/kit/src/core/notifications.ts`) ships three channels:
-`in_app`, `email`, `sms` (fake only). This is the written-down plan for adding a fourth — VAPID web-push to
+`in_app`, `email`, `sms` (through the app's own channel, the server seam's `smsChannel`). This is the written-down plan for adding a fourth — VAPID web-push to
 the browser — for an instance that needs it. Nothing here is built; per `docs/development-approach.md`'s
 recipe doctrine, the plan is the deliverable until a real app forces it.
 

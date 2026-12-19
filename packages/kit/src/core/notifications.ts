@@ -22,10 +22,19 @@ import { formatInstant, isIanaTimeZone } from './time-zone'
  * editing src/app-config/notifications.ts.
  */
 
-/** The channels a notification can fan out to. in_app = a `notifications` row (the header bell);
- *  email = the existing email port; sms = the fake SMS channel (a recipe adds a real vendor). */
+/**
+ * The channels a notification can fan out to. in_app = a `notifications` row (the header bell); email = the email port;
+ * sms = the app's own SMS channel, the server-only seam's `smsChannel` (`@sssb/kit/server-lib/sms`; SSSB ships no SMS
+ * vendor), which the simulated world replaces with its catch-store.
+ */
 export const NOTIFICATION_CHANNELS = ['in_app', 'email', 'sms'] as const
 export type NotificationChannel = (typeof NOTIFICATION_CHANNELS)[number]
+
+/**
+ * The channels an app delivers on when its notifications seam declares none: every channel SSSB delivers itself. SMS is
+ * not one: it needs the app's own channel, so an app offers it only by listing it.
+ */
+export const DEFAULT_NOTIFICATION_CHANNELS: readonly NotificationChannel[] = ['in_app', 'email']
 
 export function isNotificationChannel(value: string): value is NotificationChannel {
     return (NOTIFICATION_CHANNELS as readonly string[]).includes(value)
@@ -33,11 +42,12 @@ export function isNotificationChannel(value: string): value is NotificationChann
 
 /**
  * The channels this app delivers notifications on (safeinsights/sssb#515): the seam's optional `notificationChannels`
- * export (`@sssb/app-config/notifications`), in `NOTIFICATION_CHANNELS`' order, else every channel, as before the
- * setting existed. The fan-out sends on no other channel, but for `in_app` on the framework's notices that must reach
- * someone (`resolveEnabledChannels`, safeinsights/sssb#568), and the preferences grid offers no other. Read through the
- * namespace, as `jobNotify` is, so an app without the export still builds; a value that is not a non-empty list of channels (an
- * untyped seam, or `[]`) counts as absent, so a typo never silences a channel the app delivers on.
+ * export (`@sssb/app-config/notifications`), in `NOTIFICATION_CHANNELS`' order, else `DEFAULT_NOTIFICATION_CHANNELS`
+ * (`in_app` and `email`), in every mode, so the simulated world offers SMS only where the deployment can send it. The
+ * fan-out sends on no other channel, but for `in_app` on the framework's notices that must reach someone
+ * (`resolveEnabledChannels`, safeinsights/sssb#568), and the preferences grid offers no other. Read through the
+ * namespace, as `jobNotify` is, so an app without the export still builds; a value that is not a non-empty list of
+ * channels (an untyped seam, or `[]`) counts as absent, and so gives the default.
  */
 export const NOTIFICATION_CHANNELS_IN_USE: readonly NotificationChannel[] = (() => {
     const declared = (notificationsSeam as Record<string, unknown>)['notificationChannels']
@@ -46,7 +56,7 @@ export const NOTIFICATION_CHANNELS_IN_USE: readonly NotificationChannel[] = (() 
         declared.length > 0 &&
         declared.every((value) => typeof value === 'string' && isNotificationChannel(value))
     if (!valid) {
-        return NOTIFICATION_CHANNELS
+        return DEFAULT_NOTIFICATION_CHANNELS
     }
     return NOTIFICATION_CHANNELS.filter((channel) => declared.includes(channel))
 })()

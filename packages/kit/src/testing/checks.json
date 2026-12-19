@@ -153,6 +153,12 @@
             ]
         },
         {
+            "id": "sms-channel",
+            "runner": "unit",
+            "title": "an app that delivers SMS supplies the channel its deployment sends it through",
+            "tests": ["the app delivers no SMS, or its server seam supplies the channel"]
+        },
+        {
             "id": "personal-data",
             "runner": "unit",
             "title": "personal data: every app table is classified, erasing each sample person in a throwaway database leaves nothing of them, and each one's copy of their data holds what names them",
