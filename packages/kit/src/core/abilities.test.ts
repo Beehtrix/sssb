@@ -797,14 +797,17 @@ describe('PersonalToken', () => {
         }
     })
 
-    test("a token or an email never mints one, though it may list and revoke its own person's", () => {
+    test("a token or an email never mints, lists or revokes its own person's tokens (safeinsights/sssb#1011)", () => {
         for (const kind of ['api-token', 'inbound-email', 'fixture-badge'] as const) {
             const ability = defineAbilitiesFor(actor({ role: 'admin', credential: { kind, id: 'c-1' } }))
-            expect(ability.can('create', own)).toBe(false)
-            expect(ability.can('read', own)).toBe(true)
+            for (const action of ['create', 'read', 'delete'] as const) expect(ability.can(action, own)).toBe(false)
+            // The token presenting itself included.
+            expect(ability.can('delete', { ...own, id: 'c-1' } as typeof own)).toBe(false)
         }
         // An actor that states no credential is no session either.
-        expect(defineAbilitiesFor(actor({ role: 'admin', credential: undefined })).can('create', own)).toBe(false)
+        for (const action of ['create', 'read', 'delete'] as const) {
+            expect(defineAbilitiesFor(actor({ role: 'admin', credential: undefined })).can(action, own)).toBe(false)
+        }
     })
 
     test('a machine may do nothing with one', () => {

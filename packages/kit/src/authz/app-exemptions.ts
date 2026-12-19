@@ -185,6 +185,15 @@ export function appExemptionsFrom(value: unknown, label: string): { exemptions: 
                 )
                 continue
             }
+            // A pinned callee names a file of the kit's own source (safeinsights/sssb#1001): the framework's gates pin the
+            // kit's functions, and an app's names its own calls by name.
+            if (mustMatch.kind === 'calls' && mustMatch.callees.some((callee) => typeof callee !== 'string')) {
+                problems.push(
+                    `${where} has a calls gate whose callees are not all names: an app's gate names each call it rests ` +
+                        "on as a dotted name, as in `callees: ['partner.ping']`",
+                )
+                continue
+            }
             const readsOnly = mustMatch.kind === 'reads-only'
             if (outside && !readsOnly) {
                 problems.push(

@@ -605,6 +605,70 @@ describe('sssb package-server and the links in public/ and .next/static', () => 
         refusal(app, '.next/static')
     })
 
+    it('refuses a dotenv file in public/ or .next/static, and a link to one, and publishes the names that only look like one', () => {
+        const app = appWithBuild(HEALTHY_SERVER)
+        // Names a dotenv rule must not catch.
+        for (const name of ['.envrc', '.environment', 'env.txt', 'dev.env', '.well-known/.env-example.txt']) {
+            write(path.join(app, 'public', name), 'fine')
+        }
+        expect(sssb(app, 'package-server').status).toBe(0)
+        const out = path.join(app, '.next', 'sssb-server')
+        for (const base of ['server/apps/web/public', 'static']) {
+            expect(readFileSync(path.join(out, base, '.envrc'), 'utf8'), base).toBe('fine')
+            expect(readFileSync(path.join(out, base, 'dev.env'), 'utf8'), base).toBe('fine')
+            expect(readFileSync(path.join(out, base, '.well-known/.env-example.txt'), 'utf8'), base).toBe('fine')
+        }
+        const zip = path.join(out, 'server.zip')
+        const before = readFileSync(zip)
+
+        const refused = (file: string, label: string, expected: string) => {
+            const result = sssb(app, 'package-server')
+            expect(result.status, label).toBe(1)
+            expect(result.stderr, label).toContain(expected)
+            expect(result.stderr, label).toContain('a dotenv file')
+            expect(readFileSync(zip).equals(before), label).toBe(true)
+            rmSync(file, { recursive: true })
+        }
+        for (const name of ['.env', '.env.local', '.env.production', '.env.', '.ENV', '.Env.Local']) {
+            const file = path.join(app, 'public', 'nested', name)
+            write(file, 'SECRET=1')
+            refused(file, name, `public/nested/${name} is named as a dotenv file`)
+        }
+        const built = path.join(app, '.next', 'static', 'chunks', '.env')
+        write(built, 'SECRET=1')
+        refused(built, '.next/static', '.next/static/chunks/.env is named as a dotenv file')
+
+        // A link to one, whatever the link is called and wherever in the app the file is, even where nothing links out of the app.
+        write(path.join(app, '.env.local'), 'SECRET=1')
+        const named = path.join(app, 'public', 'config.txt')
+        link(named, path.join(app, '.env.local'))
+        refused(named, 'link to a dotenv file', 'public/config.txt links to')
+        // A link named like one, to an ordinary file.
+        const alias = path.join(app, 'public', '.env')
+        link(alias, path.join(app, 'public', 'assets', 'logo.txt'))
+        refused(alias, 'link named .env', 'public/.env is named as a dotenv file')
+        // Through a linked directory.
+        link(path.join(app, 'public', 'via'), path.join(app, 'shared-env'))
+        write(path.join(app, 'shared-env', '.env.staging'), 'SECRET=1')
+        refused(path.join(app, 'public', 'via'), 'directory link', 'public/via/.env.staging is named as a dotenv file')
+
+        // A link in .next/static, a chain of two, and a root that is itself a link to one.
+        const staticLink = path.join(app, '.next', 'static', 'chunks', 'cfg.js')
+        link(staticLink, path.join(app, '.env.local'))
+        refused(staticLink, '.next/static link', '.next/static/chunks/cfg.js links to')
+        link(path.join(app, 'shared', 'hop'), path.join(app, '.env.local'))
+        const chain = path.join(app, 'public', 'chain')
+        link(chain, path.join(app, 'shared', 'hop'))
+        refused(chain, 'chain', 'public/chain links to')
+        rmSync(path.join(app, 'shared'), { recursive: true })
+
+        // A dotenv file in the app that nothing in public/ or .next/static reaches stays out of every tree.
+        expect(sssb(app, 'package-server').status).toBe(0)
+        const published = readdirSync(out, { recursive: true }).map(String)
+        expect(published.filter((file) => /^\.env(\..*)?$/is.test(path.basename(file)))).toEqual([])
+        expect(published).toContain(path.join('static', 'assets', 'logo.txt'))
+    })
+
     it('refuses a link to nothing and a link that loops, and keeps the last good output when it refuses', () => {
         const app = appWithBuild(HEALTHY_SERVER)
         expect(sssb(app, 'package-server').status).toBe(0)

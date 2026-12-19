@@ -79,6 +79,13 @@ export interface CliLoginApproval {
     /** The token's label and life, as the person chose them on the page. */
     label: string
     expiresInDays: number | null
+    /**
+     * Whether the approving session had passed a second factor of a person who has one set up
+     * (`sessionPassedOwnSecondFactor(user)`, `@sssb/kit/core/second-factor`): the token the
+     * trade issues carries it, and one without it is revoked once the deployment requires a second factor of its
+     * person. Absent reads as `false`.
+     */
+    secondFactor?: boolean
 }
 
 /**
@@ -122,6 +129,7 @@ export async function approveCliLogin(approval: CliLoginApproval): Promise<{ red
         redirectUri,
         label,
         expiresInDays: days,
+        secondFactor: approval.secondFactor === true,
         lifetimeMs: CODE_LIFETIME_MS,
     })
     if (stored !== 'stored') throw new CliLoginRefusedError(stored)
@@ -170,6 +178,7 @@ export async function redeemCliLoginCode(trade: CliLoginTrade): Promise<IssuedPe
         label: taken.label,
         expiresAt: taken.expiresInDays === null ? null : new Date(Date.now() + taken.expiresInDays * 86_400_000),
         credential: { kind: 'session', id: null },
+        secondFactor: taken.secondFactor,
         via: VIA,
     })
 }

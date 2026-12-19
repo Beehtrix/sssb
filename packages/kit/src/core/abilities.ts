@@ -402,8 +402,9 @@ function inActiveOrg(subject: AbilitySubject, activeOrgId: string): boolean {
  *               download = the person it is about (subject.ownerId === actor.userId) through a stated session, and
  *               NOBODY ELSE, an operator included: it is decided before manageAll, which never reaches it, and no
  *               `nonSessionAdministration` widening does either. A copy of a person's data is theirs alone.
- * - PersonalToken: create = self only through a stated session; read|delete = self only. Decided before manageAll,
- *               which never reaches it, and no `nonSessionAdministration` widening does either.
+ * - PersonalToken: create|read|delete = self only, through a stated session (safeinsights/sssb#1011: a token neither
+ *               lists nor revokes its owner's tokens). Decided before manageAll, which never reaches it, and no
+ *               `nonSessionAdministration` widening does either.
  * - AgreementAcceptance: create|read = self only (subject.ownerId === actor.userId) — accept for myself.
  * - Notification / NotificationPref: self only (subject.ownerId === actor.userId).
  * - WebhookEndpoint: read = sameOrg; create|update|delete = canManageOrg && sameOrg (org-admin only).
@@ -489,16 +490,16 @@ export function defineAbilitiesFor(actor: Actor): Ability {
         if (subject.type === 'PersonalDataRequest' && action === 'download') {
             return session && typeof subject.ownerId === 'string' && subject.ownerId === person.userId
         }
-        // A personal API token acts as its owner, so it is its owner's alone: minted only by them, through a session
-        // (a token never mints its successor, and no widening reaches it), and listed and revoked only by them. Decided
-        // BEFORE the staff-org superpower, so no operator mints a token that acts as someone else. Standing is not
-        // asked: the token is judged by its owner's standing each time it is used.
+        // A personal API token acts as its owner, so it is its owner's alone: minted, listed and revoked only by them,
+        // through a session (a token never mints its successor, and never lists or revokes its owner's tokens: a stolen
+        // one would read their names and last use, or cut off the others, safeinsights/sssb#1011; no widening reaches
+        // it). Decided BEFORE the staff-org superpower, so no operator mints a token that acts as someone else.
+        // Standing is not asked: the token is judged by its owner's standing each time it is used.
         if (subject.type === 'PersonalToken') {
             if (typeof subject.ownerId !== 'string' || subject.ownerId === '' || subject.ownerId !== person.userId) {
                 return false
             }
-            if (action === 'create') return session
-            return action === 'read' || action === 'delete'
+            return session && (action === 'create' || action === 'read' || action === 'delete')
         }
         // The staff-org superpower. manageAll precedes
         // the restricted checks: a restricted staff-org member would gain full authoring. Staff-org

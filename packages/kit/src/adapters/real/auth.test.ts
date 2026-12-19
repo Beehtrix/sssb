@@ -416,6 +416,18 @@ describe("the Clerk adapter, the provider organization's own id (safeinsights/ss
         expect(await clerkIdentitySource.orgId('nowhere')).toBeNull()
     })
 
+    it("says when a credential's membership began, from Clerk's membership (safeinsights/sssb#1009)", async () => {
+        const createdAt = Date.UTC(2026, 11, 19, 12)
+        h.orgMembers = [{ ...member(7, 'member'), createdAt }, member(8, 'member')]
+        h.user = { fullName: 'Pat', primaryEmailAddress: null, publicMetadata: {}, unsafeMetadata: {} }
+        const { realAuth } = await import('./auth')
+        expect(await realAuth.getMember('depot', 'user_7')).toMatchObject({
+            memberSince: '2026-12-19T12:00:00.000Z',
+        })
+        // A membership that does not say when it began says nothing, and is judged by membership alone.
+        expect(await realAuth.getMember('depot', 'user_8')).not.toHaveProperty('memberSince')
+    })
+
     it("asks Clerk once for the configured port's check and the call it checks, so both name one org", async () => {
         const { clerkIdentitySource, realAuth } = await import('./auth')
         const before = h.orgLookups

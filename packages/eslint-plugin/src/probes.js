@@ -53,6 +53,12 @@ const SINGLE_FORM_PROBES = [
         'export function GET({ nextUrl }) { return nextUrl.origin }\n',
         'sssb/no-raw-request-origin',
     ),
+    // The audit list's check un-awaited under `!`, a form TypeScript does not flag (safeinsights/sssb#1012).
+    singleForm(
+        `src/domain/${PROBE}audit-list-check.ts`,
+        "import { canReadAuditList } from '@sssb/kit/server-lib/audit-list'\nexport const hidden = (user) => !canReadAuditList(user)\n",
+        'sssb/await-audit-list-check',
+    ),
     singleForm(
         `src/domain/${PROBE}require.ts`,
         `${CREATE_REQUIRE}export const raw = load(${UNFENCED_AT})\n`,

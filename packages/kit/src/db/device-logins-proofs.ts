@@ -167,6 +167,8 @@ export const deviceLoginsProofs: RlsProofSuite = async (context) => {
         { denied_at: new Date() },
         { user_id: `dvl-other-${stamp}` },
         { approved_at: null, org_id: null, user_id: null, token_label: null },
+        // 0044's mark is held as decided too
+        { second_factor: true },
     ]) {
         const again = await thrown(() =>
             runWithTenant(appDb, alphaTenantId, (trx) =>
@@ -260,6 +262,8 @@ async function proveChecks({ db, expect, alphaTenantId }: RlsProofContext, stamp
     ]) {
         expect(/device_logins_decision_check|device_logins_org_fk/.test(await insert(decision))).toBe(true)
     }
+    // 0044's mark only on an approved request
+    expect(/device_logins_second_factor_check/.test(await insert({ second_factor: true }))).toBe(true)
     const rate = (values: Record<string, unknown>) =>
         thrown(() =>
             db
@@ -320,7 +324,14 @@ async function proveStore(
 
     // the decision, once, with its audit row; then the poll collects it, once
     const person = `dvl-person-store-${stamp}`
-    const approve = { approve: true as const, orgId, userId: person, tokenLabel: 'laptop', expiresInDays: 30 }
+    const approve = {
+        approve: true as const,
+        orgId,
+        userId: person,
+        tokenLabel: 'laptop',
+        expiresInDays: 30,
+        secondFactor: true,
+    }
     expect(await decideDeviceLogin(dbPort, alphaTenantId, userHash, approve)).toBe(true)
     expect(await decideDeviceLogin(dbPort, alphaTenantId, userHash, approve)).toBe(false)
     expect(await findWaitingDeviceLogin(dbPort, alphaTenantId, userHash)).toBe(null)
@@ -336,7 +347,14 @@ async function proveStore(
     const collected = await pollDeviceLoginRow(dbPort, alphaTenantId, deviceHash)
     if (collected.state !== 'approved') throw new Error(`expected approved, got ${collected.state}`)
     expect(JSON.stringify({ ...collected, id: undefined })).toBe(
-        JSON.stringify({ state: 'approved', orgId, userId: person, tokenLabel: 'laptop', expiresInDays: 30 }),
+        JSON.stringify({
+            state: 'approved',
+            orgId,
+            userId: person,
+            tokenLabel: 'laptop',
+            expiresInDays: 30,
+            secondFactor: true,
+        }),
     )
     // Answered, not taken: a second poll sees it too, and of two claims one wins.
     expect((await pollDeviceLoginRow(dbPort, alphaTenantId, deviceHash)).state).toBe('approved')

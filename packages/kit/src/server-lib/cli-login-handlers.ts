@@ -6,6 +6,7 @@ import { NotFoundError } from '../ports/errors'
 import { CliLoginRefusedError, approveCliLogin, redeemCliLoginCode } from './cli-login'
 import { PersonalTokenRefusedError } from './personal-tokens'
 import { readJsonObject, refuseOtherMethod, withPortErrors } from './route-respond'
+import { sessionPassedOwnSecondFactor } from '../core/second-factor'
 import { requireRecentSecondFactor } from './second-factor'
 
 /**
@@ -24,8 +25,9 @@ import { requireRecentSecondFactor } from './second-factor'
  *
  * The approval page (`CliLoginApproval`, `@sssb/kit/components/cli-login/cli-login-approval`) posts to the first and
  * sends the browser where it answers. The second acts as nobody, so it passes the authorization scan only by SSSB's
- * exemption for `cli-login/token/route.ts`, whose gate is its call to `redeemCliLoginCode`; mounted anywhere else it
- * fails. Both open with `withPortErrors(request, …)`, the cross-site guard: a CLI sends no `Sec-Fetch-Site` and a JSON
+ * exemption for `cli-login/token/route.ts`, whose gate is its call to `redeemCliLoginCode`, known by this kit's file
+ * (./cli-login.ts, unpublished: safeinsights/sssb#1013), so the route is this handler re-exported; mounted anywhere
+ * else it fails. Both open with `withPortErrors(request, …)`, the cross-site guard: a CLI sends no `Sec-Fetch-Site` and a JSON
  * body, so it passes.
  */
 
@@ -66,6 +68,7 @@ export async function approveCliLoginPOST(request: Request): Promise<Response> {
                 state: String(body['state'] ?? ''),
                 label: typeof body['label'] === 'string' ? body['label'] : '',
                 expiresInDays: days === null ? null : typeof days === 'number' ? days : Number.NaN,
+                secondFactor: sessionPassedOwnSecondFactor(user),
             })
             return Response.json(approved, { headers: { 'cache-control': 'no-store' } })
         } catch (error) {
