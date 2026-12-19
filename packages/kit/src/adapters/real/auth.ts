@@ -56,7 +56,8 @@ import { checkClerkReverificationOnce } from './clerk-reverification'
  * costs a render at most two calls (more only for a person in over 100 orgs) and `listMyOrgs` adds none. Every other
  * call (a team's members, another person's account or standing, an invitation) is made each time it is asked. Nothing
  * outlives the request: a role change, a removal from an org or a ban shows on the next one (a banned account is read
- * as no one, though its session token still verifies until it lapses). A route handler is not a render, and reads on each call.
+ * as no one, though its session token still verifies until it lapses). A route handler is not a render, and reads on
+ * each call.
  */
 
 interface AppPublicMetadata {

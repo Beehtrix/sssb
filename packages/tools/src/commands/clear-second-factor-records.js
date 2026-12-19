@@ -252,8 +252,11 @@ export async function run(args, io = {}) {
                 last = `HTTP ${res.status}`
                 if (attempt < MAX_ATTEMPTS) {
                     const retryAfter = Number(res.headers.get('retry-after'))
+                    // At most a minute: a longer Retry-After would leave the run silent for that long.
                     const wait =
-                        Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 2 ** (attempt - 1) * 1000
+                        Number.isFinite(retryAfter) && retryAfter > 0 && retryAfter <= 60
+                            ? retryAfter * 1000
+                            : 2 ** (attempt - 1) * 1000
                     await sleep(wait)
                     continue
                 }
@@ -295,7 +298,12 @@ export async function run(args, io = {}) {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ private_metadata: { [KEY]: null } }),
             })
-            if (patch.ok) {
+            if (patch.status === 404) {
+                // Deleted between the read and the write: nothing left to clear.
+                missing++
+                stdout(`missing       ${user.id}  ${shown}`)
+                record(JSON.stringify({ ...entry, action: 'missing', status: 404 }))
+            } else if (patch.ok) {
                 stdout(`removed       ${user.id}  ${shown}`)
                 record(JSON.stringify({ ...entry, action: 'removed', status: patch.status }))
                 done++
@@ -336,7 +344,12 @@ export async function run(args, io = {}) {
                     stdout(`failed        ${id}  (read: HTTP ${res.status})`)
                     record(JSON.stringify({ userId: id, action: 'failed', status: res.status, error: 'read' }))
                 } else {
-                    await handle(await res.json())
+                    const body = await res.json().catch(() => undefined)
+                    if (body === undefined) {
+                        failed++
+                        stdout(`failed        ${id}  (read: not JSON)`)
+                        record(JSON.stringify({ userId: id, action: 'failed', error: 'read: not JSON' }))
+                    } else await handle(body)
                 }
             }
         } else
@@ -356,8 +369,11 @@ export async function run(args, io = {}) {
                     throw new StopRun(
                         `listing users answered ${res.status} at offset ${offset}. Resume with --offset ${offset}`,
                     )
-                const page = /** @type {unknown} */ (await res.json())
-                if (!Array.isArray(page)) throw new StopRun(`listing users returned no array at offset ${offset}`)
+                const page = /** @type {unknown} */ (await res.json().catch(() => undefined))
+                if (!Array.isArray(page))
+                    throw new StopRun(
+                        `listing users returned no array at offset ${offset}. Resume with --offset ${offset}`,
+                    )
                 // Only an empty page ends the run: the list is eventually consistent, so a short page proves nothing.
                 if (page.length === 0) break
                 for (const user of page) await handle(user)

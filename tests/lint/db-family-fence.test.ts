@@ -62,6 +62,8 @@ const MIGRATIONS = [
     '0033_organizations_update_slug',
     '0034_personal_data_replay_progress',
     '0035_webhook_replay_claims',
+    '0036_second_factor_sweep',
+    '0037_drop_second_factor_sweep',
 ]
 
 /** The Postgres family's own modules, relative to `packages/kit/src`, each with why it is the family's. */

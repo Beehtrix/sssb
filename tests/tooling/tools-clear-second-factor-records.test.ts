@@ -192,6 +192,25 @@ describe('sssb clear-second-factor-records --all-users', () => {
         expect(h.out.at(-1)).toBe(`summary: 5 users read, 3 with ${KEY}, 2 removed, 1 failed`)
     })
 
+    it('a user deleted before its PATCH is missing, not failed', async () => {
+        const h = harness(mixed(), { patch: (id) => (id === 'user_k2' ? jsonRes({}, 404) : jsonRes({ id })) })
+        expect(await h.go([...ARGS, '--apply'])).toBe(0)
+        expect(h.out.at(-1)).toBe(`summary: 5 users read, 3 with ${KEY}, 2 removed, 0 failed, 1 missing`)
+    })
+
+    it('waits at most a minute for a Retry-After, and stops on a page that is not JSON with the offset', async () => {
+        const slow = harness(mixed(), {
+            list: (_o, n) => (n === 1 ? jsonRes({}, 429, { 'retry-after': '86400' }) : undefined),
+        })
+        expect(await slow.go(ARGS)).toBe(0)
+        expect(slow.sleeps).toEqual([1000])
+
+        const garbled = harness(mixed(), { list: (o) => (o >= 2 ? new Response('<html>') : undefined) })
+        expect(await garbled.go(ARGS)).toBe(1)
+        expect(garbled.err.join('\n')).toContain('--offset 2')
+        expect(garbled.out.at(-1)).toContain('run stopped early')
+    })
+
     it('without CLERK_SECRET_KEY it fails before any fetch', async () => {
         const h = harness(mixed())
         await expect(h.go(ARGS, {})).rejects.toThrow(/CLERK_SECRET_KEY/)
