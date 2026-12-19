@@ -66,8 +66,15 @@ import type {
 export interface DemoInboundContext {
     org: SeedOrg
     members: SeedPerson[]
-    /** Normalized sender addr-spec (lowercased, display name stripped). */
-    fromEmail: string
+    /**
+     * The sender's address, normalized, and only when intake authenticated it (`senderAuthenticated`), as the server's
+     * `InboundContext.fromEmail` is: null otherwise. The one address to match a person by; anyone can write any `From`.
+     */
+    fromEmail: string | null
+    /** What the `From` header says, normalized: for a record or a reply, never to match a person by. */
+    claimedFrom: string
+    /** Whether `fromEmail` is set: one plain `From` address, signed by exactly its domain (`inboundSender`). */
+    senderAuthenticated: boolean
     subject: string
     /** Normalized plain-text body (quoted reply chain stripped — ../core/inbound-email.ts). */
     bodyText: string

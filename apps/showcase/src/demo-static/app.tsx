@@ -207,7 +207,12 @@ export function StaticDemoApp({ locale, onLocaleChange }: { locale: Locale; onLo
      */
     const ticketFromEmail =
         (status: TicketStatus): DemoInboundHandler =>
-        ({ org, members, fromEmail, subject, bodyText, recordAudit }) => {
+        ({ org, members, fromEmail, claimedFrom, subject, bodyText, recordAudit }) => {
+            // Only an authenticated sender is matched, as on the server: `fromEmail` is null unless intake authenticated
+            // the From header (the Simulator's compose can send mail that is not).
+            if (fromEmail === null) {
+                return { status: 'unmatched', reason: `sender ${claimedFrom} is not authenticated` }
+            }
             const sender = members.find((p) => p.email.toLowerCase() === fromEmail)
             const membership = sender?.memberships.find((m) => m.orgSlug === org.slug)
             if (!sender || !membership) {

@@ -1,6 +1,6 @@
 'use client'
 
-import { Box, Button, Group, NativeSelect, Stack, Text, TextInput, Textarea } from '@mantine/core'
+import { Box, Button, Checkbox, Group, NativeSelect, Stack, Text, TextInput, Textarea } from '@mantine/core'
 import { useLocale, useTranslations } from 'next-intl'
 import { useState } from 'react'
 import { chipStyle } from './people-app'
@@ -30,6 +30,12 @@ export interface InboundComposeInput {
     handler: string
     subject: string
     body: string
+    /**
+     * Whether the message passes sender authentication, as mail signed by its own `From` domain does: the Simulator's
+     * verdict (`simulatedSenderVerdict`, @sssb/kit/core/inbound-email) when true or left out, and none when false, so
+     * intake treats the sender as unauthenticated and a handler gets no `fromEmail`, as for a domain that does not sign.
+     */
+    senderAuthenticated?: boolean
 }
 
 export interface InboundAppProps {
@@ -72,6 +78,7 @@ export function InboundApp({ inbound, orgs, people, handlers, domain, onCompose 
     const [handler, setHandler] = useState('note')
     const [subject, setSubject] = useState('')
     const [body, setBody] = useState('')
+    const [senderAuthenticated, setSenderAuthenticated] = useState(true)
 
     const effectiveFrom = from || people[0]?.email || ''
     const effectiveOrg = orgSlug || orgs[0]?.slug || ''
@@ -85,7 +92,15 @@ export function InboundApp({ inbound, orgs, people, handlers, domain, onCompose 
 
     function send() {
         if (!canSend) return
-        onCompose({ from: effectiveFrom, tenantSlug, orgSlug: effectiveOrg, handler: handler.trim(), subject, body })
+        onCompose({
+            from: effectiveFrom,
+            tenantSlug,
+            orgSlug: effectiveOrg,
+            handler: handler.trim(),
+            subject,
+            body,
+            senderAuthenticated,
+        })
         setSubject('')
         setBody('')
     }
@@ -155,6 +170,19 @@ export function InboundApp({ inbound, orgs, people, handlers, domain, onCompose 
                         minRows={2}
                         value={body}
                         onChange={(event) => setBody(event.currentTarget.value)}
+                    />
+                    <Checkbox
+                        size="xs"
+                        data-testid="inbound-compose-authenticated"
+                        label={t('inboundAuthenticatedLabel')}
+                        description={t('inboundAuthenticatedHint')}
+                        // Light on the dark panel, as the flag switches' labels are; the hint in the panel's hint shade.
+                        styles={{
+                            label: { color: '#f8f9fa' },
+                            description: { color: 'var(--mantine-color-gray-5)' },
+                        }}
+                        checked={senderAuthenticated}
+                        onChange={(event) => setSenderAuthenticated(event.currentTarget.checked)}
                     />
                     <Group justify="flex-end">
                         <Button size="compact-sm" data-testid="inbound-compose-send" disabled={!canSend} onClick={send}>

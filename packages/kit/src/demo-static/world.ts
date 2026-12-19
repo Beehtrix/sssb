@@ -44,9 +44,11 @@ import {
     DEMO_INBOUND_DOMAIN,
     formatInboundRecipient,
     type InboundReceivedDetail,
+    inboundSender,
     normalizeEmailAddress,
     normalizeInboundBody,
     parseInboundRecipient,
+    simulatedSenderVerdict,
 } from '../core/inbound-email'
 import { declaredPorts } from '../core/app-ports'
 import { JOB_STATUS_CHANGED_STATUSES, type JobStatus } from '../core/job-status'
@@ -1694,7 +1696,12 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             pushNotice(tSimulator('noticeInboundSent', { status: tSimulator('inboundStatus_unmatched') }))
             return null
         }
-        const fromEmail = normalizeEmailAddress(input.from) || input.from.trim().toLowerCase()
+        // Who it is from, by the server's rule (`inboundSender`), over the Simulator's verdict: signed by its own domain
+        // unless composed as not, as the server's compose route takes it.
+        const sender = inboundSender(
+            input.from,
+            input.senderAuthenticated === false ? null : simulatedSenderVerdict(input.from),
+        )
         const bodyText = normalizeInboundBody(input.body)
         // The inbound ROW keeps real time, as the server's inbound_emails.created_at does (the database's own
         // now()); its AUDIT rows take the world clock, through appendAudit's default.
@@ -1726,7 +1733,9 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                             p.tenantSlug === seedOrg.tenantSlug &&
                             p.memberships.some((m) => m.orgSlug === seedOrg.slug),
                     ),
-                    fromEmail,
+                    fromEmail: sender.fromEmail,
+                    claimedFrom: sender.claimedFrom,
+                    senderAuthenticated: sender.senderAuthenticated,
                     subject: input.subject,
                     bodyText,
                     recordAudit: (entry) => appendAudit(entry, seedOrg.tenantSlug, seedOrg.slug),
@@ -1751,7 +1760,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             {
                 id,
                 toEmail: normalizeEmailAddress(to) || to,
-                fromEmail,
+                // The row keeps what the message claims, as the server's does.
+                fromEmail: sender.claimedFrom,
                 subject: input.subject,
                 status,
                 handler: handlerClaimed,
