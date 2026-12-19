@@ -1,5 +1,5 @@
 import type { SimulatorAuthenticatorCode, SimulatorCodeKind } from '../../server-lib/simulator-api'
-import type { DemoFillSources } from './control'
+import type { DemoFillSources } from './context'
 
 /**
  * The demo fill's sources on a simulated server: the Simulator's `second-factor/code` route, the one the People tab's
@@ -17,8 +17,15 @@ export function serverDemoFillSources(api: string = '/api/simulator'): DemoFillS
         return typeof body?.code === 'string' ? body.code : null
     }
     return {
-        'authenticator-code': (secret) => ask('authenticator', 'person' in secret ? secret.person : undefined),
-        'backup-code': (secret) => ask('backup', 'person' in secret ? secret.person : undefined),
-        'setup-code': () => ask('setup'),
+        'authenticator-code': {
+            keeper: 'authenticator-app',
+            entry: (secret) => ask('authenticator', 'person' in secret ? secret.person : undefined),
+        },
+        'backup-code': {
+            // Where a person keeps the backup codes they were shown.
+            keeper: 'password-manager',
+            entry: (secret) => ask('backup', 'person' in secret ? secret.person : undefined),
+        },
+        'setup-code': { keeper: 'authenticator-app', entry: () => ask('setup') },
     }
 }

@@ -17,7 +17,7 @@ import { useLocale, useTranslations } from 'next-intl'
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import type { PickerChallenge, PickerVerifyResult } from '../components/auth/people-picker'
 import type { SecondFactorKind } from '../components/auth/second-factor-step'
-import type { DemoFillSources } from '../components/demo-fill/control'
+import type { DemoFillSources } from '../components/demo-fill/context'
 import type { DemoSecret } from '../components/demo-fill'
 import { useDisplayTimeZone } from '../components/time-zone'
 import { SCHEDULER_AUDIT_ACTOR, WEBHOOKS_AUDIT_ACTOR } from '../core/audit'
@@ -391,17 +391,27 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         const whose = (secret: DemoSecret) =>
             ('person' in secret ? secret.person : undefined) ?? signedInPerson.current?.id
         return {
-            'authenticator-code': async (secret) => {
-                const id = whose(secret)
-                return id === undefined ? null : secondFactors.currentCode(id)
+            'authenticator-code': {
+                keeper: 'authenticator-app',
+                entry: async (secret) => {
+                    const id = whose(secret)
+                    return id === undefined ? null : secondFactors.currentCode(id)
+                },
             },
-            'backup-code': async (secret) => {
-                const id = whose(secret)
-                return id === undefined ? null : secondFactors.backupCode(id)
+            'backup-code': {
+                // Where a person keeps the backup codes they were shown.
+                keeper: 'password-manager',
+                entry: async (secret) => {
+                    const id = whose(secret)
+                    return id === undefined ? null : secondFactors.backupCode(id)
+                },
             },
-            'setup-code': async () => {
-                const id = signedInPerson.current?.id
-                return id === undefined ? null : secondFactors.setupCode(id)
+            'setup-code': {
+                keeper: 'authenticator-app',
+                entry: async () => {
+                    const id = signedInPerson.current?.id
+                    return id === undefined ? null : secondFactors.setupCode(id)
+                },
             },
         }
     }, [secondFactors])

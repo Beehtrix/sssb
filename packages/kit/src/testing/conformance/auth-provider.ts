@@ -112,9 +112,10 @@ function typeOnly(node: ts.ImportDeclaration | ts.ExportDeclaration): boolean {
 
 /**
  * The specifiers `file` loads at run time: value import and export declarations, `import x = require()` (not
- * `import type`), and `import()` or `require()` of a literal.
+ * `import type`), and `import()` or `require()` of a literal. With `dynamic: false`, an `import()` is left out: the
+ * `simulated-only` check reads it as the way a module is kept out of a real build.
  */
-export function loadedSpecifiers(file: string): string[] {
+export function loadedSpecifiers(file: string, { dynamic = true }: { dynamic?: boolean } = {}): string[] {
     const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
     const found: string[] = []
     const visit = (node: ts.Node): void => {
@@ -130,7 +131,7 @@ export function loadedSpecifiers(file: string): string[] {
             found.push(node.moduleReference.expression.text)
         } else if (
             ts.isCallExpression(node) &&
-            (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+            ((dynamic && node.expression.kind === ts.SyntaxKind.ImportKeyword) ||
                 (ts.isIdentifier(node.expression) && node.expression.text === 'require')) &&
             node.arguments[0] &&
             ts.isStringLiteralLike(node.arguments[0])

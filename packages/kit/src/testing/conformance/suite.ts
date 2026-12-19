@@ -6,6 +6,7 @@ import path from 'node:path'
 import { expect } from 'vitest'
 import { auditSeam } from './audit-seam'
 import { realAuthProvider } from './auth-provider'
+import { simulatedOnlyCheck } from './simulated-only'
 import { secondFactorPage } from './second-factor-page'
 import { authzMutations } from './authz'
 import { appRolesCheck, migrationOrder, rlsPglite } from './db'
@@ -48,6 +49,7 @@ const IMPLEMENTATIONS: Readonly<Record<string, CheckImpl>> = {
     'authz-mutations': authzMutations,
     'real-auth-provider': realAuthProvider,
     'second-factor-page': secondFactorPage,
+    'simulated-only': simulatedOnlyCheck,
     'theme-tokens': themeTokens,
     'simulated-ports': simulatedPorts,
     'theme-contrast': themeContrast,

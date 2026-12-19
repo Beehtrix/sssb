@@ -15,7 +15,11 @@ import { describe, expect, it } from 'vitest'
  * a path into the package.
  */
 const SRC = path.resolve(__dirname, '../..')
-const IMPLEMENTATION = ['components/demo-fill/control.tsx', 'components/demo-fill/server-sources.ts']
+const IMPLEMENTATION = [
+    'components/demo-fill/control.tsx',
+    'components/demo-fill/server-sources.ts',
+    'components/demo-fill/app-kinds.ts',
+]
 const SIMULATED_HOSTS = (file: string) =>
     file === 'components/simulator/simulator-host.tsx' || file.startsWith('demo-static/')
 
@@ -140,7 +144,19 @@ describe('the demo fill in a real build', () => {
         const importers = importersOf(IMPLEMENTATION, GRAPH)
         expect(importers.has('components/demo-fill.tsx')).toBe(false)
         expect(EXPORTED).toContain('components/demo-fill.tsx')
-        expect(EXPORTED.filter((file) => importers.has(file) && !SIMULATED_HOSTS(file))).toEqual([])
+        // `app-kinds` is published on purpose, for an app's simulated-only modules: the conformance suite's
+        // `simulated-only` check holds an app's real build to never loading it. So it may never load the control or
+        // the server's sources itself, or an app that loads it would carry them.
+        expect(
+            EXPORTED.filter(
+                (file) => importers.has(file) && !SIMULATED_HOSTS(file) && file !== 'components/demo-fill/app-kinds.ts',
+            ),
+        ).toEqual([])
+        const loadersOfControl = importersOf(
+            ['components/demo-fill/control.tsx', 'components/demo-fill/server-sources.ts'],
+            GRAPH,
+        )
+        expect(loadersOfControl.has('components/demo-fill/app-kinds.ts')).toBe(false)
     })
 
     it('reads a value import, a re-export, an import() and a require() as edges, and a type-only import as none', () => {

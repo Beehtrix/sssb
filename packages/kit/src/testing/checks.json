@@ -31,6 +31,15 @@
             ]
         },
         {
+            "id": "simulated-only",
+            "runner": "unit",
+            "title": "nothing a real build loads reaches the simulated world's client code",
+            "tests": [
+                "the app's src/app is really walked",
+                "nothing a real build loads reaches a simulated-only module but through import()"
+            ]
+        },
+        {
             "id": "theme-tokens",
             "runner": "unit",
             "title": "the app renders the theme its deployment declares, in its pages and its emails",

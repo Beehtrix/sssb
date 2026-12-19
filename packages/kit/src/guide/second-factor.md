@@ -83,9 +83,10 @@ Read this before touching sign-in, the security page, the second-factor setting,
   phone and its texted codes, an emailed code for a new device, a passkey, or the identity provider's reverification
   window before a change to the account's factors (the simulated world asks for a code every time): walk those live
   (cutover row `auth-second-factor`). Its secret fields carry the
-  demo fill, a button labelled as the demo's that types what the simulated person would type (the app's current code,
-  a backup code they wrote down, the set-up's code); a real build renders and ships none of it. A secret field of your
-  own renders the same slot beside its input,
+  demo fill: a stand-in for the person's authenticator app or password manager ("In Ana's authenticator app"), which
+  says it is the demo's, outside the app, and holds what the simulated person would type (the app's current code, a
+  backup code they wrote down, the set-up's code) behind Show, Copy and Fill. A real build renders and ships none of it.
+  A secret field of your own renders the same slot beside its input,
   `<DemoFill secret={{ kind: 'authenticator-code' }} onFill={(value) => setCode(value)} />` from
-  `@sssb/kit/components/demo-fill`, which renders nothing outside a simulated world. A tour step that needs a code
-  presses it (`demo-fill-<kind>`).
+  `@sssb/kit/components/demo-fill`, which renders nothing outside a simulated world; a secret of your own is a kind of
+  your own (the tests-and-dev-loop topic). A tour step that needs a code presses Fill (`demo-fill-<kind>`).

@@ -90,6 +90,20 @@ Read this before writing tests, running the app in development, ticking schedule
   can send one: under `app.localhost`, a page another program on the machine serves under it, on any port; under a
   subdomain of a domain other products share, any of their pages. Choose a parent that is the whole site,
   `<app>.localhost` or a registrable domain only the app serves.
+- A secret of the app's own (an encryption key a person keeps) gets the demo fill as SSSB's codes do: a kind
+  `app:<name>`, made with `defineDemoFillKinds` from `@sssb/kit/components/demo-fill/app-kinds`, with its keeper
+  (`'password-manager'` or `'authenticator-app'`), its `entry` from the app's simulated world and, to offer to keep one
+  the person was just given, its `save`. Hand it to SSSB's `SimulatorHost` as `demoFill` from a `'use client'` glue the
+  locale layout loads with `import()` behind `isSimulated` (its server entry asks a route of yours under
+  `src/app/api/simulator/`, 404 outside a simulated world), and to `DemoShell` as `demoFill` over your in-memory world.
+  A person who holds two such secrets at once (two formats of a key) has two kinds, `app:age-key` and `app:rsa-key`,
+  and each field names the one it takes.
+  Its field renders `<DemoFill secret={{ kind: 'app:<name>' }} onFill={…} />`, and the screen that hands the person a
+  new one `<DemoFill … offerToSave={value} />`; `frame` draws it in a frame of your own, keeping its heading and the
+  line that says it is the demo's stand-in, and `testId` tells apart two controls of one kind on a page for specs and
+  tours (`<testId>-fill`, `-save`, `-show`, `-copy`). Nothing a real build loads may import that module, the host or the static
+  demo: the conformance suite's `simulated-only` check follows the imports of your routing files and seam modules,
+  every one but an `import()`, which must sit behind `isSimulated`.
 - In a linked git worktree the app's ports are derived per checkout, so parallel sessions never adopt each other's dev
   server; `pnpm exec sssb port`, run from the app, prints its port. An app declares its port slot in its package.json,
   `"sssb": { "port": { "name": "ledger", "default": 3800 } }`, and reads its override from `LEDGER_PORT`; its scripts and

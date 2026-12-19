@@ -90,6 +90,7 @@
         "./components/demo-badge": "./src/components/demo-badge.tsx",
         "./components/demo-banner": "./src/components/demo-banner.tsx",
         "./components/demo-fill": "./src/components/demo-fill.tsx",
+        "./components/demo-fill/app-kinds": "./src/components/demo-fill/app-kinds.ts",
         "./components/gates/gate-interstitial": "./src/components/gates/gate-interstitial.tsx",
         "./components/job-timeline": "./src/components/job-timeline.tsx",
         "./components/notifications/notification-bell": "./src/components/notifications/notification-bell.tsx",

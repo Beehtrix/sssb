@@ -31,6 +31,15 @@ stops turns it red.
 
 ## Changes
 
+- **2026-12-19, 1233000 → 1260000**, for the wave-4 parity work on `int-p2-wave4` (raised in `feat/demo-fill-app-secrets`,
+  safeinsights/sssb#1079): this branch's one raise, decided by the maintainer at about 2% rather than this file's 3%
+  (`docs/decisions/2026-12-19-static-demo-budget-raised.md`). The demo measured 1222601 on the wave's base before
+  these slices (19f46fba) and 1233961 at the end, +11360, 961 over. The largest contributors: the static demo's twins
+  sharing the server's own rules (`fix/demo-twins-share-rules`, #1080), +6925; the demo fill's control, its app kinds
+  and its copy in both locales (this branch), +4317; the SMS channel (#1078), +118. Tried first: nothing incidental
+  grew (no new dependency, no asset), and the fill's control and copy are already one module and one block of the
+  `shell` namespace. 1260000 is 2.11% over 1233961 (26039 bytes of room), and below the unpruned demo, about 1373070
+  (1233961 plus the 139109 bytes the Mantine pruning reports removing from the stylesheet).
 - **2026-12-18, 1194000 → 1233000**, for personal API tokens (`feat/personal-api-tokens`, safeinsights/sssb#108,
   on `int-p2-wave2`): this branch's one raise. The demo measured 1193188 on the base (CI's `demo-static (showcase)`
   for #993, 812 bytes under) and 1197092 at the end, +3904. Nearly all of it is the framework catalog, which the demo

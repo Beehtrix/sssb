@@ -34,6 +34,7 @@ const fillHost = {
         return null
     },
     kinds: new Set(['authenticator-code', 'backup-code'] as const),
+    saving: new Set<never>(),
 }
 
 async function rendered(): Promise<HTMLDivElement> {
