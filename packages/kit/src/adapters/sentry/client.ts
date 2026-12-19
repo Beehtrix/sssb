@@ -1,6 +1,7 @@
 import * as Sentry from '@sentry/nextjs'
-import { scrubDsc, scrubEvent, scrubSession, scrubSpan } from '../../observability/scrub'
+import { scrubEvent, scrubSpan } from '../../observability/scrub'
 import { SENTRY_V10_BASELINE } from './baseline'
+import { registerScrubHooks } from './hooks'
 
 /** Browser Sentry init (ADR-0010) — dynamically imported only when a DSN is configured. */
 export function initClientSentry(): void {
@@ -11,11 +12,7 @@ export function initClientSentry(): void {
         beforeSend: (event) => scrubEvent(event),
         beforeSendSpan: (span) => scrubSpan(span),
     })
-    // A session envelope, and the trace context in every envelope's header and outgoing `baggage`, pass neither callback
-    // above: the client's hooks are the one place to reach them.
-    const client = Sentry.getClient()
-    client?.on('beforeSendSession', (session) => scrubSession(session))
-    client?.on('createDsc', (dsc) => scrubDsc(dsc))
+    registerScrubHooks(Sentry.getClient())
 }
 
 export function forwardRouterTransition(href: string, navigationType: string): void {

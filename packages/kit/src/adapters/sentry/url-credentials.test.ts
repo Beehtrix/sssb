@@ -90,6 +90,16 @@ beforeAll(async () => {
             },
         ),
     )
+    // A root renamed after a child was captured: the span buffer writes the live name into the child's
+    // `sentry.segment.name` after `beforeSendSpan`, as `@sentry/nextjs` renames a root it rendered `/_error` for.
+    await Sentry.startNewTrace(() =>
+        Sentry.startSpanManual({ name: 'GET /_error' }, async (root) => {
+            await Sentry.startSpan({ name: 'render /_error' }, async () => {})
+            root.updateName(`GET /en/accept-invite%zz?${TICKET}`)
+            Sentry.captureException(new TypeError(`Failed to parse URL from /en/x?${TICKET}`))
+            root.end()
+        }),
+    )
     Sentry.setUser({ email: `${SECRET}@example.test`, username: `${SECRET}-username`, ip_address: USER_IP })
     Sentry.startSession()
     Sentry.endSession()

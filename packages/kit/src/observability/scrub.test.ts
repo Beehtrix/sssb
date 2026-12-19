@@ -57,6 +57,13 @@ describe('scrubEvent', () => {
                     message: 'redirect /en/x?state=s',
                     data: { arguments: ['redirect', '/en/x?state=s'] },
                 },
+                {
+                    category: 'console',
+                    message: 'upload failed [object Object]',
+                    data: {
+                        arguments: ['upload failed', { url: 'https://b.test/k?X-Amz-Signature=s', 'url.query': 'q' }],
+                    },
+                },
             ],
             contexts: { nextjs: { request_path: '/en/accept-invite?__clerk_ticket=t', router_kind: 'App Router' } },
             sdkProcessingMetadata: { dynamicSamplingContext: { trace_id: 't1', transaction: 'GET /en/x?state=s' } },
@@ -69,12 +76,30 @@ describe('scrubEvent', () => {
             { category: 'http', data: { url: 'http://127.0.0.1/up' } },
             { category: 'app', message: 'kept as written', data: { note: 'a ? b', link: 'https://h.test/p' } },
             { category: 'console', message: 'redirect /en/x', data: { arguments: ['redirect', '/en/x'] } },
+            {
+                category: 'console',
+                message: 'upload failed [object Object]',
+                data: { arguments: ['upload failed', { url: 'https://b.test/k' }] },
+            },
         ])
         expect(event.contexts).toStrictEqual({
             nextjs: { request_path: '/en/accept-invite', router_kind: 'App Router' },
         })
         expect(event.sdkProcessingMetadata).toStrictEqual({
             dynamicSamplingContext: { trace_id: 't1', transaction: 'GET /en/x' },
+        })
+    })
+
+    test("cuts the query off any path in the error's own text", () => {
+        const event = scrubEvent({
+            message: 'fetch of /x?token=t failed',
+            logentry: { message: 'fetch of %s failed', formatted: 'fetch of /x?token=t failed' },
+            exception: { values: [{ type: 'TypeError', value: 'Failed to parse URL from /x?token=t' }] },
+        })
+        expect(event).toStrictEqual({
+            message: 'fetch of /x failed',
+            logentry: { message: 'fetch of %s failed', formatted: 'fetch of /x failed' },
+            exception: { values: [{ type: 'TypeError', value: 'Failed to parse URL from /x' }] },
         })
     })
 
@@ -141,6 +166,8 @@ describe('scrubSpan', () => {
                 'sentry.segment.name': 'fetch GET https://bucket.test/k.pdf?X-Amz-Signature=s',
                 // Text that holds no path keeps its `?` and `#`, a leading `/` or not.
                 'db.statement': "/* c */ SELECT * FROM t WHERE data ? 'k' -- #1",
+                // The cut stops at a character no URL holds unencoded, so the JSON around a URL survives.
+                'app.payload': '{"url":"/p?token=t","n":1}',
             },
         })
         expect(span).toStrictEqual({
@@ -157,6 +184,7 @@ describe('scrubSpan', () => {
                 'next.span_name': 'fetch GET https://bucket.test/k.pdf',
                 'sentry.segment.name': 'fetch GET https://bucket.test/k.pdf',
                 'db.statement': "/* c */ SELECT * FROM t WHERE data ? 'k' -- #1",
+                'app.payload': '{"url":"/p","n":1}',
             },
         })
     })

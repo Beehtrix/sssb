@@ -73,6 +73,9 @@ interface ScrubbableEvent {
     user?: { email?: string; ip_address?: string; username?: string }
     breadcrumbs?: { message?: unknown; data?: Record<string, unknown> }[]
     transaction?: unknown
+    message?: unknown
+    logentry?: { message?: unknown; formatted?: unknown }
+    exception?: { values?: { value?: unknown }[] }
     contexts?: { nextjs?: { request_path?: unknown } }
     sdkProcessingMetadata?: { dynamicSamplingContext?: { transaction?: unknown } }
 }
@@ -86,8 +89,10 @@ const QUERY_KEY = /^(?:url\.query|url\.fragment|http\.query|http\.fragment|query
 const URL_KEY = /^(?:url\.full|http\.url|http\.target|url|from|to)$/
 // A path or URL inside any other text, up to its query or fragment and then the rest of that word: a span's name or
 // Next.js's `next.span_name` (`fetch GET https://bucket.test/k?X-Amz-Signature=s`), `sentry.segment.name`, `lcp.url`, a
-// logged message. A word with no `/` before its `?` or `#` is left as written (`a ? b`, `C#`).
-const PATH_WITH_QUERY = /(\/[^\s?#]*)[?#]\S*/g
+// logged message. A word with no `/` before its `?` or `#` is left as written (`a ? b`, `C#`). The cut stops at
+// whitespace and at a character no URL holds unencoded (`"`, `<`, `>`, a backtick), so the JSON or markup around a URL
+// survives; a query with raw whitespace in it keeps what follows the whitespace.
+const PATH_WITH_QUERY = /(\/[^\s?#"<>`]*)[?#][^\s"<>`]*/g
 
 /** A URL without its query string or fragment. */
 function withoutQuery(url: string): string {
@@ -95,15 +100,24 @@ function withoutQuery(url: string): string {
 }
 
 /** Text with the query and fragment cut off every path or URL in it. */
-function withoutQueries(text: string): string {
+export function withoutQueries(text: string): string {
     return text.replace(PATH_WITH_QUERY, '$1')
 }
 
-/** A value with any URL in it cut at its query: the whole string under a URL key, else every path in it. */
-function scrubUrlValue(key: string, value: unknown): unknown {
-    if (Array.isArray(value)) return value.map((item) => scrubUrlValue(key, item))
-    if (typeof value !== 'string') return value
-    return URL_KEY.test(key) ? withoutQuery(value) : withoutQueries(value)
+/**
+ * A value with any URL in it cut at its query: the whole string under a URL key, else every path in it, through arrays
+ * and plain objects (a console breadcrumb's `arguments`, `{ url }` logged beside a message) to a few levels down.
+ */
+function scrubUrlValue(key: string, value: unknown, depth = 0): unknown {
+    if (typeof value === 'string') return URL_KEY.test(key) ? withoutQuery(value) : withoutQueries(value)
+    if (depth >= 5 || value === null || typeof value !== 'object') return value
+    if (Array.isArray(value)) return value.map((item) => scrubUrlValue(key, item, depth + 1))
+    if (Object.getPrototypeOf(value) !== Object.prototype) return value
+    return Object.fromEntries(
+        Object.entries(value)
+            .filter(([inner]) => !QUERY_KEY.test(inner))
+            .map(([inner, item]) => [inner, scrubUrlValue(inner, item, depth + 1)]),
+    )
 }
 
 /** Generic over the SDK's event type so Sentry's beforeSend signatures typecheck unchanged. */
@@ -126,6 +140,15 @@ export function scrubEvent<T extends object>(event: T): T {
         delete scrubbable.user.username
     }
     if (typeof scrubbable.transaction === 'string') scrubbable.transaction = withoutQueries(scrubbable.transaction)
+    // An error's own text can hold a URL: Node's fetch throws `Failed to parse URL from /x?token=…`.
+    if (typeof scrubbable.message === 'string') scrubbable.message = withoutQueries(scrubbable.message)
+    for (const field of ['message', 'formatted'] as const) {
+        const text = scrubbable.logentry?.[field]
+        if (typeof text === 'string') scrubbable.logentry![field] = withoutQueries(text)
+    }
+    for (const exception of scrubbable.exception?.values ?? []) {
+        if (typeof exception.value === 'string') exception.value = withoutQueries(exception.value)
+    }
     for (const breadcrumb of scrubbable.breadcrumbs ?? []) {
         if (typeof breadcrumb.message === 'string') breadcrumb.message = withoutQueries(breadcrumb.message)
         if (breadcrumb.data) breadcrumb.data = scrubUrlData(breadcrumb.data)
