@@ -17,7 +17,7 @@ Read this before accepting a personal API token, a service key, a machine upload
   A token a person left unused while out of the team works again if they rejoin before it is revoked. A token never
   mints another, never wields `manageAll`, and reaches a session-only subject only where your
   `nonSessionAdministration` names `api-token`. Restoring a database backup brings back tokens revoked after it was
-  taken (safeinsights/sssb#991): after a restore, have people revoke their tokens and mint new ones.
+  taken: after a restore, have people revoke their tokens and mint new ones.
 - A login your app approves itself (a command-line tool's loopback or device login) issues its token with
   `issuePersonalToken({ tenantId, orgId, userId, label, expiresAt })` from `@sssb/kit/server-lib/personal-tokens`. The
   approval is a request from the person's own session that calls
