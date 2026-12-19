@@ -43,7 +43,6 @@ Two findings of the whole-branch review of the int-p2-wave2 branch, fixed togeth
   served under such a name renames it. A dotenv file in the app that nothing in `public/` or `.next/static` reaches
   stays where it was.
 - **What the name rule does not see**, known and accepted: a hop of a link chain named like a dotenv file (only the
-  first name and the final file's are tested), a hard link, a directory named `.env` (a Python virtual environment, say:
-  Next does not read one), and a secret under another name, `.env-production` and `.env~` included. A link from
+  first name and the final file's are tested), a hard link, a directory named `.env` (a Python virtual environment, say), and a secret under another name, `.env-production` and `.env~` included. A link from
   `public/` to another secret-bearing part of the app (`.git`, `.next/standalone`, a key file) is published too, since
   the boundary is the app's directory; safeinsights/sssb#1031 files the follow-up.
