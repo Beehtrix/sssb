@@ -802,6 +802,27 @@ describe('the check names the rulesets require', () => {
         expect(names.sort()).toEqual(expected.sort())
     })
 
+    // GitHub can count a skipped required check as satisfied, and a commit that carries two runs of one name (a
+    // pull request's that judged it and a push's that skipped it) can be read from the wrong one. So a check that
+    // judges only pull requests is created only on them: no workflow a push starts holds a job of that name
+    // (safeinsights/sssb#1094's skipped `changeset-required` on every integration branch's tip).
+    it('reports changeset-required only from a workflow no push starts', () => {
+        const pushed = readdirSync(path.join(ROOT, '.github/workflows'))
+            .filter((file) => /\.ya?ml$/.test(file))
+            .map((file) => ({ file, workflow: read(file) }))
+            .filter(({ workflow }) => {
+                // `on: push`, `on: [push, …]` and `on: { push: … }` alike.
+                const on: unknown = workflow.on
+                const triggers = typeof on === 'string' ? [on] : Array.isArray(on) ? on : Object.keys(on ?? {})
+                return triggers.includes('push')
+            })
+        expect(pushed.length).toBeGreaterThan(0)
+        for (const { file, workflow } of pushed) {
+            const names = Object.entries(workflow.jobs).map(([id, job]) => job.name ?? id)
+            expect(names, file).not.toContain('changeset-required')
+        }
+    })
+
     // In SSSB's own tree the per-app names are pinned literally too: the rulesets require them by name, and a renamed
     // Playwright project would otherwise change them with this test still green. (A tree without both reference apps
     // skips this case.)
