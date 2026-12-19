@@ -95,3 +95,13 @@ Read this before touching team management, member roles, or anything that shows 
   your route passes; its seed must create real records in another team of the tenant, since a foreign row naming a
   record that does not exist passes without proving anything. What a hook should say
   about a change, record on the audit row as an id or a code (`detail`), never a name or an address.
+- The audit trail is append-only for the app: `app_user` reads it and adds to it, and nothing of the app's changes or
+  deletes a row, nor holds a database role that could. A deployment that keeps it for a period sets
+  `params.audit.retentionDays` (30 to 36,500; `SssbApp` passes it as `AUDIT_RETENTION_DAYS`), and the scheduled tick
+  deletes what is older itself, a batch per tenant per tick, through a database function only the server's own
+  connection may call, recording an `audit.purged` row in each team it purged and logging the counts (the
+  `auditPurged` record line, `@sssb/kit/core/log-terms`). Left undefined, the trail is kept forever. Every row goes at
+  the same age, an erasure's and a person's copy's included: the erasure log, the personal-data requests and the
+  agreement acceptances, which outlive them, are not audit rows. Under a legal hold, leave the period undefined until
+  it ends. A database restore brings purged rows back, and the next ticks purge them again. An app that purged its
+  trail with a role of its own drops that role's DELETE once the period is set.
