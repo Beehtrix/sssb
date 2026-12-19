@@ -76,6 +76,7 @@ describe("the desk's audit-list hooks", () => {
                     subjectType: 'Ticket',
                     subjectId: own,
                     detail: { assignee: 'person-staff' },
+                    credentialKind: null,
                 },
             ],
             context,
@@ -95,6 +96,7 @@ describe("the desk's audit-list hooks", () => {
                 subjectType: 'Ticket',
                 subjectId,
                 detail: action === 'ticket.assigned' ? { assignee: 'person-staff' } : null,
+                credentialKind: null,
             }))
         await expectAuditHooksScoped({
             deps: { db, auth },
