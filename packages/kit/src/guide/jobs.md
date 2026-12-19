@@ -15,8 +15,9 @@ Read this before adding or changing a job kind, its handler, its schedule, its r
   calls a handler directly passes its own, or none.
 - A job handler, like an inbound-email handler, invites no one: the identity provider invites only from a signed-in
   person's session, and a handler has none. `ctx.auth.createInvite` is refused (`ForbiddenError`) in every mode, and
-  `sendOrgInvite` (`@sssb/kit/server-lib/invite`) called from a handler fails deployed though it works in `pnpm dev`.
-  Invite from a route the person calls, as the kit's `inviteToTeamPOST` (the teams-and-audit topic).
+  `sendOrgInvite` (`@sssb/kit/server-lib/invite`) called from a handler fails deployed, though under a multi tenancy it
+  works in `pnpm dev`. Invite from a route the person calls, as the kit's `inviteToTeamPOST` (the teams-and-audit
+  topic).
 - A job handler reaches the app's own ports, or an outside tool's client, through `ctx.app`: what the server-only seam,
   `src/app-config/server.ts`, exports as `appContext`. Never import them in a handler, not even with `await import()`:
   the jobs seam that registers it is in the browser's graph too (a client component that imports

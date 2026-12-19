@@ -763,13 +763,14 @@ export function configuredAuth(
 
     const ambiguousInvitees = new Set<string>()
     /**
-     * A multi tenancy's invitee who holds no tenant claim yet (safeinsights/sssb#1064): the identity provider keeps an
-     * invitation's metadata on the membership it makes, never on the account, so nothing else writes the claim. The
+     * A multi tenancy's invitee who holds no tenant claim yet (safeinsights/sssb#1064): Clerk keeps an invitation's
+     * metadata on the membership it makes (its guide to organization invitations), so nothing else writes the claim. The
      * tenant the invitation named counts only where that team is this deployment's: an org row in that tenant, bound to
      * the very organization the membership is in. Another deployment sharing the instance invites too, and its tenants
      * are not this one's to grant. One such tenant is written to the account and used; none leaves the person in no
      * team; several are left for an operator, logged once. Either is not asked again for a minute
-     * (`UNCLAIMABLE_REMEMBERED_MS`). A failed write leaves them in no team for this request, and the next one tries again. A claim the account holds, even an empty one, is never asked about, so none is moved.
+     * (`UNCLAIMABLE_REMEMBERED_MS`). A failed write leaves them in no team for this request, and the next one tries
+     * again. A claim the account holds, even an empty one, is never asked about, so none is moved.
      */
     const unclaimable = new Map<string, number>()
     const claimInvitedTenant = async (user: AuthUser): Promise<AuthUser> => {

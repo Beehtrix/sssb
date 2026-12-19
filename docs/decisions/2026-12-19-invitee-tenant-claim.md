@@ -44,10 +44,11 @@ its invitee the team's tenant, which is why nothing showed it.
   placed; the server logs it once per process and the person acts in no team until an operator writes the claim. A
   log term an operator can alarm on is left for later (safeinsights/sssb#1067).
 - **Refused here too: a handler's `ctx.auth.createInvite`.** Clerk's `createInvite` reads the inviter from the session,
-  so a job or inbound-email handler (which has none) can never invite deployed. `authInTenant`, which builds every
-  handler's `ctx.auth`, refuses it in both modes, with a `ForbiddenError`: an `AuthRequiredError` that reached a route
-  would send the person to sign in. The bare fake still invites without a session, because a demo
-  preset's replay does; that is documented in the auth contract suite's world, not hidden.
+  so a job or inbound-email handler (which has none) can never invite deployed. `authInTenant`, which builds the
+  `ctx.auth` that SSSB's job runners and inbound intake hand a handler, refuses it in both modes, with a
+  `ForbiddenError`: an `AuthRequiredError` that reached a route would send the person to sign in. The bare fake still
+  invites without a session, because a demo preset's replay does; that is documented in the auth contract suite's
+  world, not hidden.
 - **The fake's accept-invite asks an existing account for its second factor**, as Clerk's ticket sign-in does
   (safeinsights/sssb#194), and changes nothing until the code is taken. The static demo's twin is not changed here
   (safeinsights/sssb#1066).

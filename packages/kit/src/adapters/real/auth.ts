@@ -561,7 +561,7 @@ export const realAuth: AuthPort = {
             locale,
             ...timeZoneFrom(metadata),
             // Ambient site claim — never the active org's business. An invitee's is written by the configured port
-            // (`invitedTenants` below).
+            // (../configured-auth.ts `claimInvitedTenant`, through `invitedTenants` and `writeTenantClaim` below).
             tenantSlug: tenantClaim(user.publicMetadata) ?? '',
             orgSlug: active ? (active.organization.slug ?? active.organization.id) : '',
             // The org's own id, read with its slug from the one membership: the configured port gives the person
@@ -867,7 +867,8 @@ export const clerkIdentitySource: ProviderIdentitySource = {
     },
     orgId: (orgSlug) => organizationIdOrNull(orgSlug, true),
     async invitedTenants(userId) {
-        // The signed-in account and its memberships, as `getCurrentUser` read them in this request.
+        // The signed-in account and its memberships: in a server render the ones `getCurrentUser` read, and in a route
+        // handler read again (../configured-auth.ts remembers an account with no tenant to write for a minute).
         const [user, memberships] = await Promise.all([signedInAccount(userId), myMemberships(userId)])
         if (!user || user.banned) return []
         // Anything under the key, an empty value included, is a claim: an operator who blanked one meant it.

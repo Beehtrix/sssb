@@ -413,8 +413,8 @@ export type AcceptInviteResult =
  *   team's tenant, signed in (a ticket sign-up, which has no second step).
  * - **An address an account holds**, in any tenant (Clerk keeps one account per address per instance): that account
  *   gains the membership, as Clerk adds it to the account rather than making another. It is a sign-in as that
- *   account, so the fake's own second-step rule applies, as `devSignIn`'s does and as Clerk's ticket sign-in asks
- *   (safeinsights/sssb#194): an account with a second factor gets `needs-second-factor` without a `proof`, and is
+ *   account, so the fake's own second-step rule applies, as `devSignIn`'s does and as the real ticket form handles a
+ *   second step Clerk asks for (safeinsights/sssb#194; whether a ticket sign-in asks is cutover row `auth-dev`'s): an account with a second factor gets `needs-second-factor` without a `proof`, and is
  *   signed in, and joined, only once the store takes one. The account keeps its own tenant: an account of another
  *   tenant joins a team its tenant claim does not name, and so, under a multi tenancy, acts in no team of the
  *   invitation's tenant, as a Clerk account that claims another tenant does (safeinsights/sssb#1064). The invitation
