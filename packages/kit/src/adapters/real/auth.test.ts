@@ -349,6 +349,42 @@ describe("the Clerk adapter, an invitee's tenant claim (safeinsights/sssb#1064)"
         }
     })
 
+    it('marks a claim it finds held beside an invitation, so a later removal holds for a claim SSSB never wrote', async () => {
+        // A claim written by hand, or before invitations marked one, beside a membership an invitation made.
+        h.myMemberships = [invitedMembership({ role: 'member', invitedTenantSlug: 'harbor' })]
+        const { clerkIdentitySource, realAuth } = await import('./auth')
+        const client = await (await import('@clerk/nextjs/server')).clerkClient()
+        for (const held of ['harbor', '']) {
+            h.user = invitee({ tenantSlug: held })
+            await realAuth.getCurrentUser() // one session
+            await client.users.updateUserMetadata('user_inviter', { publicMetadata: { tenantSlug: null } })
+            expect(await clerkIdentitySource.invitedTenants!('user_inviter'), JSON.stringify(held)).toEqual([])
+        }
+    })
+
+    it('says once, by id alone, that an account it once claimed was invited again and is left for an operator', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        h.myMemberships = [invitedMembership({ role: 'member', invitedTenantSlug: 'harbor' })]
+        h.user = { ...invitee(), privateMetadata: { 'sssbTenantClaimedAt:tenantSlug': 'then' } }
+        const { clerkIdentitySource } = await import('./auth')
+        expect(await clerkIdentitySource.invitedTenants!('user_invited_again')).toEqual([])
+        expect(await clerkIdentitySource.invitedTenants!('user_invited_again')).toEqual([])
+        expect(warn).toHaveBeenCalledOnce()
+        expect(String(warn.mock.calls[0]?.[0])).toMatch(/^\[auth\] user_invited_again .*sssbTenantClaimedAt:tenantSlug/)
+        warn.mockRestore()
+    })
+
+    it('writes no mark for a claim with no invitation beside it, nor for one already marked', async () => {
+        const { realAuth } = await import('./auth')
+        h.myMemberships = [invitedMembership({ role: 'member' })]
+        h.user = invitee({ tenantSlug: 'harbor' })
+        await realAuth.getCurrentUser()
+        h.myMemberships = [invitedMembership({ role: 'member', invitedTenantSlug: 'harbor' })]
+        h.user = { ...invitee({ tenantSlug: 'harbor' }), privateMetadata: { 'sssbTenantClaimedAt:tenantSlug': 'then' } }
+        await realAuth.getCurrentUser()
+        expect(h.writes).toEqual([])
+    })
+
     it("marks the claim under the deployment's key, so another key's deployment still claims its own", async () => {
         h.myMemberships = [invitedMembership({ role: 'member', invitedTenantSlug: 'harbor' })]
         h.user = invitee()
