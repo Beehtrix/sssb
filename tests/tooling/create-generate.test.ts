@@ -21,6 +21,7 @@ import { buildTemplate, filesUnder, fromStored, ROOT_FILES } from '../../package
 import { run as checkGitleaks } from '../../packages/tools/src/commands/check-gitleaks.js'
 import { verifyGateProblems } from '../../scripts/pack-and-consume/checks.mjs'
 import { makeTestTmpDir } from '../support/tmp-dir'
+import { jobsWithoutTimeout } from '../support/workflow-timeouts'
 
 /**
  * `@sssb/create` (packages/create, ADR-0014 P12), generating from THIS repository's live tree: the template is built
@@ -380,6 +381,12 @@ describe('@sssb/create: the generated workspace', () => {
         )
         expect(checkouts.map(([job]) => job).sort()).toEqual(['secret-scan', 'workspace-checks'])
         for (const [job, step] of checkouts) expect(step.with?.['persist-credentials'], job).toBe(false)
+    })
+
+    // A hung step fails at its job's timeout, not GitHub's six-hour default (safeinsights/sssb#981); the `sssb` job
+    // calls the reusable workflow, whose own jobs carry theirs.
+    it('sets timeout-minutes on every job it writes that runs steps', () => {
+        expect(jobsWithoutTimeout(read(ws, '.github/workflows/checks.yml'))).toEqual([])
     })
 
     // A release asset is as replaceable as a tag, and this one is executed: the step checks it against the digest SSSB's
