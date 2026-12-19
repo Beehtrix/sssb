@@ -97,7 +97,19 @@ export async function startTour(
     await page.getByTestId(speed === 'fast' ? 'tour-fast' : `tour-speed-${speed}`).click()
     if (problems) await page.getByTestId('tour-problems').setChecked(true)
     await page.getByTestId(`tour-start-${tour.id}`).click()
-    if (tour.intro === undefined) return
+    if (tour.intro !== undefined) await pressStart(page, tour)
+    // A start that builds the tour's world first (its snapshot) puts the bar up only once that is done.
+    await waitInPage(
+        page,
+        () => document.querySelector('[data-testid="tour-progress"]')?.getAttribute('data-step') === '1',
+        null,
+        STEP_TIMEOUT_MS,
+        async () => `startTour "${tour.id}": the bar never came up on step 1 (${await barState(page)})`,
+    )
+}
+
+/** The tour's opening page is up: check it names the tour's length, and press its Start (the bar's Next). */
+async function pressStart(page: TourPage, tour: WalkableTour) {
     await waitInPage(
         page,
         (length) => {
