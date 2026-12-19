@@ -133,7 +133,9 @@ export async function deviceLoginLookupPOST(request: Request): Promise<Response>
  * The person approves or denies the request their typed code names (mount as `POST` at
  * `src/app/api/cli-login/device/decide/route.ts`): body `{ userCode, approve, label, expiresInDays }` (`label` and
  * `expiresInDays` when approving: the token's name, and a whole number of days from 1 to 366 or null for none).
- * Approving asks for a recent second factor where the deployment requires one of them. Answers 200 `{ decided: true }`;
+ * `team` is the team the page showed (the session's active team's slug when it rendered); 409 `team-changed` when the
+ * session's active team is no longer it. Approving asks for a recent second factor where the deployment requires one
+ * of them. Answers 200 `{ decided: true }`;
  * 404 `{ error: 'unknown-code' }`; 400 `invalid-label` or `invalid-expiry`; 429 `too-many`; 403
  * `second-factor-step-up`.
  */
@@ -145,6 +147,8 @@ export async function deviceLoginDecidePOST(request: Request): Promise<Response>
         const person = await sessionPerson(user)
         authorize(user, person.orgId, 'create', { type: 'PersonalToken', ownerId: user.id, orgId: person.orgId })
         const body = await readJsonObject(request)
+        // The team the page showed: a person who switched team in another tab since decides nothing they were not shown.
+        if (body['team'] !== user.orgSlug) return Response.json({ error: 'team-changed' }, { status: 409 })
         const approve = body['approve'] === true
         if (approve && (await auth.secondFactorCoversPerson?.())) {
             requireRecentSecondFactor(user, { maxAgeMinutes: APPROVE_STEP_UP_MINUTES })

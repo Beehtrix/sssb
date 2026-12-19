@@ -758,7 +758,8 @@
         "intro": "Type the code your terminal shows. Do this only for a sign-in you started yourself.",
         "codeLabel": "Code",
         "continue": "Continue",
-        "confirmIntro": "{label} asked {when}. Approving gives it a personal API token that acts as you in the team {team}.",
+        "confirmAsked": "A tool asked {when}. It calls itself:",
+        "confirmIntro": "Approving gives it a personal API token that acts as you in the team {team}. Approve only if you started this sign-in yourself.",
         "labelLabel": "Token name",
         "expiryLabel": "Expires",
         "expiryDays": "{days} days",
@@ -774,7 +775,8 @@
             "failed": "Something went wrong. Try again.",
             "too-many": "Too many attempts. Try again later.",
             "invalid-label": "Enter a token name of up to 100 characters.",
-            "invalid-expiry": "That expiry is not allowed."
+            "invalid-expiry": "That expiry is not allowed.",
+            "team-changed": "The team changed since this page opened. Look the code up again."
         }
     },
     "personalDataRequests": {

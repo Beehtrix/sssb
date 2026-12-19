@@ -3,9 +3,7 @@
 import { Container } from '@mantine/core'
 import { useStepUp } from '@sssb/kit/components/auth/step-up'
 import { DeviceApproval } from '@sssb/kit/components/cli-login/device-approval'
-
-const post = (path: string, body: unknown) =>
-    fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+import { useKitFetch } from '@sssb/kit/components/kit-fetch'
 
 async function failure(response: Response): Promise<Error> {
     const body = (await response.json().catch(() => ({}))) as { error?: string }
@@ -14,6 +12,9 @@ async function failure(response: Response): Promise<Error> {
 
 export function DeviceGlue({ locale, simulated, team }: { locale: string; simulated: boolean; team: string }) {
     const { run, dialog } = useStepUp({ simulated, locale })
+    const kitFetch = useKitFetch()
+    const post = (path: string, body: unknown) =>
+        kitFetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
     return (
         // The page's one landmark: the card is not a page screen with a `main` of its own.
         <Container component="main" size="sm" py="xl">

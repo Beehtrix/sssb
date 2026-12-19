@@ -294,9 +294,9 @@ async function proveStore(
         intervalSeconds: 5,
         lifetimeMs: 10 * 60_000,
     })
-    // ten may wait from one network; the eleventh is refused, and a code's hash is never stored twice
-    for (let i = 0; i < 10; i++) expect(await insertDeviceLogin(dbPort, login(`n${i}`))).toBe('stored')
-    expect(await insertDeviceLogin(dbPort, login('n10'))).toBe('too-many')
+    // five may wait from one network; the sixth is refused, and a code's hash is never stored twice
+    for (let i = 0; i < 5; i++) expect(await insertDeviceLogin(dbPort, login(`n${i}`))).toBe('stored')
+    expect(await insertDeviceLogin(dbPort, login('n5'))).toBe('too-many')
     expect(await insertDeviceLogin(dbPort, { ...login('n0'), networkKey: null })).toBe('taken')
     // an unknown address shares no network's bucket
     expect(await insertDeviceLogin(dbPort, { ...login('unknown'), networkKey: null })).toBe('stored')

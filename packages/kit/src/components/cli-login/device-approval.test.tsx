@@ -88,6 +88,7 @@ describe('DeviceApproval', () => {
             approve: true,
             label: 'my laptop',
             expiresInDays: 90,
+            team: 'depot',
         })
         expect(screen.get('device-done')).not.toBeNull()
     })
@@ -101,6 +102,7 @@ describe('DeviceApproval', () => {
             approve: false,
             label: '',
             expiresInDays: null,
+            team: 'depot',
         })
         expect(screen.get('device-denied')).not.toBeNull()
     })

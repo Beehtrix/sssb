@@ -11,6 +11,10 @@ const DEVICE_STEP = `
             WHERE tenant_id = v_tenant AND user_id = p_user_id;
             GET DIAGNOSTICS v_rows = ROW_COUNT;
             v_counts := v_counts || pg_catalog.jsonb_build_object('device_logins', v_rows);
+            -- And the rate window their device page's lookups are counted in, keyed by a hash of their id.
+            DELETE FROM public.device_login_rates
+            WHERE tenant_id = v_tenant
+              AND bucket = 'lookup:' || pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(p_user_id, 'UTF8')), 'hex');
 `
 
 /**
@@ -27,8 +31,8 @@ const DEVICE_STEP = `
  * - `device_code_hash`, `user_code_hash`: SHA-256s of the device code (the CLI's secret) and of the user code (what the
  *   person types), 64 lowercase hex digits each (CHECK), both unique. Never the codes.
  * - `label`: what the CLI calls itself, 1 to 100 characters with something printable (CHECK), shown on the page.
- * - `network_key`: a SHA-256 of the network the CLI asked from (its IPv4 address, or its IPv6 /64), for the per-network
- *   caps; null where the server cannot know the address.
+ * - `network_key`: a SHA-256 of the network the CLI asked from (its IPv4 address, or its IPv6 /48), for the
+ *   per-network caps; null where the server cannot know the address.
  * - `interval_seconds`: how often the CLI may poll, 5 to 60 (CHECK); raised on `slow_down`.
  * - `created_at`, `expires_at`: a request lives at most fifteen minutes (CHECK); the service gives it ten.
  * - `last_polled_at`: the CLI's last poll, for `slow_down`.
@@ -40,8 +44,9 @@ const DEVICE_STEP = `
  *
  * ── `device_login_rates` ────────────────────────────────────────────────────────────────────────────────────────
  * Fixed-window counters, TENANT-scoped the same way: `(tenant_id, bucket, window_start)` and `hits`. A bucket is
- * `poll:<network key>` (the device poll, per network) or `lookup:<hash of a person's id>` (the approval page's
- * lookups, per person). No person's id in the clear. `app_user` gets SELECT, INSERT, DELETE and UPDATE of `hits`.
+ * `start:<network key>` (requests asked for, per network), `poll:<network key>` (polls of codes that name no request,
+ * per network) or `lookup:<hash of a person's id>` (the approval page's lookups, per person, deleted with the person).
+ * No person's id or address in the clear. `app_user` gets SELECT, INSERT, DELETE and UPDATE of `hits`.
  *
  * ── `sssb_erase_person` ──────────────────────────────────────────────────────────────────────────────────────────
  * Replaced again, from the body 0040 wrote (0023 documents what it bounds and what it does per table), every guard,
@@ -157,7 +162,7 @@ export async function up(db: Kysely<any>): Promise<void> {
         .addColumn('window_start', 'timestamptz', (col) => col.notNull())
         .addColumn('hits', 'integer', (col) => col.notNull())
         .addPrimaryKeyConstraint('device_login_rates_pk', ['tenant_id', 'bucket', 'window_start'])
-        .addCheckConstraint('device_login_rates_bucket_check', sql`bucket ~ '^(poll|lookup):[0-9a-f]{64}$'`)
+        .addCheckConstraint('device_login_rates_bucket_check', sql`bucket ~ '^(start|poll|lookup):[0-9a-f]{64}$'`)
         .addCheckConstraint('device_login_rates_hits_check', sql`hits >= 1`)
         .execute()
     await sql`GRANT SELECT, INSERT, DELETE ON device_login_rates TO app_user`.execute(db)

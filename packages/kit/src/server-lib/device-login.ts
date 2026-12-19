@@ -40,19 +40,22 @@ import {
  * with several and none named the request is refused (`unknown-tenant`). The person's session must be in that tenant
  * for the page to find the code.
  *
- * RATE. Polls are capped per network (the CLI's IPv4 address, or its IPv6 /64, by `clientAddress`) at 120 a minute in
- * the tenant, on top of each request's own interval (`slow_down` past it). Requests waiting at once are capped at 10
- * per network and 1,000 per tenant. A request from an address the server cannot know (`clientAddress` is `undefined`
- * off `SssbApp`'s distribution) has no network bucket, so no stranger can exhaust a bucket it shares: its polls are
- * held by its own interval, and its requests by the tenant's ceiling.
+ * RATE. By network: the CLI's IPv4 address, or its IPv6 /48, by `clientAddress`. A request's polls are held by its own
+ * interval (`slow_down` past it); polls of codes that name no request, at 120 a minute per network in the tenant.
+ * Requests: 10 asked for a minute and 5 waiting at once per network, 10,000 waiting per tenant. A request from an
+ * address the server cannot know (`clientAddress` is `undefined` off `SssbApp`'s distribution) has no network bucket,
+ * so no stranger exhausts a bucket it shares: its polls are held by its interval, and its requests only by the
+ * tenant's ceiling, so run the device login behind `SssbApp`'s distribution.
  */
 
 /** How long a request waits for the person. */
 const LIFETIME_MS = 10 * 60 * 1_000
 /** How often a CLI may poll, at first, in seconds (RFC 8628's default). */
 const INTERVAL_SECONDS = 5
-/** Polls per network per minute in a tenant. */
-const POLLS_PER_NETWORK_PER_MINUTE = 120
+/** Polls of codes that name no request, per network per minute in a tenant. */
+const MISSES_PER_NETWORK_PER_MINUTE = 120
+/** Requests asked for per network per minute in a tenant. */
+const STARTS_PER_NETWORK_PER_MINUTE = 10
 /** The approval page's lookups and decisions per person per minute, right or wrong. */
 const LOOKUPS_PER_PERSON_PER_MINUTE = 20
 const MINUTE_MS = 60_000
@@ -86,30 +89,32 @@ function userHashOf(tenantId: string, code: string): string {
 }
 
 /**
- * The key of the network `address` is in, for the per-network caps: an IPv4 address itself, an IPv6 address's /64 (one
- * visitor usually holds a whole one), hashed; null for an address that is not one (or unknown).
+ * The key of the network `address` is in, for the per-network caps: an IPv4 address itself, an IPv6 address's /48 (a
+ * visitor holds a /64 at least, and often a whole /48 site), hashed; null for an address that is not one (or unknown).
+ * An IPv4-mapped IPv6 address is its IPv4 address.
  */
 export function deviceNetworkKey(address: string | undefined): string | null {
     if (address === undefined) return null
     const kind = isIP(address)
     if (kind === 4) return sha256(`4:${address}`)
     if (kind !== 6) return null
-    // Expand `::` and keep the first four groups.
-    const [head = '', tail = ''] = address.toLowerCase().split('::')
+    const lower = address.toLowerCase()
+    const [head = '', tail = ''] = lower.split('::')
     const left = head === '' ? [] : head.split(':')
-    const right = address.includes('::') ? (tail === '' ? [] : tail.split(':')) : []
-    const groups = address.includes('::')
-        ? [...left, ...Array<string>(8 - left.length - right.length).fill('0'), ...right]
+    const right = lower.includes('::') ? (tail === '' ? [] : tail.split(':')) : []
+    // An IPv4 tail (`::ffff:1.2.3.4`) takes two groups' room.
+    const width = right.length > 0 && isIP(right[right.length - 1]!) === 4 ? 1 : 0
+    const groups = lower.includes('::')
+        ? [...left, ...Array<string>(8 - width - left.length - right.length).fill('0'), ...right]
         : left
-    // An IPv4-mapped tail (`::ffff:1.2.3.4`) is one IPv4 address.
     const last = groups[groups.length - 1] ?? ''
-    if (
-        isIP(last) === 4 &&
-        groups.slice(0, -1).every((g, i) => (i === groups.length - 2 ? g === 'ffff' : /^0+$/.test(g)))
-    ) {
-        return sha256(`4:${last}`)
+    if (isIP(last) === 4) {
+        const mapped = groups.slice(0, -1)
+        if (mapped.length === 6 && mapped.slice(0, 5).every((g) => /^0+$/.test(g)) && mapped[5] === 'ffff') {
+            return sha256(`4:${last}`)
+        }
     }
-    const prefix = groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, ''))
+    const prefix = groups.slice(0, 3).map((g) => g.replace(/^0+(?=.)/, ''))
     return sha256(`6:${prefix.join(':')}`)
 }
 
@@ -169,6 +174,16 @@ export async function startDeviceLogin(input: {
     const tenantId = await tenantOf(input.tenant)
     if (tenantId === null) throw new DeviceLoginRefusedError('unknown-tenant')
     const networkKey = deviceNetworkKey(input.address)
+    if (networkKey !== null) {
+        const within = await hitDeviceLoginRate(
+            db,
+            tenantId,
+            `start:${networkKey}`,
+            MINUTE_MS,
+            STARTS_PER_NETWORK_PER_MINUTE,
+        )
+        if (!within) throw new DeviceLoginRefusedError('too-many')
+    }
     // A clash of codes (a user code another waiting request holds) makes new ones; three in a row is no clash.
     for (let attempt = 0; attempt < 3; attempt++) {
         const deviceCode = `sssb_dvc_${tenantId.replaceAll('-', '')}_${randomBytes(32).toString('hex')}`
@@ -280,6 +295,20 @@ export async function decideDeviceLogin(
     })
 }
 
+/**
+ * A poll whose device code names no request: counted against the network's misses (only misses: a live request's
+ * polls are held by its own interval, so a neighbour on the same network cannot use up a real CLI's polls), and
+ * `slow_down` past 120 a minute, else `invalid_grant`. A code naming a tenant that does not exist is counted nowhere.
+ */
+async function missed(tenantId: string, network: string | null): Promise<DevicePollAnswer> {
+    if (network === null) return { error: 'invalid_grant' }
+    await db.ready()
+    const tenant = await db.getDb().selectFrom('tenants').select('id').where('id', '=', tenantId).executeTakeFirst()
+    if (!tenant) return { error: 'invalid_grant' }
+    const within = await hitDeviceLoginRate(db, tenantId, `poll:${network}`, MINUTE_MS, MISSES_PER_NETWORK_PER_MINUTE)
+    return { error: within ? 'invalid_grant' : 'slow_down' }
+}
+
 /** A poll's answer: the token, or RFC 8628's error for the CLI. */
 export type DevicePollAnswer =
     | { issued: IssuedPersonalToken }
@@ -303,21 +332,10 @@ export async function pollDeviceLogin(input: {
     const match = typeof input.deviceCode === 'string' ? DEVICE_CODE.exec(input.deviceCode) : null
     if (!match) return { error: 'invalid_grant' }
     const tenantId = uuidOf(match[1]!)
-    const network = deviceNetworkKey(input.address)
-    if (network !== null) {
-        const within = await hitDeviceLoginRate(
-            db,
-            tenantId,
-            `poll:${network}`,
-            MINUTE_MS,
-            POLLS_PER_NETWORK_PER_MINUTE,
-        )
-        if (!within) return { error: 'slow_down' }
-    }
     const polled = await pollDeviceLoginRow(db, tenantId, sha256(input.deviceCode as string))
     switch (polled.state) {
         case 'unknown':
-            return { error: 'invalid_grant' }
+            return missed(tenantId, deviceNetworkKey(input.address))
         case 'expired':
             return { error: 'expired_token' }
         case 'denied':

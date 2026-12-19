@@ -1,13 +1,13 @@
 'use client'
 
-import { Button, Card, Group, Select, Stack, Text, TextInput, Title } from '@mantine/core'
-import { useFormatter, useTranslations } from 'next-intl'
+import { Button, Card, Code, Group, Select, Stack, Text, TextInput, Title } from '@mantine/core'
+import { useFormatter, useNow, useTranslations } from 'next-intl'
 import { useState } from 'react'
 
 const LABEL_MAX = 100
 const CODE_MAX = 16
 const EXPIRY_CHOICES = ['30', '90', '365', 'never'] as const
-const KNOWN_ERRORS = ['too-many', 'invalid-label', 'invalid-expiry'] as const
+const KNOWN_ERRORS = ['too-many', 'invalid-label', 'invalid-expiry', 'team-changed'] as const
 
 /**
  * The page of the device login (RFC 8628, safeinsights/sssb#108 phase 3): a person signed in TYPES the code a
@@ -30,10 +30,13 @@ export function DeviceApproval({
         approve: boolean
         label: string
         expiresInDays: number | null
+        /** The team shown: the route refuses the decision when the session's active team is no longer it. */
+        team: string
     }) => Promise<boolean>
 }) {
     const t = useTranslations('deviceLogin')
     const format = useFormatter()
+    const now = useNow()
     const [step, setStep] = useState<'enter' | 'confirm' | 'done' | 'denied'>('enter')
     const [code, setCode] = useState('')
     const [found, setFound] = useState<{ label: string; requestedAt: string } | null>(null)
@@ -77,6 +80,7 @@ export function DeviceApproval({
                 approve,
                 label: approve ? label.trim() : '',
                 expiresInDays: approve && expiry !== 'never' ? Number(expiry) : null,
+                team,
             })
             if (!decided) {
                 setError(t('errors.expired'))
@@ -130,13 +134,14 @@ export function DeviceApproval({
                 ) : null}
                 {step === 'confirm' && found !== null ? (
                     <>
+                        {/* The CLI chose its label, so it is shown apart from SSSB's own words, never inside them. */}
                         <Text size="sm">
-                            {t('confirmIntro', {
-                                label: found.label,
-                                when: format.relativeTime(new Date(found.requestedAt)),
-                                team,
-                            })}
+                            {t('confirmAsked', { when: format.relativeTime(new Date(found.requestedAt), now) })}
                         </Text>
+                        <Code block data-testid="device-requester">
+                            {found.label}
+                        </Code>
+                        <Text size="sm">{t('confirmIntro', { team })}</Text>
                         <TextInput
                             label={t('labelLabel')}
                             value={label}

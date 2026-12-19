@@ -12,12 +12,13 @@ import type { DB } from './schema'
  */
 
 /** How many requests may wait at once from one network in a tenant. */
-const LIVE_PER_NETWORK = 10
+const LIVE_PER_NETWORK = 5
 /**
  * How many requests may wait at once in a tenant, whatever their network: the backstop for requests from an address
- * the server cannot know, which have no network bucket.
+ * the server cannot know, which have no network bucket. High, since filling it denies the tenant's device logins to
+ * everyone for ten minutes: with five per network, that takes 2,000 networks (IPv4 addresses or IPv6 /48s) at once.
  */
-const LIVE_PER_TENANT = 1_000
+const LIVE_PER_TENANT = 10_000
 
 /** A new request. */
 export interface NewDeviceLogin {

@@ -123,7 +123,13 @@ describe('the device login, end to end', () => {
         const found = await lookUp(started.userCode.replace('-', '').toLowerCase())
         expect(found.status).toBe(200)
         expect(await found.json()).toMatchObject({ label: 'sandbox agent' })
-        const decided = await decide({ userCode: started.userCode, approve: true, label: 'sandbox', expiresInDays: 30 })
+        const decided = await decide({
+            userCode: started.userCode,
+            approve: true,
+            label: 'sandbox',
+            expiresInDays: 30,
+            team: 'depot',
+        })
         expect(decided.status).toBe(200)
 
         await rewind(started.deviceCode)
@@ -159,7 +165,7 @@ describe('the device login, end to end', () => {
 
     test('a denial is access_denied, and the code then names nothing', async () => {
         const started = await start()
-        expect((await decide({ userCode: started.userCode, approve: false })).status).toBe(200)
+        expect((await decide({ userCode: started.userCode, approve: false, team: 'depot' })).status).toBe(200)
         expect(await errorOf(await poll(started.deviceCode))).toBe('access_denied')
         expect(await errorOf(await poll(started.deviceCode))).toBe('invalid_grant')
     })
@@ -182,7 +188,7 @@ describe('the device login, end to end', () => {
 
     test('a person removed from the team after approving gets nothing for it', async () => {
         const started = await start()
-        await decide({ userCode: started.userCode, approve: true, label: 'x', expiresInDays: null })
+        await decide({ userCode: started.userCode, approve: true, label: 'x', expiresInDays: null, team: 'depot' })
         h.member = null
         await rewind(started.deviceCode)
         expect(await errorOf(await poll(started.deviceCode))).toBe('access_denied')
@@ -211,7 +217,8 @@ describe('the request', () => {
         const started = await start({ label: 'lake cli', tenant: 'lakeside' })
         expect((await lookUp(started.userCode)).status).toBe(404)
         expect(
-            (await decide({ userCode: started.userCode, approve: true, label: 'x', expiresInDays: 30 })).status,
+            (await decide({ userCode: started.userCode, approve: true, label: 'x', expiresInDays: 30, team: 'depot' }))
+                .status,
         ).toBe(404)
     })
 
@@ -227,9 +234,10 @@ describe('the page', () => {
         h.covers = true
         h.stepUp = new SecondFactorStepUpError(10, false)
         expect(
-            (await decide({ userCode: started.userCode, approve: true, label: 'x', expiresInDays: 30 })).status,
+            (await decide({ userCode: started.userCode, approve: true, label: 'x', expiresInDays: 30, team: 'depot' }))
+                .status,
         ).toBe(403)
-        expect((await decide({ userCode: started.userCode, approve: false })).status).toBe(200)
+        expect((await decide({ userCode: started.userCode, approve: false, team: 'depot' })).status).toBe(200)
     })
 
     test("a person's lookups are capped", async () => {
@@ -253,14 +261,75 @@ describe('the page', () => {
 })
 
 describe('the network key', () => {
-    test('an IPv4 address is its own network; an IPv6 address keys on its /64; an unknown one on nothing', () => {
+    test('an IPv4 address is its own network; an IPv6 address keys on its /48; an unknown one on nothing', () => {
         expect(deviceNetworkKey('198.51.100.7')).toBe(deviceNetworkKey('198.51.100.7'))
         expect(deviceNetworkKey('198.51.100.7')).not.toBe(deviceNetworkKey('198.51.100.8'))
-        expect(deviceNetworkKey('2001:db8:1:2::1')).toBe(deviceNetworkKey('2001:db8:1:2:ffff::9'))
-        expect(deviceNetworkKey('2001:db8:1:2::1')).toBe(deviceNetworkKey('2001:0db8:0001:0002:0:0:0:1'))
-        expect(deviceNetworkKey('2001:db8:1:2::1')).not.toBe(deviceNetworkKey('2001:db8:1:3::1'))
+        expect(deviceNetworkKey('2001:db8:1:2::1')).toBe(deviceNetworkKey('2001:db8:1:ffff::9'))
+        expect(deviceNetworkKey('2001:db8:1::1')).toBe(deviceNetworkKey('2001:0db8:0001:0002:0:0:0:1'))
+        expect(deviceNetworkKey('2001:db8:1:2::1')).not.toBe(deviceNetworkKey('2001:db8:2:2::1'))
         expect(deviceNetworkKey('::ffff:198.51.100.7')).toBe(deviceNetworkKey('198.51.100.7'))
+        expect(deviceNetworkKey('::1')).not.toBe(null)
         expect(deviceNetworkKey(undefined)).toBe(null)
         expect(deviceNetworkKey('not an address')).toBe(null)
+    })
+})
+
+describe('behind the distribution, where each request has an address', () => {
+    // `clientAddress` reads the viewer address SssbApp's function writes, only behind it (SSSB_EDGE on a Lambda).
+    beforeEach(() => {
+        process.env['SSSB_EDGE'] = 'cloudfront'
+        process.env['AWS_LAMBDA_FUNCTION_NAME'] = 'test'
+        process.env['PUBLIC_ORIGIN'] = 'https://app.example.org'
+    })
+    afterAll(() => {
+        delete process.env['SSSB_EDGE']
+        delete process.env['AWS_LAMBDA_FUNCTION_NAME']
+        delete process.env['PUBLIC_ORIGIN']
+    })
+    const from = (address: string) => ({ 'x-sssb-viewer-address': address })
+    const startFrom = (address: string, label = 'cli') =>
+        post(handlers.startDeviceLoginPOST, '/api/cli-login/device', { label, tenant: 'harbor' }, from(address))
+    const pollFrom = (address: string, deviceCode: string) =>
+        post(handlers.deviceLoginTokenPOST, '/api/cli-login/device/token', { deviceCode }, from(address))
+
+    test('five requests may wait from one network; the sixth is too-many, and another network is unaffected', async () => {
+        const net = `203.0.113.${n % 200}`
+        for (let i = 0; i < 5; i++) expect((await startFrom(net)).status).toBe(200)
+        const sixth = await startFrom(net)
+        expect(sixth.status).toBe(429)
+        expect(await sixth.json()).toEqual({ error: 'too-many' })
+        expect((await startFrom(`2001:db8:${n}::1`)).status).toBe(200)
+    })
+
+    test("polls of codes that name nothing are capped per network; a real request's polls are not charged", async () => {
+        const net = `198.18.${n % 200}.1`
+        const started = (await (await startFrom(net)).json()) as Started
+        const junk = `sssb_dvc_${harbor.replaceAll('-', '')}_${'0'.repeat(64)}`
+        let last = ''
+        for (let i = 0; i < 121; i++) last = await errorOf(await pollFrom(net, junk))
+        expect(last).toBe('slow_down')
+        // The neighbour's misses leave the real CLI's polls alone.
+        expect(await errorOf(await pollFrom(net, started.deviceCode))).toBe('authorization_pending')
+    })
+
+    test('a device code naming a tenant that does not exist is invalid_grant, not an error', async () => {
+        const response = await pollFrom('192.0.2.9', `sssb_dvc_${'f'.repeat(32)}_${'a'.repeat(64)}`)
+        expect(await errorOf(response)).toBe('invalid_grant')
+    })
+})
+
+describe('the decision', () => {
+    test("is refused when the session's team is no longer the one the page showed", async () => {
+        const started = await start()
+        const response = await decide({
+            userCode: started.userCode,
+            approve: true,
+            label: 'x',
+            expiresInDays: 30,
+            team: 'annex',
+        })
+        expect(response.status).toBe(409)
+        expect(await response.json()).toEqual({ error: 'team-changed' })
+        expect((await lookUp(started.userCode)).status).toBe(200)
     })
 })
