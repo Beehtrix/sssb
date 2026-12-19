@@ -21,6 +21,9 @@ Decisions:
   The rejected alternatives: running verify's scripts one by one (the old `--skip-build-and-e2e` path) loses verify's
   own glue, which an adopter does run; and a report hook in `sssb check-tmpdir-leak` would ship code to adopters for the
   sake of this script.
+- The held runs' reporter options replace the Vitest config's `reporters`. The generated configs set none, so
+  `--reporter=default` is what an adopter's run prints, plus the report file; a generator that set its own reporters
+  would have them replaced here, as the old held runs did.
 - **What the record shows is checked, not only the exit code.** Every gate's script that `verifyGateProblems` says
   verify reaches must appear in the record, and none twice (`verifyRunProblems`): the static reading is now confirmed by
   the run, and a verify that runs a suite twice fails. A shim that never saw a command line (a pnpm that put itself
@@ -32,10 +35,13 @@ Decisions:
   typecheck, its unit script) are recorded, and each must be one this pass ran (`jobRunProblems`). The same holds for
   the generated workflow's own job (`pnpm knip`, `pnpm jscpd`), read from its `checks.yml`. If the job's unit script is
   not verify's (`heldUnitScripts` names both), it runs once on its own, held the same way.
-- **Synth runs as CI runs it.** `sssb ci synth --filter <the workflow's selector>` is the synth run; verify's `synth`
-  script is reached and skipped by the shim. That keeps the selector check (every package it matches has a synth
-  script, and one matches) on the command the required check runs.
-- **The `remove-items` pass runs the same verify (held the same way) and `sssb ci synth`**, and no longer re-runs the
+- **Synth runs in verify, and `sssb ci synth` is held to it.** `sssb ci synth --filter <the workflow's selector>` runs
+  under the shim, which skips its one filtered synth run (`pnpm --filter <selector> … run synth`); its own checks run
+  (every package the selector matches has a synth script, and one matches), and every package it would synthesize
+  must be one verify's synth script synthesized, by pnpm's own listing of both filters. A first draft skipped verify's
+  synth instead; review found that left an adopter's `pnpm verify` unproved if its filter stopped matching while the
+  workflow's selector still did.
+- **The `remove-items` pass runs the same verify (held the same way) and `sssb ci synth` (held to it)**, and no longer re-runs the
   unit, contract, knip and jscpd gates after it. `--skip-build-and-e2e` runs verify whole too, with the shim skipping its
   e2e and static-demo scripts, so a gate verify runs inline is no longer left out of that mode.
 - The multi-app shape already ran each suite once (its unit, contract, typecheck and lint steps are the script's own,

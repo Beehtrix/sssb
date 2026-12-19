@@ -15,6 +15,7 @@ import {
     expectedConformanceTests,
     GENERATED_VERIFY_GATES,
     generatedPinProblems,
+    filteredRun,
     heldReporterArgs,
     heldUnitScripts,
     jobRunProblems,
@@ -860,6 +861,26 @@ describe('the scripts held to the conformance suite', () => {
             '--reporter=json',
             '--outputFile.json=/r/unit.json',
         ])
+    })
+
+    it('reads a filtered run, and skips one of a script the policy names', () => {
+        const root = { synth: "pnpm --filter './apps/*/infra' --fail-if-no-match synth" }
+        expect(filteredRun(['--filter', './apps/*/infra', '--fail-if-no-match', 'synth'])).toEqual({
+            selection: ['--filter', './apps/*/infra', '--fail-if-no-match'],
+            script: 'synth',
+        })
+        expect(filteredRun(['--filter', './apps/a/infra', '--fail-if-no-match', 'run', 'synth'])).toEqual({
+            selection: ['--filter', './apps/a/infra', '--fail-if-no-match'],
+            script: 'synth',
+        })
+        expect(filteredRun(['-F', 'a', 'synth'])?.script).toBe('synth')
+        expect(filteredRun(['run', 'synth'])).toBeNull()
+        expect(filteredRun(['--filter', 'a', 'synth', '--watch'])).toBeNull()
+        const policy = { skipFiltered: ['synth'] }
+        expect(shimDecision(['--filter', 'a', 'run', 'synth'], root, policy)).toEqual({ action: 'skip', script: null })
+        expect(shimDecision(['--filter', 'a', 'run', 'build'], root, policy)).toEqual({ action: 'pass', script: null })
+        // The root's own synth script is a root script run, which skipFiltered leaves alone.
+        expect(shimDecision(['run', 'synth'], root, policy)).toEqual({ action: 'pass', script: 'synth' })
     })
 
     it("fails a verify run that missed a gate's script or ran one twice", () => {

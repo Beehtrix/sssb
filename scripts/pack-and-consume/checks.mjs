@@ -767,18 +767,39 @@ export function rootScriptRun(args, scripts) {
 export const heldReporterArgs = (report) => ['--reporter=default', '--reporter=json', `--outputFile.json=${report}`]
 
 /**
+ * A script run in the packages a filter selects, `pnpm --filter <selector> [options] [run] <script>`: the options that
+ * select the packages (everything before the script's name, less `run`) and the script; null for any line without a
+ * `--filter` (or `-F`), or one ending in an option.
+ * @param {readonly string[]} args pnpm's arguments
+ * @returns {{ selection: string[], script: string } | null}
+ */
+export function filteredRun(args) {
+    const script = args.at(-1)
+    if (script === undefined || script.startsWith('-')) return null
+    if (!args.some((arg) => arg === '--filter' || arg === '-F' || arg.startsWith('--filter='))) return null
+    const selection = args.slice(0, -1)
+    return { selection: selection.at(-1) === 'run' ? selection.slice(0, -1) : selection, script }
+}
+
+/**
  * What the generated shape's pnpm shim does with a command line run at the workspace root. A root script the policy
  * holds runs with Vitest's JSON report added (`held`), so the run that verify makes is the one the conformance check
- * reads; one it skips is recorded and not run (`skip`); any other line runs as it is (`pass`), and so does every line
- * run anywhere but the root (the caller's test).
+ * reads; a root script it skips, or a filtered run of a script it skips that way (`skipFiltered`), is recorded and not
+ * run (`skip`); any other line runs as it is (`pass`), and so does every line run anywhere but the root (the caller's
+ * test).
  * @param {readonly string[]} args pnpm's arguments
  * @param {Record<string, string>} scripts the workspace root's scripts
- * @param {{ held?: Record<string, string>, skip?: readonly string[] }} policy `held`: each held script's report file
+ * @param {{ held?: Record<string, string>, skip?: readonly string[], skipFiltered?: readonly string[] }} policy
+ *   `held`: each held script's report file
  * @returns {{ action: 'pass' | 'skip' | 'held', script: string | null, report?: string }}
  */
 export function shimDecision(args, scripts, policy) {
     const script = rootScriptRun(args, scripts)
-    if (script === null) return { action: 'pass', script }
+    if (script === null) {
+        const filtered = filteredRun(args)
+        if (filtered !== null && policy.skipFiltered?.includes(filtered.script)) return { action: 'skip', script }
+        return { action: 'pass', script }
+    }
     const report = policy.held?.[script]
     if (report !== undefined) return { action: 'held', script, report }
     if (policy.skip?.includes(script)) return { action: 'skip', script }

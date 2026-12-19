@@ -14,7 +14,7 @@
 //              runs (`pnpm test:contract` on embedded Postgres) are held to the conformance suite, then the reusable
 //              workflow's `sssb ci lint-typecheck-unit` (its own checks; the scripts it runs must be ones verify ran, and
 //              are not run again, nor are `pnpm knip` and `pnpm jscpd`, the workspace's own CI job) and `sssb ci synth`
-//              (which runs the synth in verify's place; see THE PNPM SHIM below), `sssb check-gitleaks
+//              (its checks; the packages it would synthesize must be ones verify did; see THE PNPM SHIM below), `sssb check-gitleaks
 //              --no-scan` (its secret-scan job's check, without the binary), then that the workflow's
 //              pin, the plugin marketplace's in `.claude/settings.json` and the packed kit's release stamp are one
 //              commit, which holds the plugin, and that `sssb doctor` says they match, and (unless
@@ -98,6 +98,7 @@ import {
     expectedConformanceTests,
     generatedPinProblems,
     heldReporterArgs,
+    filteredRun,
     heldUnitScripts,
     jobRunProblems,
     lockfileFromSeed,
@@ -1689,13 +1690,16 @@ function realPnpm(env) {
 /** @param {string} text */
 const shQuote = (text) => `'${text.replaceAll("'", `'\\''`)}'`
 
+/** @typedef {{ args: string[], action: 'pass' | 'skip' | 'held', script: string | null }} ShimEntry */
+
 /**
  * Runs `pnpm <args>` (the real pnpm) at the generated workspace's root with the shim first on PATH, under `policy`.
- * Returns the root scripts the command ran or skipped through pnpm, in order; a shim that never saw a command line
- * leaves none, which every check of the record fails.
+ * Returns the pnpm command lines the command made at the root, in order, each with what the shim did; a shim that
+ * never saw a command line leaves none, which every check of the record fails.
  * @param {string[]} pnpmArgs
- * @param {{ held?: Record<string, string>, skip?: string[] }} policy
+ * @param {{ held?: Record<string, string>, skip?: string[], skipFiltered?: string[] }} policy
  * @param {Record<string, string>} env
+ * @returns {ShimEntry[]}
  */
 function underShim(pnpmArgs, policy, env) {
     rmSync(SHIM, { recursive: true, force: true })
@@ -1709,6 +1713,7 @@ function underShim(pnpmArgs, policy, env) {
             "import { appendFileSync, readFileSync, realpathSync } from 'node:fs'",
             "import path from 'node:path'",
             `import { shimDecision } from ${JSON.stringify(pathToFileURL(path.join(import.meta.dirname, 'pack-and-consume/checks.mjs')).href)}`,
+            "if (!process.env.SSSB_PNC_SHIM) { process.stdout.write('pass'); process.exit(0) }",
             'const policy = JSON.parse(process.env.SSSB_PNC_SHIM)',
             'const args = process.argv.slice(2)',
             'const atRoot = realpathSync(process.cwd()) === realpathSync(policy.root)',
@@ -1748,9 +1753,31 @@ function underShim(pnpmArgs, policy, env) {
     return readFileSync(record, 'utf8')
         .split('\n')
         .filter(Boolean)
-        .map((line) => /** @type {{ atRoot: boolean, script: string | null }} */ (JSON.parse(line)))
-        .filter((entry) => entry.atRoot && entry.script !== null)
+        .map((line) => /** @type {ShimEntry & { atRoot: boolean }} */ (JSON.parse(line)))
+        .filter((entry) => entry.atRoot)
+}
+
+/**
+ * The root scripts in a shim's record: those it ran (`held` or `pass`), or those it skipped.
+ * @param {ShimEntry[]} entries
+ * @param {'ran' | 'skipped'} which
+ */
+const rootScripts = (entries, which) =>
+    entries
+        .filter((entry) => entry.script !== null && (entry.action === 'skip') === (which === 'skipped'))
         .map((entry) => /** @type {string} */ (entry.script))
+
+/**
+ * The paths of the workspace packages a filter's options select, as pnpm lists them.
+ * @param {string[]} selection
+ */
+function selectedPackages(selection) {
+    const listing = run(realPnpm(generatedEnv()), [...selection, 'list', '--depth', '-1', '--json'], {
+        cwd: GEN,
+        env: generatedEnv(),
+        capture: true,
+    })
+    return /** @type {{ path: string }[]} */ (JSON.parse(listing.stdout || '[]')).map((pkg) => realpathSync(pkg.path))
 }
 
 /** @param {string} dir */
@@ -1834,18 +1861,20 @@ function verifyComposition() {
 }
 
 /**
- * The root scripts this pass ran: the ones its `pnpm verify` ran (or reached and skipped), as the shim recorded them,
- * and a CI unit script verify does not run, run on its own. @type {string[]}
+ * The root scripts this pass ran: the ones its `pnpm verify` ran (not those the shim skipped), and a CI unit script
+ * verify does not run, run on its own. @type {string[]}
  */
 let passRan = []
+
+/** The filtered synth runs this pass's verify made (`pnpm --filter … synth`), as the shim recorded them. @type {string[][]} */
+let verifySynths = []
 
 /**
  * The workspace's own `pnpm verify`, once, under the pnpm shim: every gate it runs runs here and nowhere else in the
  * pass. Its unit run (each script heldUnitScripts names that verify runs) and its contract run write Vitest's JSON
  * report, and each is held to every conformance test the PACKED registry names: an exit code alone would pass a run
- * that filtered the suite out or skipped it. Skipped: its synth script, which runs as CI runs it (synthGenerated),
- * and with --skip-build-and-e2e its e2e and static demo scripts. A unit script the CI job runs and verify does not is
- * run on its own, held the same way.
+ * that filtered the suite out or skipped it. With --skip-build-and-e2e the shim skips its e2e and static demo
+ * scripts. A unit script the CI job runs and verify does not is run on its own, held the same way.
  */
 function verifyGenerated() {
     const runBy = verifyComposition()
@@ -1869,14 +1898,20 @@ function verifyGenerated() {
     /** @type {Record<string, string>} */
     const held = Object.fromEntries([...unitScripts, contractScript].map((script) => [script, reportOf(script)]))
     for (const report of Object.values(held)) rmSync(report, { force: true })
-    const skip = GENERATED_VERIFY_GATES.filter(({ gate, e2e }) => gate === 'synth' || (SKIP_BUILD_AND_E2E && e2e))
+    const skip = GENERATED_VERIFY_GATES.filter(({ e2e }) => SKIP_BUILD_AND_E2E && e2e)
         .map(({ gate }) => /** @type {string} */ (runBy.get(gate)))
         .filter((script) => script !== 'verify')
-    const verifyRan = underShim(['verify'], { held, skip }, env)
-    const problems = verifyRunProblems(verifyRan, runBy)
+    const entries = underShim(['verify'], { held, skip }, env)
+    const verifyRan = rootScripts(entries, 'ran')
+    const problems = verifyRunProblems([...verifyRan, ...rootScripts(entries, 'skipped')], runBy)
     if (problems.length > 0) fail(`the generated verify's run:\n  ${problems.join('\n  ')}`)
-    console.log(`verify ran ${verifyRan.join(', ')}; skipped ${skip.join(', ')}`)
+    console.log(`verify ran ${verifyRan.join(', ')}${skip.length > 0 ? `; skipped ${skip.join(', ')}` : ''}`)
     passRan = [...verifyRan]
+    verifySynths = entries
+        .filter(
+            (entry) => entry.script === null && entry.action === 'pass' && filteredRun(entry.args)?.script === 'synth',
+        )
+        .map((entry) => /** @type {{ selection: string[] }} */ (filteredRun(entry.args)).selection)
     for (const script of unitScripts) {
         if (!verifyRan.includes(script)) {
             // The CI job's unit script, which verify does not run: run here, once, held the same way.
@@ -1930,7 +1965,12 @@ function holdReport(script, runner, file, report) {
 function lintTypecheckUnitGenerated() {
     const scripts = readJson(path.join(GEN, 'package.json')).scripts ?? {}
     const job = 'sssb ci lint-typecheck-unit'
-    const ran = underShim(['exec', 'sssb', 'ci', 'lint-typecheck-unit'], { skip: Object.keys(scripts) }, generatedEnv())
+    const entries = underShim(
+        ['exec', 'sssb', 'ci', 'lint-typecheck-unit'],
+        { skip: Object.keys(scripts) },
+        generatedEnv(),
+    )
+    const ran = rootScripts(entries, 'skipped')
     const own = [
         ...readFileSync(path.join(GEN, '.github/workflows/checks.yml'), 'utf8').matchAll(/^ *- run: pnpm (\S+)$/gm),
     ]
@@ -1948,12 +1988,32 @@ function lintTypecheckUnitGenerated() {
 
 /**
  * The synth job as the reusable workflow runs it, `sssb ci synth --filter <selector>`, with the selector the generated
- * workflow passes it: every infra package it matches must have a synth script, and one must match.
+ * workflow passes it, under the pnpm shim: its own checks run (every infra package the selector matches has a synth
+ * script, and one matches), and its synth run (`pnpm --filter <selector> … run synth`) is recorded, not run. Every
+ * package that run would synthesize must be one this pass's verify synthesized (its synth script's own filtered run),
+ * so the synth runs once, in verify.
  */
 function synthGenerated() {
     const selector = /^ +synth: (\S+)$/m.exec(readFileSync(path.join(GEN, '.github/workflows/checks.yml'), 'utf8'))?.[1]
     if (!selector) fail("the generated workflow passes SSSB's reusable workflow no synth selector")
-    run('pnpm', ['exec', 'sssb', 'ci', 'synth', '--filter', /** @type {string} */ (selector)], { cwd: GEN })
+    const entries = underShim(
+        ['exec', 'sssb', 'ci', 'synth', '--filter', /** @type {string} */ (selector)],
+        { skipFiltered: ['synth'] },
+        generatedEnv(),
+    )
+    const runs = entries.filter((entry) => entry.action === 'skip')
+    if (runs.length !== 1) fail(`sssb ci synth made ${runs.length} synth runs, not one: ${JSON.stringify(entries)}`)
+    if (verifySynths.length === 0) fail("this pass's verify made no filtered synth run")
+    const job = selectedPackages(/** @type {{ selection: string[] }} */ (filteredRun(runs[0]?.args ?? [])).selection)
+    const synthesized = new Set(verifySynths.flatMap((selection) => selectedPackages(selection)))
+    const missed = job.filter((dir) => !synthesized.has(dir))
+    if (job.length === 0 || missed.length > 0)
+        fail(
+            `sssb ci synth --filter ${selector} synthesizes ${job.map((dir) => path.relative(GEN, dir)).join(', ') || 'nothing'}, and verify's synth did not synthesize ${missed.map((dir) => path.relative(GEN, dir)).join(', ') || 'it'}`,
+        )
+    console.log(
+        `sssb ci synth --filter ${selector}: its checks pass, and verify synthesized what it would (${job.map((dir) => path.relative(GEN, dir)).join(', ')})`,
+    )
 }
 
 /**
