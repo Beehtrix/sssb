@@ -12,6 +12,8 @@ const embedded = vi.hoisted(() => ({
     crashed: false,
     startFails: true,
     startLogs: true,
+    /** What a failed start rejects with: an Error, or nothing, as the real `start` does when postgres exits early. */
+    startReason: 'error' as 'error' | 'nothing',
 }))
 vi.mock('embedded-postgres', () => ({
     default: class {
@@ -26,7 +28,10 @@ vi.mock('embedded-postgres', () => ({
         start() {
             if (!embedded.startLogs) return Promise.reject(new Error('cannot find package @embedded-postgres/x'))
             this.log('FATAL:  could not bind IPv4 address\n')
-            if (embedded.startFails) return Promise.reject(new Error('postgres exited with code 1'))
+            if (embedded.startFails) {
+                if (embedded.startReason === 'nothing') return Promise.reject()
+                return Promise.reject(new Error('postgres exited with code 1'))
+            }
             this.process = new EventEmitter()
             embedded.process = this.process
             return Promise.resolve()
@@ -52,7 +57,7 @@ describe('the embedded server log', () => {
         error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
         vi.stubEnv('CONTRACT_DATABASE_URL', '')
         vi.stubEnv('SSSB_CONTRACT_PG_LOG', '')
-        Object.assign(embedded, { startFails: true, startLogs: true, stops: 0, crashed: false })
+        Object.assign(embedded, { startFails: true, startLogs: true, startReason: 'error', stops: 0, crashed: false })
     })
     afterEach(() => {
         vi.unstubAllEnvs()
@@ -87,6 +92,18 @@ describe('the embedded server log', () => {
         expect(message).not.toContain('line 6\n')
         expect(message.split('\n').filter((line) => line.startsWith('line '))).toHaveLength(SERVER_LOG_TAIL - 1)
         expect((failed as Error).cause).toEqual(new Error('postgres exited with code 1'))
+    })
+
+    // The real embedded-postgres rejects with nothing when the server exits before it is ready (its `start`).
+    it('says the server exited before it was ready, not "undefined", when the start rejects with nothing', async () => {
+        embedded.startReason = 'nothing'
+        const failed = await startContractServer('exited', { port: 54_329 }).catch((error: unknown) => error)
+        const message = (failed as Error).message
+        expect(message).toContain(
+            "the contract suite's embedded Postgres (port 54329) did not start (it exited before it was ready); the last of its log:",
+        )
+        expect(message).not.toContain('undefined')
+        expect(message).toContain('FATAL:  could not bind IPv4 address')
     })
 
     it('names the cause of a start that fails before the server logs anything', async () => {

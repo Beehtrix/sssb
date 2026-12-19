@@ -9,7 +9,7 @@
 //
 // It listens on loopback alone (HOSTNAME `localhost`, below), where the function's server listens on every address
 // (HOSTNAME 0.0.0.0): the check's server holds stand-in values, but nothing on the network has a reason to reach it
-// while the check runs (safeinsights/sssb#1015). It is asked at `localhost` too.
+// while the check runs (safeinsights/sssb#1015). It is asked at the address its port was proved free at (`freePort`).
 //
 // HERMETIC. The server is handed the stand-ins and nothing of this shell's environment but PATH (so `node` is found,
 // this Node first; HOME and TMPDIR point into the unpacked bundle), so no credential of the machine running the check
@@ -70,33 +70,37 @@ export function standIns(port) {
     }
 }
 
-/** The name the check's server listens on and is asked at: loopback, whichever family the machine resolves it to. */
+/** The name the check's server listens on: loopback, whichever family the machine resolves it to first. */
 const LOOPBACK = 'localhost'
 
-/** A free port on loopback. */
-function freePort() {
-    return /** @type {Promise<number>} */ (
-        new Promise((resolve, reject) => {
-            const server = createServer()
-            server.once('error', reject)
-            server.listen(0, LOOPBACK, () => {
-                const address = server.address()
-                const port = typeof address === 'object' && address ? address.port : 0
-                server.close(() => resolve(port))
-            })
+/**
+ * A free port on loopback, and the address it was proved free at: the one `localhost` resolves to first (`::1` or
+ * `127.0.0.1`), which the server, told `localhost`, binds too. The check asks at that address, never at `localhost`,
+ * which falls back to the other family while the server is not up yet and could reach an unrelated service listening
+ * there on the same port number.
+ * @returns {Promise<{ host: string, port: number }>}
+ */
+export function freePort() {
+    return new Promise((resolve, reject) => {
+        const server = createServer()
+        server.once('error', reject)
+        server.listen(0, LOOPBACK, () => {
+            const address = server.address()
+            const found = typeof address === 'object' && address ? { host: address.address, port: address.port } : null
+            server.close(() => (found ? resolve(found) : reject(new Error('the probe bound no port'))))
         })
-    )
+    })
 }
 
 /**
- * One GET, with no redirect followed: its status and the start of its body, or null when nothing answered within
- * `limitMs`. It settles on the status line, so a server that sends headers and then stalls cannot hold it.
- * @param {number} port
+ * One GET at `target`, with no redirect followed: its status and the start of its body, or null when nothing answered
+ * within `limitMs`. It settles on the status line, so a server that sends headers and then stalls cannot hold it.
+ * @param {{ host: string, port: number }} target
  * @param {string} urlPath
  * @param {number} limitMs
  * @returns {Promise<{ status: number, body: string } | null>}
  */
-function get(port, urlPath, limitMs) {
+export function get({ host, port }, urlPath, limitMs) {
     return new Promise((resolve) => {
         /** @type {{ status: number, body: string } | null} */
         let answer = null
@@ -105,7 +109,7 @@ function get(port, urlPath, limitMs) {
             req.destroy()
             resolve(answer)
         }
-        const req = request({ host: LOOPBACK, port, path: urlPath, method: 'GET' }, (res) => {
+        const req = request({ host, port, path: urlPath, method: 'GET' }, (res) => {
             answer = { status: res.statusCode ?? 0, body: '' }
             res.setEncoding('utf8')
             res.on('data', (/** @type {string} */ chunk) => {
@@ -151,7 +155,8 @@ export async function checkBundle({ dir, urlPath, env: overrides, timeoutMs, onS
     if (!(statSync(runSh).mode & 0o100)) {
         return { ok: false, reason: 'run.sh is not executable: Lambda could not start it', output: '' }
     }
-    const port = await freePort()
+    const target = await freePort()
+    const port = target.port
     // NODE_ENV is among the stand-ins; the spread of a Record hides it from the type.
     const env = /** @type {NodeJS.ProcessEnv} */ (
         /** @type {unknown} */ ({
@@ -208,7 +213,7 @@ export async function checkBundle({ dir, urlPath, env: overrides, timeoutMs, onS
                     output,
                 }
             }
-            const answer = await get(port, urlPath, Math.min(left, 15_000))
+            const answer = await get(target, urlPath, Math.min(left, 15_000))
             if (answer) {
                 const ok = answer.status >= 200 && answer.status < 300
                 return {

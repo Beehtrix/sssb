@@ -5,6 +5,7 @@ import {
     decideDeviceLogin,
     findWaitingDeviceLogin,
     hitDeviceLoginRate,
+    hitDeviceLoginRateWithin,
     RATE_WINDOW_MAX_MS,
     insertDeviceLogin,
     pollDeviceLoginRow,
@@ -403,6 +404,26 @@ async function proveStore(
             await thrown(() => hitDeviceLoginRate(dbPort, alphaTenantId, bucket, RATE_WINDOW_MAX_MS + 1, 2)),
         ),
     ).toBe(true)
+
+    // a narrow bucket inside a wider one: the wider counts only what the narrow let through, and once it is full a new
+    // narrow bucket gets no row
+    const outer = { bucket: `start:${hashOf(`site-${stamp}`)}`, max: 2 }
+    const narrow = (n: number) => `start:${hashOf(`net-${n}-${stamp}`)}`
+    const within = (n: number) =>
+        hitDeviceLoginRateWithin(dbPort, alphaTenantId, narrow(n), 1, outer, RATE_WINDOW_MAX_MS)
+    expect(await within(1)).toBe(true)
+    expect(await within(1)).toBe(false)
+    expect(await within(2)).toBe(true)
+    expect(await within(3)).toBe(false)
+    const rows = await db
+        .selectFrom('device_login_rates')
+        .select(['bucket', 'hits'])
+        .where('bucket', 'in', [outer.bucket, narrow(1), narrow(2), narrow(3)])
+        .execute()
+    const hits = Object.fromEntries(rows.map((row) => [row.bucket, Number(row.hits)]))
+    expect(JSON.stringify([hits[outer.bucket], hits[narrow(1)], hits[narrow(2)], hits[narrow(3)]])).toBe(
+        JSON.stringify([2, 2, 1, undefined]),
+    )
 }
 
 async function thrown(work: () => Promise<unknown>): Promise<string> {

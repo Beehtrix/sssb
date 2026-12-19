@@ -199,6 +199,26 @@ export async function decideDeviceLogin(
  */
 export const RATE_WINDOW_MAX_MS = 600_000
 
+/** The start of the fixed window of `windowMs` now is in (on the server's clock); a RangeError for a window too long. */
+function windowStartOf(windowMs: number): string {
+    if (!Number.isInteger(windowMs) || windowMs < 1 || windowMs > RATE_WINDOW_MAX_MS) {
+        throw new RangeError(`a device login rate window must be 1 to ${RATE_WINDOW_MAX_MS} ms (got ${windowMs})`)
+    }
+    return new Date(Math.floor(Date.now() / windowMs) * windowMs).toISOString()
+}
+
+/** The hits `bucket`'s current window holds, writing nothing. */
+async function hitsIn(trx: Transaction<DB>, tenantId: string, bucket: string, windowMs: number): Promise<number> {
+    const row = await trx
+        .selectFrom('device_login_rates')
+        .select('hits')
+        .where('tenant_id', '=', tenantId)
+        .where('bucket', '=', bucket)
+        .where('window_start', '=', windowStartOf(windowMs))
+        .executeTakeFirst()
+    return row?.hits ?? 0
+}
+
 /**
  * Counts one hit in `bucket`'s fixed window of `windowMs` (on the server's clock) and answers whether it is within
  * `max`. One statement: the count and its check are the upsert's. A window longer than {@link RATE_WINDOW_MAX_MS}
@@ -211,10 +231,7 @@ async function hit(
     windowMs: number,
     max: number,
 ): Promise<boolean> {
-    if (!Number.isInteger(windowMs) || windowMs < 1 || windowMs > RATE_WINDOW_MAX_MS) {
-        throw new RangeError(`a device login rate window must be 1 to ${RATE_WINDOW_MAX_MS} ms (got ${windowMs})`)
-    }
-    const windowStart = new Date(Math.floor(Date.now() / windowMs) * windowMs).toISOString()
+    const windowStart = windowStartOf(windowMs)
     const row = await trx
         .insertInto('device_login_rates')
         .values({ tenant_id: tenantId, bucket, window_start: windowStart, hits: 1 })
@@ -237,6 +254,29 @@ export async function hitDeviceLoginRate(
     max: number,
 ): Promise<boolean> {
     return db.withTenant(tenantId, (trx) => hit(trx, tenantId, bucket, windowMs, max))
+}
+
+/**
+ * Counts one hit in `bucket` (`max` a window) inside a wider `outer` bucket (`outer.max` a window), in one transaction,
+ * and answers whether both are within their caps. The wider one is READ first, and a hit refused there writes nothing; a
+ * hit the narrow bucket refuses is not counted in the wider one. So the wider window counts only hits the narrow one let
+ * through (one narrow bucket can use at most its own `max` of it), and once it is full no new narrow bucket gets a row:
+ * the narrow rows in a wide window are about `outer.max` at most (hits at the same instant can pass it by a few). A null
+ * bucket is not counted.
+ */
+export async function hitDeviceLoginRateWithin(
+    db: DbPort,
+    tenantId: string,
+    bucket: string | null,
+    max: number,
+    outer: { bucket: string; max: number } | null,
+    windowMs: number,
+): Promise<boolean> {
+    return db.withTenant(tenantId, async (trx) => {
+        if (outer && (await hitsIn(trx, tenantId, outer.bucket, windowMs)) >= outer.max) return false
+        if (bucket !== null && !(await hit(trx, tenantId, bucket, windowMs, max))) return false
+        return outer === null || hit(trx, tenantId, outer.bucket, windowMs, outer.max)
+    })
 }
 
 /** What a poll found. */

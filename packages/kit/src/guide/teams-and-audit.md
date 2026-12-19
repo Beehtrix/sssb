@@ -58,7 +58,10 @@ Read this before touching team management, member roles, or anything that shows 
   helpers are async) on its own path before it reads anything; its page sends a person `await canReadAuditList(user)`
   refuses elsewhere, then authorizes the same. Never leave it un-awaited: a promise is always truthy, so
   `if (!canReadAuditList(user)) redirect(…)` never redirects, and the compiler does not say so (`sssb/await-audit-list-check`
-  does, in the app; it does not check a workspace package of yours, so await the call there by hand). Under a fixed org source `AuditEvent` admits no one: export
+  does, in the app; it does not check a workspace package of yours, so await the call there by hand). The rule also
+  passes React's `use(canReadAuditList(user))`, and the promise started early in a `const` when every read of the
+  `const` awaits it (`await p`, `Promise.all([p, …])`); a read that tests it as a value fails. Under a fixed org source
+  `AuditEvent` admits no one: export
   `auditListSubject`, returning a subject of your own that your rules grant to your admins (the fixed-org-source rule in
   the authorization topic), never one of SSSB's, from ONE seam: `src/app-config/audit.ts` (`AuditListSubjectOf`), or the
   server-only `src/app-config/server.ts` (`ServerAuditListSubjectOf`, which may answer with a promise, so it can name

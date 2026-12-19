@@ -14,7 +14,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
  * segment, so its name is the trace context's `transaction`, in the span envelope's header and in the `baggage` the
  * fetch sends. Then a root is renamed to its raw target after its child was captured, as `@sentry/nextjs` renames an
  * `/_error` root, and raises an error whose text holds a URL. Last, with a user set whose email the SDK makes the
- * session's distinct id, it sends a feedback event, a log and a metric (none of which `beforeSend` sees) and ends a
+ * session's distinct id, it sends a message holding a connection string with its password, the SDK's own "internal
+ * exception" event, a feedback event, a log and a metric (none of the last four `beforeSend` sees) and ends a
  * session. The browser's fields (pageload and navigation URLs, fetch and XHR breadcrumbs, a stack
  * frame named after the page) have the same names and shapes; `scrub.test.ts` covers them.
  */
@@ -108,6 +109,11 @@ beforeAll(async () => {
         }),
     )
     Sentry.setUser({ email: `${SECRET}@example.test`, username: `${SECRET}-username`, ip_address: USER_IP })
+    // A driver's error text with a connection string, its password in the URL's userinfo.
+    Sentry.captureMessage(`connect failed postgres://app:${SECRET}-password@db.fixture.test:5432/harbor`)
+    // The SDK's own "internal exception" event, which it raises when its pipeline rejects: it skips the event
+    // processors and `beforeSend` (`_processEvent`, @sentry/core), and carries the scope's breadcrumbs and user.
+    Sentry.captureException(new Error(`fixture pipeline failure /en/x?${TICKET}`), { data: { __sentry__: true } })
     // Each sends the user and the scope's breadcrumbs (the navigation one above) by a path `beforeSend` never sees:
     // a feedback event, a log and a metric.
     Sentry.captureFeedback({ message: `stuck on /en/accept-invite?${TICKET}` })
@@ -149,6 +155,8 @@ describe('the server init keeps secrets in URLs out of what it sends to Sentry',
         expect(all).toContain('/en/accept-invite')
         expect(all).toContain('/fixture-bucket/docket.pdf')
         expect(all).toContain('/en/dockets')
+        expect(all).toContain('postgres://db.fixture.test:5432/harbor')
+        expect(all).toContain('fixture pipeline failure /en/x')
     })
 
     it('sends no secret from a query string, a fragment, or the user, in any item or envelope header', () => {

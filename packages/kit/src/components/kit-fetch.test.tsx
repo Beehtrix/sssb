@@ -224,6 +224,33 @@ describe('a gateway error, a timeout or a dropped connection (#989)', () => {
         expect((await done).status).toBe(200)
     })
 
+    // `Math.max(500, NaN)` is NaN, a timer of 0 ms: an attemptTimeoutMs that is no time would cut every attempt at once.
+    test.each([Number.NaN, -1, 0, Number.NEGATIVE_INFINITY])(
+        'refuses an attemptTimeoutMs of %s before it asks anything',
+        async (attemptTimeoutMs) => {
+            const fetchMock = answering(json(200, {}))
+            await expect(kitFetch('/api/items', undefined, { ...options, attemptTimeoutMs })).rejects.toThrow(
+                RangeError,
+            )
+            expect(fetchMock).not.toHaveBeenCalled()
+        },
+    )
+
+    // A write sent once has no attempt to cut, so the option is unused there and nothing to refuse.
+    test.each([Number.NaN, 0])(
+        'sends a write that is not repeatable whatever attemptTimeoutMs says (%s)',
+        async (attemptTimeoutMs) => {
+            const fetchMock = answering(json(200, {}))
+            const response = await kitFetch(
+                '/api/items',
+                { method: 'POST', body: '{}' },
+                { ...options, attemptTimeoutMs },
+            )
+            expect(response.status).toBe(200)
+            expect(fetchMock).toHaveBeenCalledTimes(1)
+        },
+    )
+
     test('by default an attempt is cut only past the 30 s a server function may run', async () => {
         vi.useFakeTimers()
         const { signals } = hanging()

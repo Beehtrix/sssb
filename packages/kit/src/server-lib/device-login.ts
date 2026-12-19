@@ -7,6 +7,7 @@ import {
     decideDeviceLogin as decideRow,
     findWaitingDeviceLogin,
     hitDeviceLoginRate,
+    hitDeviceLoginRateWithin,
     insertDeviceLogin,
     pollDeviceLoginRow,
 } from '../db/device-logins'
@@ -42,9 +43,11 @@ import {
  * for the page to find the code.
  *
  * RATE. By network: the CLI's IPv4 address, or its IPv6 /64, by `clientAddress`. A request's polls are held by its own
- * interval (`slow_down` past it); polls of codes that name no request, at 120 a minute per network in the tenant.
- * Requests: 30 asked for a minute per network (with a backstop of 300 waiting), and 120 a minute per IPv6 /48; a NAT's
- * or a /48's holders share those rates. No ceiling of waiting requests is shared across known networks. A request from an address the server cannot know
+ * interval (`slow_down` past it); polls of codes that name no request, at 120 a minute per IPv4 address or IPv6 /48 in
+ * the tenant. Requests: 30 a minute per network (with a backstop of 300 waiting), and 120 a minute per IPv6 /48 of the
+ * ones its networks let through; a NAT's or a /48's holders share those rates. Each count is a row of
+ * `device_login_rates` the tick's sweep deletes: the /48 is read before the /64 is counted, so a request the /48 is full
+ * for writes none for its /64, and one holder of a /48 adds about 122 rows a minute at most. No ceiling of waiting requests is shared across known networks. A request from an address the server cannot know
  * (`clientAddress` is `undefined` off `SssbApp`'s distribution) has no network: its polls are held by its interval,
  * and such requests share one ceiling, 1,000 waiting per tenant, which only they can fill, so run the device login
  * behind `SssbApp`'s distribution.
@@ -54,7 +57,7 @@ import {
 const LIFETIME_MS = 10 * 60 * 1_000
 /** How often a CLI may poll, at first, in seconds (RFC 8628's default). */
 const INTERVAL_SECONDS = 5
-/** Polls of codes that name no request, per network per minute in a tenant. */
+/** Polls of codes that name no request, per IPv4 address or IPv6 /48 per minute in a tenant. */
 const MISSES_PER_NETWORK_PER_MINUTE = 120
 /** Requests asked for per network (an IPv4 address, an IPv6 /64) per minute in a tenant. */
 const STARTS_PER_NETWORK_PER_MINUTE = 30
@@ -144,6 +147,14 @@ function deviceSiteKey(address: string | undefined): string | null {
     return parts === null || 'v4' in parts ? null : sha256(`48:${parts.v6}`)
 }
 
+/**
+ * The key misses are counted under: an IPv4 address, or an IPv6 address's /48. A live CLI misses only once its request
+ * has ended, so a site's holders sharing one count costs them nothing, and a holder of a /48 cannot add a row per /64.
+ */
+function deviceMissKey(address: string | undefined): string | null {
+    return deviceSiteKey(address) ?? deviceNetworkKey(address)
+}
+
 /** The tenant a request names, or the deployment's own when it names none and there is one. */
 async function tenantOf(slug: unknown): Promise<string | null> {
     if (slug !== undefined && slug !== null) {
@@ -209,22 +220,20 @@ export async function startDeviceLogin(input: {
     if (label === null) throw new DeviceLoginRefusedError('invalid-label')
     const tenantId = await tenantOf(input.tenant)
     if (tenantId === null) throw new DeviceLoginRefusedError('unknown-tenant')
+    // The /48 is read first, and a start it is full for writes nothing, so one holder rotating the /64s of a /48 adds at
+    // most about `STARTS_PER_SITE_PER_MINUTE` network rows a minute, not one per request. It counts only the starts the
+    // network let through, so one /64 uses at most its own 30 of it and never locks its neighbours out.
     const networkKey = deviceNetworkKey(input.address)
-    if (networkKey !== null) {
-        const within = await hitDeviceLoginRate(
-            db,
-            tenantId,
-            `start:${networkKey}`,
-            MINUTE_MS,
-            STARTS_PER_NETWORK_PER_MINUTE,
-        )
-        if (!within) throw new DeviceLoginRefusedError('too-many')
-    }
     const siteKey = deviceSiteKey(input.address)
-    if (siteKey !== null) {
-        const within = await hitDeviceLoginRate(db, tenantId, `start:${siteKey}`, MINUTE_MS, STARTS_PER_SITE_PER_MINUTE)
-        if (!within) throw new DeviceLoginRefusedError('too-many')
-    }
+    const within = await hitDeviceLoginRateWithin(
+        db,
+        tenantId,
+        networkKey === null ? null : `start:${networkKey}`,
+        STARTS_PER_NETWORK_PER_MINUTE,
+        siteKey === null ? null : { bucket: `start:${siteKey}`, max: STARTS_PER_SITE_PER_MINUTE },
+        MINUTE_MS,
+    )
+    if (!within) throw new DeviceLoginRefusedError('too-many')
     // A clash of codes (a user code another waiting request holds) makes new ones; three in a row is no clash.
     for (let attempt = 0; attempt < 3; attempt++) {
         const deviceCode = `sssb_dvc_${tenantId.replaceAll('-', '')}_${randomBytes(32).toString('hex')}`
@@ -352,6 +361,7 @@ export async function decideDeviceLogin(
  * A poll whose device code names no request: counted against the network's misses (only misses: a live request's
  * polls are held by its own interval, so a neighbour on the same network cannot use up a real CLI's polls), and
  * `slow_down` past 120 a minute, else `invalid_grant`. A code naming a tenant that does not exist is counted nowhere.
+ * The network is an IPv4 address or an IPv6 /48 (`deviceMissKey`), never a /64, so rotating /64s adds no rows.
  */
 async function missed(tenantId: string, network: string | null): Promise<DevicePollAnswer> {
     if (network === null) return { error: 'invalid_grant' }
@@ -388,7 +398,7 @@ export async function pollDeviceLogin(input: {
     const polled = await pollDeviceLoginRow(db, tenantId, sha256(input.deviceCode as string))
     switch (polled.state) {
         case 'unknown':
-            return missed(tenantId, deviceNetworkKey(input.address))
+            return missed(tenantId, deviceMissKey(input.address))
         case 'expired':
             return { error: 'expired_token' }
         case 'denied':

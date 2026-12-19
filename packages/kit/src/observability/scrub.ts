@@ -5,10 +5,13 @@
  * span, which `beforeSend` never sees: it drops the same headers from the span's `http.request.header.*` and
  * `http.response.header.*` attributes, every query string and fragment from its name, attributes and links, and the
  * user's email, IP and name. `scrubTelemetry` does the same to a log or a metric (`beforeSendLog`, `beforeSendMetric`).
- * Client hooks reach what none of those callbacks sees (`adapters/sentry/hooks.ts`): `scrubEvent` again for an event
- * of another type than an error (feedback); `scrubSession` drops a session's IP and the distinct id the SDK takes from
+ * Client hooks reach what none of those callbacks sees (`adapters/sentry/hooks.ts`): `scrubEvent` again for every event,
+ * which reaches one of another type than an error (feedback) and the SDK's internal exception event; `scrubSession` drops a session's IP and the distinct id the SDK takes from
  * the user's id, email or username; `scrubDsc` cuts the query off the trace context's `transaction`; and a root span's
  * live name is cut as it ends.
+ *
+ * A URL's user name and password (`scheme://user:password@host`) are removed wherever a query is cut, since a driver's
+ * error text carries a connection string with its password.
  *
  * Query strings and fragments are dropped WHOLE, never filtered by parameter name, for the reason headers are
  * allowlisted: a credential's parameter is not always one SSSB names. SSSB's own are the invite link's
@@ -87,31 +90,67 @@ const QUERY_KEY = /^(?:url\.query|url\.fragment|http\.query|http\.fragment|query
 const URL_KEY = /^(?:url\.full|http\.url|http\.target|url|from|to|filename|abs_path)$/
 // A path or URL inside any other text, up to its query or fragment and then the rest of that word: a span's name or
 // Next.js's `next.span_name` (`fetch GET https://bucket.test/k?X-Amz-Signature=s`), `sentry.segment.name`, `lcp.url`, a
-// logged message, an error's text. A `?` or `#` with no `/` before it is cut only where it opens a `name=` pair
-// (below), so `a ? b`, `C#` and `why?` are left as written. The cut
+// logged message, an error's text. A `?` or `#` with no `/` before it is cut only where an `=` follows it in the same
+// word (below), so `a ? b`, `C#` and `why?` are left as written. The cut
 // runs to the next whitespace, whatever is between: a query can hold a raw `"`, `<`, `>` or backtick (a non-browser
 // client sends them), so stopping at one would leave what follows it; what is lost is the rest of a JSON or markup
 // word around a URL. A query with raw whitespace in it keeps what follows the whitespace, and so does a path with
 // whitespace in its last segment (`/a b?t=…`). One pass over each word, so a long string costs time in its length.
 const WORD = /\S+/g
 
-/** A URL without its query string or fragment. */
-function withoutQuery(url: string): string {
-    return url.split(/[?#]/)[0]!
-}
-
-// A query with no path before it (`?t=…`, `invite?t=…`, a bare `search`): a `?` or `#` that opens `name=`.
-const BARE_QUERY = /[?#][^\s?#&=]+=/
+// A URL's user name and password (`postgres://app:<password>@db/app`, `https://u:p@h/`, `//u:p@h/`), any scheme: they
+// sit in the authority, from a `//` to the first `/`, `?` or `#` after it, so the cut runs to the LAST `@` there (a
+// password holding a raw `@` goes whole) and never past it. An `@` in a query or a path is no credential
+// (`https://h?email=ann@x.test` keeps its host), nor an empty user name (`webpack://@scope/…`, `//@ts-check`). A raw
+// `/`, `?` or `#` in a password is no valid URL (they are percent-encoded), and nothing can tell where such an authority
+// ends, so what follows one is kept. The class stops at `/`, `?`, `#` and whitespace, so each `//` is scanned at most
+// to the next of them: a long string costs time in its length.
+const USERINFO = /\/\/[^/?#\s]+@/g
+// What may precede a user name's `:` in one written with no `//` (`user:pass@host`): its own characters, never a quote,
+// a bracket or the `=` of `url=…`, so those are kept.
+const USER_CHAR = /[A-Za-z0-9._~%+-]/
 
 /**
- * Text with the query and fragment cut off every path or URL in it: each word, at its first `?` or `#` after a `/`, or
- * at one that opens a `name=` pair wherever it stands.
+ * A word without a user name and password written with no `//` before them: a connection string as a Redis or MySQL
+ * client takes it (`user:pass@proxy:8080`, `app:pass@tcp(db:3306)/app`), or `https:u:p@host`, which a URL parser reads
+ * as credentials. Only where the word, up to its first `/`, `?` or `#`, holds a `:` before its last `@`: an address
+ * (`ann@x.test`) has none, and `mailto:ann@x.test` is left as it is. From the user name's start (or the scheme's, for
+ * `https:u:p@`) to that `@`. Found with `search`, `indexOf` and `lastIndexOf`, and one walk back over the user name.
+ */
+function withoutBareUserinfo(word: string): string {
+    const end = word.search(/[/?#]/)
+    const head = end < 0 ? word : word.slice(0, end)
+    const at = head.lastIndexOf('@')
+    const colon = head.indexOf(':')
+    if (at < 0 || colon < 0 || colon > at) return word
+    let start = colon
+    while (start > 0 && USER_CHAR.test(word[start - 1]!)) start--
+    if (word.slice(start, colon).toLowerCase() === 'mailto') return word
+    return word.slice(0, start) + word.slice(at + 1)
+}
+
+function withoutUserinfo(text: string): string {
+    return text.includes('@') ? text.replace(USERINFO, '//').replace(WORD, withoutBareUserinfo) : text
+}
+
+/** A URL without its user name and password, query string or fragment. */
+function withoutQuery(url: string): string {
+    return withoutUserinfo(url).split(/[?#]/)[0]!
+}
+
+/**
+ * Text with the query and fragment cut off every path or URL in it, and a URL's user name and password removed: each
+ * word, at its first `?` or `#` after a `/`, or at its first `?` or `#` with an `=` after it in the word (a query with
+ * no path before it, `?t=…`, `invite?flag&t=…`, a bare `search`). Found with `indexOf` and `lastIndexOf`, never a
+ * pattern that rescans the word from each `?`.
  */
 export function withoutQueries(text: string): string {
-    return text.replace(WORD, (word) => {
+    return text.replace(WORD, (found) => {
+        const word = withoutUserinfo(found)
         const slash = word.indexOf('/')
         const afterSlash = slash < 0 ? -1 : word.slice(slash).search(/[?#]/)
-        const bare = word.search(BARE_QUERY)
+        const mark = word.search(/[?#]/)
+        const bare = mark >= 0 && word.lastIndexOf('=') > mark ? mark : -1
         const cuts = [afterSlash < 0 ? -1 : slash + afterSlash, bare].filter((at) => at >= 0)
         return cuts.length === 0 ? word : word.slice(0, Math.min(...cuts))
     })

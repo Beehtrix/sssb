@@ -27,8 +27,10 @@ import type { DbPort } from '../ports/db'
  * request transaction can sweep anything: this is the only caller. It records no audit row: a login that was never
  * used is not something a team did, and the approval that made it already has its row.
  *
- * The tenants go in a fresh random order each tick, one batch each, until the window closes or `maxItems` tenants had
- * their turn. A tenant whose batch fails is skipped with a warning, and the rest go on; a database that is unavailable,
+ * The tenants go in a fresh random order each tick, one batch each, and then a tenant whose batch came back full (a
+ * burst of rate windows from one holder rotating addresses, say) goes again, at the back of the line, until none is
+ * full, the window closes, or `maxItems` batches have started: a tick drains as much as its time allows, never one
+ * batch per tenant whatever the backlog. A tenant whose batch fails is skipped with a warning, and the rest go on; a database that is unavailable,
  * and the function refused to the server's role, stop the run instead, since every tenant would meet them. Neither fails
  * the tick, whose other work is done by then. A tick that left the sweep no time to reach any tenant says so in a
  * warning.
@@ -38,13 +40,13 @@ import type { DbPort } from '../ports/db'
 export interface LoginSweepResult {
     /** Rows deleted in this tick, every tenant's together, by table. */
     deleted: { cliLoginCodes: number; deviceLogins: number; deviceLoginRates: number }
-    /** Tenants that had their batch (whether or not it deleted anything). */
+    /** Tenants that had a batch (whether or not it deleted anything), each counted once. */
     tenantsRead: number
     /** Tenants whose batch failed (a warning each); their rows wait for a later tick. */
     tenantsFailed: number
     /**
-     * Whether dead rows may remain: a tenant's batch was full for some table, a batch failed, or the run stopped before
-     * every tenant had its turn. A later tick goes on.
+     * Whether dead rows may remain: a batch failed, or the run stopped before every tenant had its turn or before a
+     * tenant whose batch was full had its next. A later tick goes on.
      */
     more: boolean
     /** What stopped the run before every tenant had its turn, or null when each did. */
@@ -52,7 +54,7 @@ export interface LoginSweepResult {
 }
 
 export interface LoginSweepOptions {
-    /** The run's bound: `maxItems` tenants, and the instant after which no batch starts. */
+    /** The run's bound: `maxItems` batches, and the instant after which no batch starts. */
     budget?: DrainBudget
     /** The most rows of each table a batch deletes, 1 to 10,000; `LOGIN_SWEEP_BATCH` unless a test passes its own. */
     batch?: number
@@ -90,8 +92,12 @@ export async function runLoginSweep(
     }
     const raw = db.getDb()
     const tenants = await raw.selectFrom('tenants').select('id').execute()
-    for (const tenant of shuffled(tenants, budget, (row) => row.id)) {
-        if (result.tenantsRead >= budget.maxItems) {
+    // Every tenant's first batch, in a random order, then again each tenant whose batch came back full, at the end.
+    const queue = shuffled(tenants, budget, (row) => row.id).map((row) => ({ id: row.id, first: true }))
+    let batches = 0
+    for (let next = 0; next < queue.length; next++) {
+        const tenant = queue[next]!
+        if (batches >= budget.maxItems) {
             result.stoppedBy = 'items'
             break
         }
@@ -99,13 +105,16 @@ export async function runLoginSweep(
             result.stoppedBy = 'time'
             break
         }
-        result.tenantsRead += 1
+        batches += 1
+        if (tenant.first) result.tenantsRead += 1
         try {
             const swept = await family.sweepLogins(raw, tenant.id, batch)
             result.deleted.cliLoginCodes += swept.cliLoginCodes
             result.deleted.deviceLogins += swept.deviceLogins
             result.deleted.deviceLoginRates += swept.deviceLoginRates
-            if (Math.max(swept.cliLoginCodes, swept.deviceLogins, swept.deviceLoginRates) >= batch) result.more = true
+            if (Math.max(swept.cliLoginCodes, swept.deviceLogins, swept.deviceLoginRates) >= batch) {
+                queue.push({ id: tenant.id, first: false })
+            }
         } catch (error) {
             result.tenantsFailed += 1
             result.more = true

@@ -268,7 +268,10 @@ export const LOGIN_SWEEP_SLICE_MS = 2_000
 /**
  * The most rows of each login table (`cli_login_codes`, `device_logins`, `device_login_rates`) one batch deletes in one
  * tenant: `sssb_sweep_logins`'s limit (migration 0045, at most 10,000). A tenant's dead rows are a few minutes' worth of
- * logins and rate windows, far under it, so only a burst a network's caps let through takes more than one tick.
+ * logins and rate windows, far under it. A burst the caps let through (rate windows are a row per IPv4 address, and per
+ * IPv6 /64 a /48 lets through, about 120 a minute) can leave more: a tenant whose batch came back full gets further
+ * batches in the same tick, after every tenant's first, while the sweep's window, slice and bound allow, so a tick
+ * deletes as many as its time allows rather than one batch's worth.
  */
 export const LOGIN_SWEEP_BATCH = 1_000
 /**

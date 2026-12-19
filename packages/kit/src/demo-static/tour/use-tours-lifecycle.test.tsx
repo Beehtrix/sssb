@@ -1296,9 +1296,9 @@ describe('useTours, a press that reloads the page (safeinsights/sssb#567)', () =
             const settled = () => byTestId('tour-bar')?.getAttribute('data-step-settled') ?? null
             expect(settled()).toBeNull()
             expect(stepMisses()).toBe('0')
-            // The wait for an unload runs out with the page still here.
+            // The wait for a slow page runs out with the page still here.
             await act(async () => {
-                vi.advanceTimersByTime(16_000)
+                vi.advanceTimersByTime(46_000)
             })
             await until(() => settled() === '1')
             expect(stepMisses()).toBe('1')
@@ -1326,8 +1326,25 @@ describe('useTours, a press that reloads the page (safeinsights/sssb#567)', () =
     const settledOn = () => byTestId('tour-bar')?.getAttribute('data-step-settled') ?? null
     const runOut = () =>
         act(async () => {
-            vi.advanceTimersByTime(16_000)
+            vi.advanceTimersByTime(46_000)
         })
+
+    // A cold route on a loaded machine can take longer than the wait the bar gives a leaving page (`OWN_MOVE_UNLOAD_MS`):
+    // the step is not judged on the old page until the walk's own step timeout is nearly out (`tour-walk.ts`, 60 s).
+    it('waits longer than the bar does before it calls the press a miss, so a slow page is no miss (#1004)', async () => {
+        await stayAfterLink('linking')
+        await act(async () => {
+            vi.advanceTimersByTime(20_000)
+        })
+        await act(() => sleep(300))
+        // The bar is at rest, as it was before the verdict came in: the step is neither settled nor missed yet.
+        expect(byTestId('tour-bar')?.getAttribute('data-driving') ?? null).toBeNull()
+        expect(settledOn()).toBeNull()
+        expect(stepMisses()).toBe('0')
+        await runOut()
+        await until(() => settledOn() === '1')
+        expect(stepMisses()).toBe('1')
+    })
 
     it("asks for a lit step's light once its page stays, and settles the step on the light's verdict (#1004)", async () => {
         const mounted = await stayAfterLink('linking-lit')

@@ -148,6 +148,14 @@ export function resolveAssets(dir, name, appRoot, forbidden) {
             )
         }
         const stat = statSync(real)
+        // The root is copied as a directory's contents: a file there (or a link to one) would be copied onto the
+        // directory it is to fill, after the output had been emptied.
+        if (above.length === 0 && !stat.isDirectory()) {
+            throw new AssetLinkError(
+                `${label} is not a directory${isLink ? ` (it links to ${real})` : ''}: make it a directory ` +
+                    'of the files to publish, or remove it.',
+            )
+        }
         if (stat.isDirectory()) {
             const canonical = real
             if (above.includes(canonical)) {

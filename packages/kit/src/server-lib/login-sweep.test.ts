@@ -147,10 +147,29 @@ describe('the login sweep', () => {
         expect((await database.selectFrom('device_login_rates').select('bucket').execute()).length).toBe(1)
     })
 
-    it('deletes at most a batch of each table per tenant per run, says more remain, and the next run goes on', async () => {
+    // A burst can leave a tenant more dead rows than one batch: rate windows from a holder rotating addresses, say. A
+    // tenant whose batch came back full goes again, after every tenant has had its first, while the run's bound allows.
+    it('gives a tenant whose batch came back full further batches, after every other tenant had its first', async () => {
+        await codes('harbor', [60, 50, 40, 30, 20])
+        await codes('lakeside', [60])
+        const order: string[] = []
+        const sweep = family.sweepLogins.bind(family)
+        vi.spyOn(family, 'sweepLogins').mockImplementation(async (raw, tenantId, limit) => {
+            order.push(tenantId === tenants.harbor.tenantId ? 'harbor' : 'lakeside')
+            return sweep(raw, tenantId, limit)
+        })
+        const result = await runLoginSweep(db, { batch: 2 })
+        expect(result).toMatchObject({ deleted: { cliLoginCodes: 6 }, tenantsRead: 2, more: false, stoppedBy: null })
+        expect(order.slice(0, 2).sort()).toStrictEqual(['harbor', 'lakeside'])
+        expect(order.slice(2)).toStrictEqual(['harbor', 'harbor'])
+        expect(await codesLeft('harbor')).toBe(0)
+    })
+
+    it('counts every batch against its bound, says more remain when it stops, and the next run goes on', async () => {
         await codes('harbor', [60, 50, 40])
-        const first = await runLoginSweep(db, { batch: 2 })
-        expect(first).toMatchObject({ deleted: { cliLoginCodes: 2 }, more: true })
+        await codes('lakeside', [60])
+        const first = await runLoginSweep(db, { batch: 2, budget: { maxItems: 2, deadline: Number.POSITIVE_INFINITY } })
+        expect(first).toMatchObject({ deleted: { cliLoginCodes: 3 }, stoppedBy: 'items', more: true })
         expect(await codesLeft('harbor')).toBe(1)
         const second = await runLoginSweep(db, { batch: 2 })
         expect(second).toMatchObject({ deleted: { cliLoginCodes: 1 }, more: false })
@@ -164,7 +183,7 @@ describe('the login sweep', () => {
         expect(await codesLeft('harbor')).toBe(1)
     })
 
-    it('gives a batch to no more tenants than its bound, nor after its deadline', async () => {
+    it('starts no more batches than its bound, nor after its deadline', async () => {
         await codes('harbor', [60])
         await codes('lakeside', [60])
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})

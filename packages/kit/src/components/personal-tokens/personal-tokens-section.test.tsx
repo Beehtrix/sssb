@@ -4,6 +4,7 @@ import { act, type ComponentProps } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import enFramework from '../../i18n/messages/en.json'
+import esFramework from '../../i18n/messages/es.json'
 import type { PersonalTokenRow } from '../../db/personal-tokens'
 import { PersonalTokensSection } from './personal-tokens-section'
 
@@ -141,5 +142,29 @@ describe('PersonalTokensSection', () => {
         const screen = await mount([], { onMint: vi.fn(() => Promise.reject(new Error('boom'))) })
         await screen.fillAndCreate('x')
         expect(screen.get('personal-tokens-error')!.textContent).toContain('That did not work')
+    })
+})
+
+// Every reason a token can be revoked for (the CHECK's list, migrations 0039 and 0044), held to the type: a reason added
+// there and not here fails to typecheck, and one without a label in either catalog shows its raw key on the profile.
+const REVOKED_REASONS = {
+    owner: true,
+    standing: true,
+    'member-removed': true,
+    restore: true,
+    'second-factor': true,
+} as const satisfies Record<NonNullable<PersonalTokenRow['revokedReason']>, true>
+
+describe('the revoked reasons', () => {
+    it.each([
+        ['en', enFramework],
+        ['es', esFramework],
+    ])('each has a label in the %s catalog', (_locale, catalog) => {
+        const labels = (catalog as { personalTokens: { revokedReason: Record<string, unknown> } }).personalTokens
+            .revokedReason
+        for (const reason of Object.keys(REVOKED_REASONS)) {
+            expect(typeof labels[reason], reason).toBe('string')
+        }
+        expect(Object.keys(labels).sort()).toStrictEqual(Object.keys(REVOKED_REASONS).sort())
     })
 })
