@@ -48,7 +48,14 @@ export function UserMenu({
     const target = touchTarget(size ?? controls.size)
 
     return (
-        <Menu position="bottom-end" width={260} styles={{ item: target }}>
+        <Menu
+            position="bottom-end"
+            width={260}
+            styles={{ item: target }}
+            // No focus placeholder: Mantine puts a focusable `div` inside `role="menu"` otherwise, and a menu may hold only
+            // menu items (axe's aria-required-children, safeinsights/sssb#990).
+            withInitialFocusPlaceholder={false}
+        >
             <Menu.Target>
                 {/* The trigger shows only initials. They are a symbol, like a "B" on a Bold button, not a
                     label (WCAG 2.5.3's carve-out), so they are aria-hidden and a visually hidden line names
