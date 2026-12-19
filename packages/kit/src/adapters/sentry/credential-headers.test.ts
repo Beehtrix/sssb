@@ -36,6 +36,7 @@ interface InitOptions {
     dataCollection: unknown
     beforeSend(event: object): object
     beforeSendSpan(span: object): object
+    traceLifecycle?: string
 }
 
 const fromNextjs = createRequire(createRequire(import.meta.url).resolve('@sentry/nextjs'))
@@ -69,7 +70,7 @@ describe.each([
     })
 
     const client = () => ({
-        getOptions: () => ({ beforeSendSpan: options.beforeSendSpan }),
+        getOptions: () => ({ beforeSendSpan: options.beforeSendSpan, traceLifecycle: options.traceLifecycle }),
         getDataCollectionOptions: () => options.dataCollection,
         emit: () => {},
         getSdkMetadata: () => undefined,
@@ -95,7 +96,7 @@ describe.each([
         const sent = Object.fromEntries(
             Object.entries(core.captureSpan(span, client())).filter(([k]) => !k.startsWith('_')),
         )
-        const headerKeys = Object.keys(sent.attributes ?? {}).filter((key) => key.includes('.header.'))
+        const headerKeys = Object.keys(sent['attributes'] ?? {}).filter((key) => key.includes('.header.'))
         expect(headerKeys.sort()).toStrictEqual([
             `http.${lifecycle}.header.accept`,
             `http.${lifecycle}.header.user-agent`,

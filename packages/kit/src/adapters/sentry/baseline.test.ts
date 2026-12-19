@@ -47,13 +47,14 @@ describe.each([
         expect(options).not.toHaveProperty('sendDefaultPii')
     })
 
-    it('scrubs streamed spans: a beforeSendSpan not wrapped in withStaticSpan, under the default trace lifecycle', () => {
+    it('scrubs streamed spans: a beforeSendSpan not wrapped in withStaticSpan, with the trace lifecycle pinned to stream', () => {
         initSentry()
         const options = init.mock.calls[0]![0]
         expect(options.beforeSendSpan).toBeTypeOf('function')
-        // 11.x ignores an unwrapped callback under `traceLifecycle: 'static'`, and a wrapped one under the default
-        // `'stream'`, so either change would send spans unscrubbed (`processBeforeSend` and `captureSpan`, @sentry/core).
-        expect(options).not.toHaveProperty('traceLifecycle')
+        // 11.x ignores an unwrapped callback under `traceLifecycle: 'static'`, and a wrapped one under `'stream'`
+        // (`processBeforeSend` and `captureSpan`, @sentry/core). Left unset, the server and edge SDKs read the lifecycle
+        // from `SENTRY_TRACE_LIFECYCLE`, so an environment could turn the scrubber off: the option is set.
+        expect(options.traceLifecycle).toBe('stream')
         expect(options.beforeSendSpan).not.toHaveProperty('_static')
     })
 
