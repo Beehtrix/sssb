@@ -190,7 +190,7 @@ async function whyNotStored(
     if (erasing) return 'erasing'
     const approved = await trx
         .selectFrom('audit_events')
-        .select((eb) => eb.fn.countAll<string | number>().as('n'))
+        .select((eb) => eb.fn.countAll<string>().as('n'))
         .where('tenant_id', '=', tenantId)
         .where('org_id', '=', orgId)
         .where('actor_user_id', '=', userId)
