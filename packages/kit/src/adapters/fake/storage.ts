@@ -106,6 +106,8 @@ const UPLOAD_TARGET_TTL_SECONDS = 900
 
 /** A download link's default life: `getSignedDownloadUrl`'s `expiresInSeconds` default in the real adapter (S3's). */
 const DOWNLOAD_URL_DEFAULT_SECONDS = 900
+/** The longest a presigned GET lives on S3 (SigV4's 7 days), so the fake refuses what the real adapter would. */
+const DOWNLOAD_URL_MAX_SECONDS = 604_800
 
 /**
  * The key that signs download links: derived from the upload secret (the same per-checkout secret) under a label of
@@ -332,8 +334,14 @@ export const fakeStorage: StoragePort = {
         // Served by the simulated-mode-only /api/storage route, which takes no session: like an S3 presigned GET, the
         // link is the authority, so it carries its expiry and an HMAC over the key and that expiry
         // (`refuseUnsignedDownload` checks both). It is a path, so a link stored or sent is relative to the app.
-        if (!Number.isFinite(expiresInSeconds) || expiresInSeconds <= 0) {
-            throw new Error(`storage getSignedDownloadUrl: expiresInSeconds must be above 0, got ${expiresInSeconds}`)
+        if (
+            !Number.isFinite(expiresInSeconds) ||
+            expiresInSeconds <= 0 ||
+            expiresInSeconds > DOWNLOAD_URL_MAX_SECONDS
+        ) {
+            throw new Error(
+                `storage getSignedDownloadUrl: expiresInSeconds must be above 0 and at most ${DOWNLOAD_URL_MAX_SECONDS} (S3's 7 days), got ${expiresInSeconds}`,
+            )
         }
         const expires = Math.floor(Date.now() / 1000 + expiresInSeconds)
         const query = new URLSearchParams({ expires: String(expires), signature: signDownload(key, expires) })

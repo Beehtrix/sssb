@@ -635,11 +635,12 @@ describe('fake storage', () => {
             expect(refuseUnsignedDownload(get(`/api/storage/x?${query}`), KEY)?.status).toBe(403)
         })
 
-        test('refuses a lifetime that is not above zero', async () => {
+        test('refuses a lifetime that is not above zero, or past the 7 days S3 allows', async () => {
             const { fakeStorage } = await import('./storage')
-            for (const seconds of [0, -5, Number.NaN, Number.POSITIVE_INFINITY]) {
+            for (const seconds of [0, -5, Number.NaN, Number.POSITIVE_INFINITY, 604_801, 1e9]) {
                 await expect(fakeStorage.getSignedDownloadUrl(KEY, seconds)).rejects.toThrow(/expiresInSeconds/)
             }
+            await expect(fakeStorage.getSignedDownloadUrl(KEY, 604_800)).resolves.toContain('signature=')
         })
     })
 
