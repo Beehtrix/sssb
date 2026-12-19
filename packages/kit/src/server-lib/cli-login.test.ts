@@ -134,6 +134,24 @@ describe('the command-line login, end to end', () => {
         expect(audit[1]!.detail).toMatchObject({ via: 'cli-login' })
     })
 
+    test('the token carries whether the approving session had passed a second factor (safeinsights/sssb#985)', async () => {
+        const marks: boolean[] = []
+        for (const passed of [false, true]) {
+            h.user = passed ? { ...h.user!, sessionSecondFactor: { ageMinutes: 1 } } : h.user
+            const { code, verifier } = await approved()
+            const response = await trade({ code, codeVerifier: verifier, redirectUri: REDIRECT })
+            const { row } = (await response.json()) as { row: { id: string } }
+            const stored = await fakeDb
+                .getDb()
+                .selectFrom('personal_tokens')
+                .select('second_factor')
+                .where('id', '=', row.id)
+                .executeTakeFirstOrThrow()
+            marks.push(stored.second_factor)
+        }
+        expect(marks).toEqual([false, true])
+    })
+
     test('a code trades once', async () => {
         const { code, verifier } = await approved()
         expect((await trade({ code, codeVerifier: verifier, redirectUri: REDIRECT })).status).toBe(200)

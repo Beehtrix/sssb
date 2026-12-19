@@ -120,6 +120,7 @@ export const FRAMEWORK_PERSON_TABLES: readonly string[] = [
     'people_directory',
     'personal_tokens',
     'cli_login_codes',
+    'personal_token_restore_guard',
     'personal_data_replay_scans',
     'personal_data_replay_targets',
     'personal_data_requests',
