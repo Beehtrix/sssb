@@ -19,7 +19,7 @@ export interface LlmRequest {
     /**
      * The deadline for the whole call, in milliseconds: the adapter's retries, a stream's last chunk, and for a tool
      * loop every turn and every `execute` between them. Past it the call throws `LlmUnavailableError('timed-out')`.
-     * Defaults to 25 s (`LLM_DEFAULT_TIMEOUT_MS`), under the 30 s the app server's function has, so a route answers
+     * Defaults to 25 s (`LLM_DEFAULT_TIMEOUT_MS`), under the 30 s a request has (the server's default limit, and CloudFront's wait for its answer), so a route answers
      * instead of being killed. A job handler on the CodeBuild runner, where no person waits, passes a longer one; a
      * request, or a job the in-process runner runs, that passes more than its function's own limit gets the kill. Not
      * a positive number of milliseconds a timer can wait (at most 2^31 - 1): a `RangeError`.
@@ -80,7 +80,7 @@ export interface LlmToolLoopRequest {
     /**
      * The deadline for the whole call, in milliseconds: the adapter's retries, a stream's last chunk, and for a tool
      * loop every turn and every `execute` between them. Past it the call throws `LlmUnavailableError('timed-out')`.
-     * Defaults to 25 s (`LLM_DEFAULT_TIMEOUT_MS`), under the 30 s the app server's function has, so a route answers
+     * Defaults to 25 s (`LLM_DEFAULT_TIMEOUT_MS`), under the 30 s a request has (the server's default limit, and CloudFront's wait for its answer), so a route answers
      * instead of being killed. A job handler on the CodeBuild runner, where no person waits, passes a longer one; a
      * request, or a job the in-process runner runs, that passes more than its function's own limit gets the kill. Not
      * a positive number of milliseconds a timer can wait (at most 2^31 - 1): a `RangeError`.

@@ -19,7 +19,8 @@ export const IN_PROCESS_CLAIM = 'claimed by the in-process runner'
 /**
  * A job this runner claimed that is still `running` this long after its last status change was lost: the invocation
  * that ran it ended (the server's time limit, a crash) before the runner could record an outcome. Many times the
- * 30 seconds @sssb/cdk gives the server, so a job another invocation is still running is not taken for lost there.
+ * 30 seconds @sssb/cdk gives the server by default, and two minutes past the longest limit SSSB takes (180 seconds,
+ * ../../core/server-timeout.ts), so a job another invocation is still running is not taken for lost there.
  */
 export const IN_PROCESS_LOST_AFTER_MS = 5 * 60_000
 
@@ -43,7 +44,7 @@ export const IN_PROCESS_LOST_AFTER_MS = 5 * 60_000
  * claimed it (the invocation ended between the two, the runner failed to load, the request's `start` threw). A queued
  * job carries no claim, so age alone decides, and that is sound for this runner only: with `JOBS_RUNNER=in-process`
  * every job is this runner's, and `start` claims it in the invocation that committed it, within that invocation's
- * 30-second limit, so a job queued for minutes will never start. It is failed, never run: a handler is written to run
+ * time limit (30 seconds by default, 180 at most), so a job queued for minutes will never start. It is failed, never run: a handler is written to run
  * at most once, and the request or tick that submitted it may have reported it already. The CodeBuild runner's sweep
  * (./jobs.ts) judges a job by its build's state instead, not by age (a build may wait in CodeBuild's own queue), and the
  * simulated world has no sweep, its held jobs staying

@@ -31,7 +31,8 @@ import type { StoragePort, StoredObjectInfo, UploadTarget } from '../ports/stora
  * gives an object that stands. Confirms at the same instant can each keep an object of their own, and a later one may give
  * another of them, so a route records the first key it gets, under a unique constraint on the upload's id, and uses that.
  *
- * The copy is made inside the confirm's request, which a deployment cuts off at 30 seconds, so keep `maxBytes` to what
+ * The copy is made inside the confirm's request, which a deployment cuts off at 30 seconds (CloudFront's wait for the
+ * server's answer, whatever the server's own timeout), so keep `maxBytes` to what
  * the store copies well within that (the cutover row `machine-upload` has you confirm one at your ceiling).
  *
  * A staged object nobody confirmed is expired by the bucket's lifecycle rule (`SssbApp` sets it; a bucket of your own

@@ -3,6 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as cdk from 'aws-cdk-lib'
 import { TICK_ENV } from './assets/scheduled-tick/index.mjs'
+import { SERVER_TIMEOUT_DEFAULT_SECONDS, tickFunctionTimeoutSeconds } from './server-timeout.js'
 
 const { aws_cloudwatch, aws_events, aws_events_targets, aws_lambda } = cdk
 
@@ -65,12 +66,13 @@ function isSchedule(schedule) {
  *   schedule?: cdk.aws_events.Schedule | undefined,
  *   retries?: number | undefined,
  *   extraSchedules?: readonly cdk.aws_events.Schedule[] | undefined,
+ *   serverTimeoutSeconds?: number | undefined,
  *   logGroup?: cdk.aws_logs.ILogGroup | undefined,
  * }} options
  */
 export function addScheduledTick(
     scope,
-    { server, functionUrl, webhookSecret, every, schedule, retries, extraSchedules, logGroup },
+    { server, functionUrl, webhookSecret, every, schedule, retries, extraSchedules, serverTimeoutSeconds, logGroup },
 ) {
     if (every !== undefined && schedule !== undefined) {
         throw new Error('SssbApp: scheduledTick takes every or schedule, not both')
@@ -115,9 +117,11 @@ export function addScheduledTick(
         code: aws_lambda.Code.fromAsset(path.join(HERE, 'assets/scheduled-tick')),
         handler: 'index.handler',
         memorySize: 256,
-        // Two of the server's 30 seconds and the wait between them (`TICK_ATTEMPTS`, `MAX_RETRY_AFTER_SECONDS`), so a slow
-        // tick is cut short by the server's own timeout, never this one.
-        timeout: cdk.Duration.minutes(2),
+        // Two of the server's invocations and the wait between them (`TICK_ATTEMPTS`, `MAX_RETRY_AFTER_SECONDS`), so a
+        // slow tick is cut short by the server's own timeout, never this one: two minutes under a 30-second server.
+        timeout: cdk.Duration.seconds(
+            tickFunctionTimeoutSeconds(serverTimeoutSeconds ?? SERVER_TIMEOUT_DEFAULT_SECONDS),
+        ),
         ...(logGroup && { logGroup }),
         environment: {
             [TICK_ENV.serverFunctionName]: server.functionName,

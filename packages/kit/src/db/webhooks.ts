@@ -89,6 +89,17 @@ export interface DrainResult extends DrainLeft {
     dead: number
 }
 
+/** How `runDueDeliveries` claims a delivery, beyond its budget. */
+export interface DeliveryDrainOptions {
+    /**
+     * How much later than its backoff a claimed delivery is next due (safeinsights/sssb#951): the scheduled tick passes
+     * its server's limit less 30 seconds, since `now` is read once at the tick's start and a delivery claimed late in a
+     * longer tick would otherwise be due again, to a tick that overlaps it, while its POST is still under way. Absent,
+     * none: the Simulator's controls, its other caller, run under no server limit.
+     */
+    leaseExtraMs?: number
+}
+
 /**
  * Drains every retryable delivery (`pending`/`failed`) whose next_attempt_at is due at `now`, per
  * tenant, in three phases per delivery so a non-idempotent network POST is never held inside a DB
@@ -117,6 +128,7 @@ export async function runDueDeliveries(
     now: Date,
     dispatch: WebhookDispatch,
     budget?: DrainBudget,
+    options: DeliveryDrainOptions = {},
 ): Promise<DrainResult> {
     const limit = resolveDrainBudget(budget)
     const counts = { delivered: 0, failed: 0, dead: 0 }
@@ -145,7 +157,13 @@ export async function runDueDeliveries(
         (row) => row.id,
         async (row, tenantId) => {
             try {
-                const outcome = await deliverOne(db, now, { id: row.id, tenant_id: tenantId }, dispatch)
+                const outcome = await deliverOne(
+                    db,
+                    now,
+                    { id: row.id, tenant_id: tenantId },
+                    dispatch,
+                    Math.max(0, options.leaseExtraMs ?? 0),
+                )
                 if (outcome === 'delivered') counts.delivered += 1
                 else if (outcome === 'failed') counts.failed += 1
                 else if (outcome === 'dead') counts.dead += 1
@@ -177,6 +195,7 @@ async function deliverOne(
     now: Date,
     delivery: { id: string; tenant_id: string },
     dispatch: WebhookDispatch,
+    leaseExtraMs: number,
 ): Promise<'delivered' | 'failed' | 'dead' | 'skipped'> {
     // Phase 1: claim under the row lock.
     const claim = await db.withTenant(delivery.tenant_id, async (trx): Promise<Claim | 'skip' | 'dead'> => {
@@ -243,7 +262,7 @@ async function deliverOne(
             .set({
                 status: 'failed',
                 attempt_count: attempt,
-                next_attempt_at: new Date(now.getTime() + backoffDelayMs(attempt)),
+                next_attempt_at: new Date(now.getTime() + backoffDelayMs(attempt) + leaseExtraMs),
             })
             .where('id', '=', delivery.id)
             .execute()

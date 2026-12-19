@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto'
 import { authSettings } from '../adapters/auth-tenancy'
+import { deploymentServerTimeoutMs } from '../adapters/server-timeout'
 import type { Credential } from '../core/abilities'
+import { SERVER_TIMEOUT_DEFAULT_MS } from '../core/server-timeout'
 import {
     type InboundReceivedDetail,
     isSenderAuthenticated,
@@ -50,7 +52,7 @@ import { type InboundHandlerResult, inboundHandlers } from './handlers'
  *  - for an address with no handler, `unmatched`, recorded if the first delivery had not;
  *  - for an unclaimed row (the first delivery died, or lost its answer, after filing it), the run, claimed and made
  *    here, since no handler has been called;
- *  - for a run claimed under `INBOUND_RUN_IN_FLIGHT_MS` ago and not recorded, `InboundRunInFlightError`: it may be
+ *  - for a run claimed under `INBOUND_RUN_IN_FLIGHT_MS` ago (more under a longer server limit) and not recorded, `InboundRunInFlightError`: it may be
  *    running now, so the provider is to come back later;
  *  - for one claimed longer ago and never recorded, `failed` (`outcome-unknown`), for a person: the handler may have run.
  * A delivery with no `Message-Id` is filed, and its handler run, every time, as before.
@@ -182,12 +184,26 @@ const OUTCOME_UNKNOWN =
     'outcome unknown: its handler was called and no outcome was recorded; a redelivery did not run it again'
 
 /**
- * How long after a delivery claimed a handler's run another delivery takes it to be still running: past the 30 seconds
- * a server function has behind `SssbApp`, with room for the clocks of the server and the database to differ. A
- * handler that runs longer (on a host with no such limit) can be failed `outcome-unknown` by a redelivery while it
- * runs, and then record its own outcome over that, leaving both audit rows: keep handlers inside it.
+ * How long after a delivery claimed a handler's run another delivery takes it to be still running, under a server
+ * with `SssbApp`'s default limit of 30 seconds: two minutes, past the server's limit with 90 seconds' room for the
+ * clocks of the server and the database to differ. Under a longer limit it is that limit plus the same room
+ * (`inboundRunInFlightMs`, safeinsights/sssb#951). A handler that runs longer (on a host with no such limit) can be
+ * failed `outcome-unknown` by a redelivery while it runs, and then record its own outcome over that, leaving both audit
+ * rows: keep handlers inside it.
  */
 export const INBOUND_RUN_IN_FLIGHT_MS = 120_000
+
+/**
+ * How long a claimed run is taken to be still running under a server whose limit is `serverTimeoutMs`: two minutes
+ * (`INBOUND_RUN_IN_FLIGHT_MS`), or the limit plus 90 seconds when that is longer, so a run a longer limit lets go on is
+ * never taken for lost while its invocation can still be running it.
+ */
+export function inboundRunInFlightMs(serverTimeoutMs: number): number {
+    return Math.max(INBOUND_RUN_IN_FLIGHT_MS, serverTimeoutMs + INBOUND_CLOCK_ROOM_MS)
+}
+
+/** The room `inboundRunInFlightMs` leaves past the server's limit: what two minutes leaves past 30 seconds. */
+const INBOUND_CLOCK_ROOM_MS = INBOUND_RUN_IN_FLIGHT_MS - SERVER_TIMEOUT_DEFAULT_MS
 
 /**
  * Thrown by `intakeInboundEmail` for a delivery that finds another delivery of the same message running its handler
@@ -300,7 +316,9 @@ export async function intakeInboundEmail(db: DbPort, auth: AuthPort, input: Inta
     const heldElsewhere = async (row: FiledInboundEmail, handlerSlug: string): Promise<IntakeOutcome> => {
         if (row.status !== 'received') return redelivered(row, outcomeStatus(row.status))
         const startedAt = row.handlerStartedAt === null ? Number.NaN : Date.parse(row.handlerStartedAt)
-        if (Date.now() - startedAt < INBOUND_RUN_IN_FLIGHT_MS) throw new InboundRunInFlightError(row.id)
+        if (Date.now() - startedAt < inboundRunInFlightMs(deploymentServerTimeoutMs())) {
+            throw new InboundRunInFlightError(row.id)
+        }
         const marked = await setInboundStatusIfReceived(
             db,
             org.tenantId,
