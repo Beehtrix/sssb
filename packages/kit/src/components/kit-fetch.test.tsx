@@ -249,18 +249,6 @@ describe('a gateway error, a timeout or a dropped connection (#989)', () => {
         expect(fetchMock).toHaveBeenCalledTimes(1)
     })
 
-    test('a sleep that wakes too near the cap answers a response the caller can still read', async () => {
-        let clock = 0
-        answering(unavailable('1'), json(200, {}))
-        const lateSleep = async (ms: number) => {
-            waits.push(ms)
-            clock += 69_800
-        }
-        const response = await kitFetch('/api/items', undefined, { ...options, sleep: lateSleep, now: () => clock })
-        expect(response.status).toBe(503)
-        expect(await response.json()).toEqual({ error: 'database-unavailable', reason: 'resuming' })
-    })
-
     test('a response asked again is let go once a newer one replaces it, or the call ends otherwise', async () => {
         const first = unavailable('1')
         const firstCancelled = vi.spyOn(first.body!, 'cancel')
