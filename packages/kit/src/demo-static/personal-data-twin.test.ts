@@ -525,16 +525,15 @@ describe('a copy', () => {
     })
 
     it("holds exactly the server's columns in every section, and no other person's data (a payload, a subject id)", () => {
-        const full = {
+        const full: PersonalDataSources = {
             ...sources,
             notifications: [
                 {
                     id: 'n1',
                     recipientPersonId: 'team-member',
-                    tenantSlug: 'harbor',
                     orgSlug: 'depot',
                     kind: 'org.invited',
-                    payload: { email: 'invitee@example.test' },
+                    payload: { email: 'invitee@example.test', role: 'member', orgName: 'Depot' },
                     readAt: null,
                     createdAt: 'then',
                 },
@@ -568,7 +567,7 @@ describe('a copy', () => {
                     orgSlug: 'depot',
                 },
             ],
-        } as PersonalDataSources
+        }
         const files = Object.fromEntries(
             Object.entries(unzipSync(buildDemoArchive({ sources: full, locale: 'en', nowMs: NOW, t }))).map(
                 ([path, bytes]) => [path, strFromU8(bytes)],
