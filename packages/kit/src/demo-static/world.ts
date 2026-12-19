@@ -479,6 +479,40 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         setDirectory((rows) => recordDemoSighting(rows, person, activeOrgSlug, name, at))
     }, [person, activeOrgSlug, name, pendingSecondFactor])
 
+    // Twin of the audit trail's sign-in row (`sign-in.succeeded`, safeinsights/sssb#959): a session's first sight in a team
+    // it acts in, once per session per team. A new person signed in is a new session; the session is named by a random
+    // stand-in for the server's hash of its id.
+    const signInSession = useRef<{ personId: string; session: string; teams: Set<string> } | null>(null)
+    useEffect(() => {
+        if (!person) {
+            signInSession.current = null
+            return
+        }
+        if (pendingSecondFactor || !person.memberships.some((m) => m.orgSlug === activeOrgSlug)) return
+        if (signInSession.current?.personId !== person.id) {
+            const session = Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) =>
+                byte.toString(16).padStart(2, '0'),
+            ).join('')
+            signInSession.current = { personId: person.id, session, teams: new Set() }
+        }
+        const current = signInSession.current
+        if (current.teams.has(activeOrgSlug)) return
+        current.teams.add(activeOrgSlug)
+        appendAudit(
+            {
+                action: 'sign-in.succeeded',
+                subjectType: 'User',
+                subjectId: person.id,
+                actorUserId: person.id,
+                detail: { session: current.session },
+            },
+            person.tenantSlug,
+            activeOrgSlug,
+        )
+        // appendAudit only appends to the trail: a new one each render, which must not run this again.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [person, activeOrgSlug, pendingSecondFactor])
+
     function pushNotice(text: string) {
         const id = (noticeSeq.current += 1)
         setNotices((prev) => [...prev, { id, text }])
