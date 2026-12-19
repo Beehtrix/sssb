@@ -20,7 +20,8 @@ password.
   fake's store, so no row asks a code before one.
 - **A passed check refreshes the session**, as Clerk refreshes `fva`: a password writes a new `ff` claim on the fake's
   session cookie, which counts for the window and never as a second factor (`sf`, which a step-up reads, stays as it
-  was); a code taken by a removal or a renewal sets `sf` now.
+  was); a code taken by a removal or a renewal sets `sf` now, on the server and in the static demo's twin, whose
+  removal used to clear it.
 - **The window is 10 minutes, set by `SIMULATED_REVERIFICATION_MINUTES` on a simulated server.** A simulated-only
   switch rather than a parameter of `params.auth`: the deployment's window is the Clerk instance's setting, which SSSB
   never sets. The static demo keeps the default (`DEFAULT_REVERIFICATION_MINUTES`, `packages/kit/src/core/simulated-identity.ts`).
