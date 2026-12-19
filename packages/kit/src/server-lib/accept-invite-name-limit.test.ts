@@ -19,7 +19,7 @@ async function post(name: unknown): Promise<Response> {
 
 beforeEach(() => {
     h.acceptInvite.mockReset()
-    h.acceptInvite.mockResolvedValue({ id: 'fixture-person', tenantSlug: 'harbor' })
+    h.acceptInvite.mockResolvedValue({ status: 'complete', id: 'fixture-person', tenantSlug: 'harbor' })
 })
 
 describe('POST /api/auth/accept-invite: the name is held to the auth port limit', () => {
