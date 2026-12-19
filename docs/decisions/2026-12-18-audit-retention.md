@@ -39,7 +39,8 @@ never through an app role with DELETE on `audit_events`. These are the details d
 - **One batch per tenant per tick, last of the tick's work.** Each tenant, in a fresh random order, gets one transaction:
   at most 1,000 of its oldest rows past the cut-off (`AUDIT_RETENTION_BATCH`), found by a new index on
   `(tenant_id, at, id)`, then one INSERT of an `audit.purged` row for each org it purged. No batch starts after 25
-  seconds from the tick's start (`AUDIT_RETENTION_WINDOW_MS`), and at most 100 tenants have a turn
+  seconds from the tick's start under a 30-second server (`AUDIT_RETENTION_WINDOW_MS`, later by as much as a longer
+  limit exceeds it, as the tick's other windows), and at most 100 tenants have a turn
   (`maxAuditRetention`), both behind the tick's existing budget API; a tick that left the purge no time to reach any
   tenant says so in a warning. `FOR UPDATE SKIP LOCKED` keeps two overlapping ticks from waiting on each other or
   counting a row twice. A failed tenant is a warning and the rest go on; the purge never fails the tick, whose other
