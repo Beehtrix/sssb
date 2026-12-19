@@ -71,8 +71,10 @@ interface ScrubbableRequest {
 interface ScrubbableEvent {
     request?: ScrubbableRequest
     user?: { email?: string; ip_address?: string; username?: string }
-    breadcrumbs?: { data?: Record<string, unknown> }[]
+    breadcrumbs?: { message?: unknown; data?: Record<string, unknown> }[]
     transaction?: unknown
+    contexts?: { nextjs?: { request_path?: unknown } }
+    sdkProcessingMetadata?: { dynamicSamplingContext?: { transaction?: unknown } }
 }
 
 // The keys that hold a query string or a fragment on their own, on a span or in a breadcrumb's data: Sentry's
@@ -82,25 +84,26 @@ const QUERY_KEY = /^(?:url\.query|url\.fragment|http\.query|http\.fragment|query
 // The keys that always hold a URL, absolute or relative: a span's `url.full`, `http.url` and Next.js's raw
 // `http.target`, and a breadcrumb's `url` (fetch, XHR, Node HTTP) and `from`/`to` (navigation).
 const URL_KEY = /^(?:url\.full|http\.url|http\.target|url|from|to)$/
-// A value that is a URL wherever it sits (`sentry.request.url`, `lcp.url`, a key Sentry adds later): a scheme and
-// `//`, or a path from the root.
-const URL_VALUE = /^(?:[a-z][a-z0-9+.-]*:\/\/|\/)/i
+// A path or URL inside any other text, up to its query or fragment and then the rest of that word: a span's name or
+// Next.js's `next.span_name` (`fetch GET https://bucket.test/k?X-Amz-Signature=s`), `sentry.segment.name`, `lcp.url`, a
+// logged message. A word with no `/` before its `?` or `#` is left as written (`a ? b`, `C#`).
+const PATH_WITH_QUERY = /(\/[^\s?#]*)[?#]\S*/g
 
 /** A URL without its query string or fragment. */
 function withoutQuery(url: string): string {
     return url.split(/[?#]/)[0]!
 }
 
-/** A value with any URL in it cut at its query: the whole string under a URL key, else a string that is a URL. */
+/** Text with the query and fragment cut off every path or URL in it. */
+function withoutQueries(text: string): string {
+    return text.replace(PATH_WITH_QUERY, '$1')
+}
+
+/** A value with any URL in it cut at its query: the whole string under a URL key, else every path in it. */
 function scrubUrlValue(key: string, value: unknown): unknown {
     if (Array.isArray(value)) return value.map((item) => scrubUrlValue(key, item))
     if (typeof value !== 'string') return value
-    return URL_KEY.test(key) || URL_VALUE.test(value) ? withoutQuery(value) : value
-}
-
-/** A span's name or an event's transaction, with the query cut off any path in it (`GET /x?y`, never `C#`). */
-function scrubName(name: string): string {
-    return name.replace(/(\/[^\s?#]*)[?#]\S*/g, '$1')
+    return URL_KEY.test(key) ? withoutQuery(value) : withoutQueries(value)
 }
 
 /** Generic over the SDK's event type so Sentry's beforeSend signatures typecheck unchanged. */
@@ -122,11 +125,28 @@ export function scrubEvent<T extends object>(event: T): T {
         delete scrubbable.user.ip_address
         delete scrubbable.user.username
     }
-    if (typeof scrubbable.transaction === 'string') scrubbable.transaction = scrubName(scrubbable.transaction)
+    if (typeof scrubbable.transaction === 'string') scrubbable.transaction = withoutQueries(scrubbable.transaction)
     for (const breadcrumb of scrubbable.breadcrumbs ?? []) {
+        if (typeof breadcrumb.message === 'string') breadcrumb.message = withoutQueries(breadcrumb.message)
         if (breadcrumb.data) breadcrumb.data = scrubUrlData(breadcrumb.data)
     }
+    // `captureRequestError`'s context (`@sentry/nextjs`), the request's path with its query.
+    const nextjs = scrubbable.contexts?.nextjs
+    if (typeof nextjs?.request_path === 'string') nextjs.request_path = withoutQuery(nextjs.request_path)
+    // The trace context the event's envelope header is built from, after this runs (`createEventEnvelope`).
+    const dsc = scrubbable.sdkProcessingMetadata?.dynamicSamplingContext
+    if (dsc) scrubDsc(dsc)
     return event
+}
+
+/**
+ * The trace context (DSC) the SDK builds for a trace: its `transaction`, the root span's name, goes in every envelope's
+ * header and in the `baggage` header of every request the app makes, where neither `beforeSend` nor `beforeSendSpan`
+ * reaches it. It runs on the client's `createDsc` hook, which the SDK emits as it builds one, and changes it in place.
+ */
+export function scrubDsc(dsc: object): void {
+    const scrubbable = dsc as { transaction?: unknown }
+    if (typeof scrubbable.transaction === 'string') scrubbable.transaction = withoutQueries(scrubbable.transaction)
 }
 
 /** Attributes or breadcrumb data without the query keys, and with every URL cut at its query. */
@@ -155,7 +175,7 @@ const USER_ATTRIBUTES = ['user.email', 'user.ip_address', 'user.name']
 export function scrubSpan<T extends object>(span: T): T {
     const { attributes, name } = span as { attributes?: Record<string, unknown>; name?: unknown }
     const scrubbed: Record<string, unknown> = { ...(span as Record<string, unknown>) }
-    if (typeof name === 'string') scrubbed['name'] = scrubName(name)
+    if (typeof name === 'string') scrubbed['name'] = withoutQueries(name)
     if (attributes) {
         const kept = Object.entries(attributes).filter(([key]) => {
             const header = HEADER_ATTRIBUTE.exec(key)?.[1]

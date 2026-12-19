@@ -9,12 +9,16 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
  * against a local ingest server, and searches every envelope it sends for a secret carried in a URL
  * (safeinsights/sssb#1028). The request is an invitation link (`__clerk_ticket`, the invitee's credential) with a
  * fragment; the handler fetches an upstream with a query (a signed storage URL's shape), names a span the way Next.js
- * does with its raw `http.target`, raises an error after a navigation-shaped breadcrumb, and ends a session for a user
- * whose email the SDK makes the session's distinct id. The browser's fields (pageload and navigation URLs, fetch and XHR
+ * does with its raw `http.target`, and raises an error after a navigation-shaped breadcrumb. Outside the request, a
+ * fetch span shaped as Next.js names one (`fetch GET <url>`, also in `next.span_name`) is a segment of its own, so its
+ * name is the trace context's `transaction` in the envelope headers. Last, a user whose email the SDK makes the
+ * session's distinct id ends a session. The browser's fields (pageload and navigation URLs, fetch and XHR
  * breadcrumbs) have the same names and shapes; `scrub.test.ts` covers them.
  */
 const SECRET = 'fixture-url-secret'
 const TICKET = `__clerk_ticket=${SECRET}-ticket&cursor=${SECRET}-cursor`
+// Named here, far from any line an error is raised on: Sentry sends the source lines around a frame (`ContextLines`).
+const USER_IP = '192.0.2.7'
 
 const envelopes: string[] = []
 let ingest: http.Server
@@ -71,7 +75,19 @@ beforeAll(async () => {
             response.on('end', resolve)
         }),
     )
-    Sentry.setUser({ email: `${SECRET}@example.test`, username: `${SECRET}-username`, ip_address: '192.0.2.7' })
+    const signed = `http://127.0.0.1:${portOf(upstream)}/fixture-bucket/docket.pdf?X-Amz-Signature=${SECRET}-next`
+    await Sentry.startSpan(
+        {
+            name: `fetch GET ${signed}`,
+            forceTransaction: true,
+            attributes: { 'next.span_name': `fetch GET ${signed}` },
+        },
+        async () => {
+            await fetch(signed)
+            Sentry.captureException(new Error('fixture failure outside a request'))
+        },
+    )
+    Sentry.setUser({ email: `${SECRET}@example.test`, username: `${SECRET}-username`, ip_address: USER_IP })
     Sentry.startSession()
     Sentry.endSession()
     await Sentry.flush(5000)
@@ -106,11 +122,16 @@ describe('the server init keeps secrets in URLs out of what it sends to Sentry',
         expect(all).toContain('/en/dockets')
     })
 
-    it('sends no secret from a query string, a fragment, or the user', () => {
-        const sent = items()
-        for (const [type, payload] of sent) {
+    it('sends no secret from a query string, a fragment, or the user, in any item or envelope header', () => {
+        for (const [type, payload] of items()) {
             expect(payload, `a ${type} item`).not.toContain(SECRET)
-            expect(payload, `a ${type} item`).not.toContain('192.0.2.7')
+            expect(payload, `a ${type} item`).not.toContain(USER_IP)
         }
+        for (const envelope of envelopes) expect(envelope.split('\n')[0], 'an envelope header').not.toContain(SECRET)
+    })
+
+    it("carried the fetch segment's name into the envelope headers' trace context (the search there is not of nothing)", () => {
+        const headers = envelopes.map((envelope) => envelope.split('\n')[0]!)
+        expect(headers.some((header) => header.includes('"transaction":"fetch GET http://127.0.0.1'))).toBe(true)
     })
 })

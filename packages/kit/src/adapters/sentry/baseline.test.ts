@@ -62,14 +62,16 @@ describe.each([
         expect(options.beforeSendSpan).not.toHaveProperty('_static')
     })
 
-    it("scrubs session envelopes on the client's beforeSendSession hook, which neither callback reaches", () => {
+    it("scrubs sessions and the trace context on the client's hooks, which neither callback reaches", () => {
         initSentry()
-        expect(on).toHaveBeenCalledTimes(1)
-        const [hook, scrub] = on.mock.calls[0]! as [string, (session: object) => void]
-        expect(hook).toBe('beforeSendSession')
+        const hooks = new Map(on.mock.calls as [string, (value: object) => void][])
+        expect([...hooks.keys()].sort()).toStrictEqual(['beforeSendSession', 'createDsc'])
         const session = { sid: 's1', did: 'ada@example.test', ipAddress: '10.0.0.1', attrs: { release: 'r1' } }
-        scrub(session)
+        hooks.get('beforeSendSession')!(session)
         expect(session).toStrictEqual({ sid: 's1', attrs: { release: 'r1' } })
+        const dsc = { trace_id: 't1', transaction: 'fetch GET https://bucket.test/k?X-Amz-Signature=s' }
+        hooks.get('createDsc')!(dsc)
+        expect(dsc).toStrictEqual({ trace_id: 't1', transaction: 'fetch GET https://bucket.test/k' })
     })
 
     it('passes init a filter that keeps v10 defaults and drops ones v11 added', () => {

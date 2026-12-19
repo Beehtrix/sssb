@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { COLLECTED_HEADERS, scrubEvent, scrubSession, scrubSpan } from './scrub'
+import { COLLECTED_HEADERS, scrubDsc, scrubEvent, scrubSession, scrubSpan } from './scrub'
 
 // Every credential header an app's request can carry: SSSB's own, an app verifier's (`x-fixture-credential`), and a
 // provider's webhook signature (`x-fixture-signature`).
@@ -52,7 +52,14 @@ describe('scrubEvent', () => {
                     data: { url: 'http://127.0.0.1/up', 'url.query': '?X-Amz-Signature=s', 'url.fragment': '#f' },
                 },
                 { category: 'app', message: 'kept as written', data: { note: 'a ? b', link: 'https://h.test/p?k=v' } },
+                {
+                    category: 'console',
+                    message: 'redirect /en/x?state=s',
+                    data: { arguments: ['redirect', '/en/x?state=s'] },
+                },
             ],
+            contexts: { nextjs: { request_path: '/en/accept-invite?__clerk_ticket=t', router_kind: 'App Router' } },
+            sdkProcessingMetadata: { dynamicSamplingContext: { trace_id: 't1', transaction: 'GET /en/x?state=s' } },
         })
         expect(event.transaction).toBe('GET /en/accept-invite')
         expect(event.breadcrumbs).toStrictEqual([
@@ -61,7 +68,14 @@ describe('scrubEvent', () => {
             { category: 'navigation', data: { from: '/en/accept-invite', to: '/en/x' } },
             { category: 'http', data: { url: 'http://127.0.0.1/up' } },
             { category: 'app', message: 'kept as written', data: { note: 'a ? b', link: 'https://h.test/p' } },
+            { category: 'console', message: 'redirect /en/x', data: { arguments: ['redirect', '/en/x'] } },
         ])
+        expect(event.contexts).toStrictEqual({
+            nextjs: { request_path: '/en/accept-invite', router_kind: 'App Router' },
+        })
+        expect(event.sdkProcessingMetadata).toStrictEqual({
+            dynamicSamplingContext: { trace_id: 't1', transaction: 'GET /en/x' },
+        })
     })
 
     test('passes through events without request/user', () => {
@@ -122,6 +136,11 @@ describe('scrubSpan', () => {
                 'http.route': '/en/accept-invite',
                 'sentry.op': 'http.server',
                 'db.system': 'postgresql',
+                // Next.js names its fetch spans after the whole URL, and a segment's name lands on every span in it.
+                'next.span_name': 'fetch GET https://bucket.test/k.pdf?X-Amz-Signature=s',
+                'sentry.segment.name': 'fetch GET https://bucket.test/k.pdf?X-Amz-Signature=s',
+                // Text that holds no path keeps its `?` and `#`, a leading `/` or not.
+                'db.statement': "/* c */ SELECT * FROM t WHERE data ? 'k' -- #1",
             },
         })
         expect(span).toStrictEqual({
@@ -135,6 +154,9 @@ describe('scrubSpan', () => {
                 'http.route': '/en/accept-invite',
                 'sentry.op': 'http.server',
                 'db.system': 'postgresql',
+                'next.span_name': 'fetch GET https://bucket.test/k.pdf',
+                'sentry.segment.name': 'fetch GET https://bucket.test/k.pdf',
+                'db.statement': "/* c */ SELECT * FROM t WHERE data ? 'k' -- #1",
             },
         })
     })
@@ -154,6 +176,12 @@ describe('scrubSpan', () => {
     test('passes through a span without attributes', () => {
         expect(scrubSpan({ name: 'plain' })).toEqual({ name: 'plain' })
     })
+})
+
+test("scrubDsc cuts the query off the trace context's transaction, and leaves the rest", () => {
+    const dsc = { trace_id: 't1', sample_rate: '0.1', transaction: 'GET /en/accept-invite?__clerk_ticket=t' }
+    scrubDsc(dsc)
+    expect(dsc).toStrictEqual({ trace_id: 't1', sample_rate: '0.1', transaction: 'GET /en/accept-invite' })
 })
 
 describe('scrubSession', () => {
