@@ -7,6 +7,7 @@ import {
     readdirSync,
     readFileSync,
     realpathSync,
+    renameSync,
     rmSync,
     statSync,
     symlinkSync,
@@ -583,6 +584,27 @@ describe('sssb package-server and the links in public/ and .next/static', () => 
         refusal(app, 'public')
     })
 
+    it('refuses a build directory that is a link out of the app, and a link into the output it would empty', () => {
+        const { app, root } = appAndOutside()
+        expect(sssb(app, 'package-server').status).toBe(0)
+        const zip = path.join(app, '.next', 'sssb-server', 'server.zip')
+        const before = readFileSync(zip)
+
+        link(path.join(app, 'public', 'previous'), path.join(app, '.next', 'sssb-server', 'static'))
+        const emptied = sssb(app, 'package-server')
+        expect(emptied.status).toBe(1)
+        expect(emptied.stderr).toContain('inside the output directory')
+        expect(emptied.stderr).toContain('public/previous')
+        expect(readFileSync(zip).equals(before)).toBe(true)
+        rmSync(path.join(app, 'public', 'previous'))
+
+        // `.next` itself a link to somewhere else: what is under `.next/static` is not the app's.
+        const moved = path.join(root, 'moved-next')
+        renameSync(path.join(app, '.next'), moved)
+        link(path.join(app, '.next'), moved)
+        refusal(app, '.next/static')
+    })
+
     it('refuses a link to nothing and a link that loops, and keeps the last good output when it refuses', () => {
         const app = appWithBuild(HEALTHY_SERVER)
         expect(sssb(app, 'package-server').status).toBe(0)
@@ -594,6 +616,16 @@ describe('sssb package-server and the links in public/ and .next/static', () => 
         expect(dangling.status).toBe(1)
         expect(dangling.stderr).toContain('public/dangling.txt is a link to nothing')
         rmSync(path.join(app, 'public', 'dangling.txt'))
+
+        // `public` itself, a link to nothing, is no reason to publish no public files.
+        const publicDir = path.join(app, 'public')
+        renameSync(publicDir, path.join(app, 'public-moved'))
+        symlinkSync('nowhere', publicDir)
+        const rootDangling = sssb(app, 'package-server')
+        expect(rootDangling.status).toBe(1)
+        expect(rootDangling.stderr).toContain('public is a link to nothing')
+        rmSync(publicDir)
+        renameSync(path.join(app, 'public-moved'), publicDir)
 
         link(path.join(app, 'public', 'assets', 'loop'), path.join(app, 'public'))
         const looped = sssb(app, 'package-server')

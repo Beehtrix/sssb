@@ -18,7 +18,17 @@
 //
 // The same build makes the same bytes, under the same Node (whose zlib compresses). It fails when the unzipped server is over Lambda's 250 MB, which no deploy
 // would get past.
-import { chmodSync, existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+    chmodSync,
+    existsSync,
+    lstatSync,
+    mkdirSync,
+    readdirSync,
+    realpathSync,
+    rmSync,
+    statSync,
+    writeFileSync,
+} from 'node:fs'
 import path from 'node:path'
 import { takeAppDir, takeOption, UsageError } from '../app.js'
 import { AssetLinkError, copyAssets, resolveAssets } from '../server-package/assets.js'
@@ -60,6 +70,15 @@ function canonical(p) {
         at = path.dirname(at)
     }
     return path.join(realpathSync.native(at), ...rest)
+}
+
+/** @param {string} p */
+function isLink(p) {
+    try {
+        return lstatSync(p).isSymbolicLink()
+    } catch {
+        return false
+    }
 }
 
 /** The file that says a directory is one this command wrote, and may replace. */
@@ -112,8 +131,9 @@ export function packageServer(appDir, out) {
     const staticDir = path.join(appDir, '.next', 'static')
     if (!existsSync(staticDir)) throw new UsageError(`sssb package-server: no ${staticDir}: the build looks incomplete`)
     const publicDir = path.join(appDir, 'public')
-    // Decided before `out` is made: on a file system that ignores case, an `out` named `PUBLIC` would be it.
-    const hasPublic = existsSync(publicDir)
+    // Decided before `out` is made: on a file system that ignores case, an `out` named `PUBLIC` would be it. A link to
+    // nothing is there, and refused below.
+    const hasPublic = existsSync(publicDir) || isLink(publicDir)
 
     const refused = outProblem(appDir, out, [standalone, staticDir, publicDir])
     if (refused) throw new UsageError(`sssb package-server: --out ${out}: ${refused}`)
@@ -124,8 +144,9 @@ export function packageServer(appDir, out) {
     /** @type {import('../server-package/assets.js').Asset[]} */
     let publicFiles = []
     try {
-        staticFiles = resolveAssets(staticDir, '.next/static', appRoot)
-        if (hasPublic) publicFiles = resolveAssets(publicDir, 'public', appRoot)
+        const emptied = canonical(out)
+        staticFiles = resolveAssets(staticDir, '.next/static', appRoot, emptied)
+        if (hasPublic) publicFiles = resolveAssets(publicDir, 'public', appRoot, emptied)
     } catch (error) {
         if (error instanceof AssetLinkError) throw new UsageError(`sssb package-server: ${error.message}`)
         throw error

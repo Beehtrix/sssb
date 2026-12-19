@@ -22,6 +22,11 @@ Two findings of the whole-branch review of the int-p2-wave2 branch, fixed togeth
   artifact that differs from the tree the adopter saw, and the file a link names is the one that was meant to be
   there. In-tree links are copied as the file or directory they stand for, never kept as links: the zip and the
   bucket hold none (the 2026-12-18 decision), and the bundle's links would mean nothing to S3.
+- **The boundary is the app's directory, as the issue said, not the workspace.** A link in `public/` into a workspace
+  package (`../../../node_modules/<pkg>/dist`, which pnpm resolves into the root's `.pnpm` store) is refused where it
+  was followed before: such a file is the build machine's, not the app's, as the server tree's materialization argues
+  for the same reason. Inside the app, anything counts, and a link into the output directory is refused before the
+  directory is emptied.
 - **Not done:** an in-tree link to a `.env` file (or any file the app keeps secret) is still published, as is a
   `.env` placed in `public/` itself; `materialize` leaves dotenv files out of the server tree, the asset trees do not.
   Filed as its own issue.

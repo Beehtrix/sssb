@@ -32,16 +32,19 @@ function inside(real, root) {
  * @param {string} dir the directory to read (it may itself be a link)
  * @param {string} name what to call it in a message, relative to the app: `public`
  * @param {string} appRoot the app's directory, as a native real path
+ * @param {string} [forbidden] a directory (a native real path, or where one would be) nothing may stand for: the
+ * output, which the command empties before it copies
  * @returns {Asset[]}
  */
-export function resolveAssets(dir, name, appRoot) {
+export function resolveAssets(dir, name, appRoot, forbidden) {
     /** @type {Asset[]} */
     const found = []
     /** @param {string} at @param {string} rel @param {string} label @param {string[]} above real paths of the directories being read */
     const visit = (at, rel, label, above) => {
         const isLink = lstatSync(at).isSymbolicLink()
         let real = at
-        if (isLink) {
+        if (isLink || above.length === 0) {
+            // The root too, linked or not: a `.next` that is a link out of the app holds files that are not the app's.
             try {
                 real = realpathSync.native(at)
             } catch {
@@ -54,9 +57,15 @@ export function resolveAssets(dir, name, appRoot) {
                 )
             }
         }
+        if (forbidden !== undefined && inside(real, forbidden)) {
+            throw new AssetLinkError(
+                `${label} stands for ${real}, inside the output directory, which is emptied before anything is copied: ` +
+                    'remove it.',
+            )
+        }
         const stat = statSync(real)
         if (stat.isDirectory()) {
-            const canonical = isLink ? real : realpathSync.native(at)
+            const canonical = real
             if (above.includes(canonical)) {
                 throw new AssetLinkError(`${label} links back to a directory that holds it (${canonical}): remove it.`)
             }
