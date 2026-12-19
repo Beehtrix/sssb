@@ -97,7 +97,7 @@ export interface DbFamily {
      * Deletes, in one transaction, at most `limit` of the tenant's command-line login codes, device requests and device
      * rate windows that are past their use and its grace, the longest dead first, skipping rows another transaction
      * holds, and returns how many of each went (`LoginSweepCount`; safeinsights/sssb#1003). In Postgres it is the
-     * `SECURITY DEFINER` function `sssb_sweep_logins` (migration 0044), which only its owner may execute, so `db` is
+     * `SECURITY DEFINER` function `sssb_sweep_logins` (migration 0045), which only its owner may execute, so `db` is
      * the raw handle, the owner's connection, as for `purgeAuditEvents`.
      */
     sweepLogins(db: Kysely<DB>, tenantId: string, limit: number): Promise<LoginSweepCount>

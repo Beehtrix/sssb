@@ -69,7 +69,7 @@ const MIGRATIONS = [
     '0040_cli_login_codes',
     '0041_audit_sign_ins',
     '0043_device_logins',
-    '0044_login_sweep',
+    '0045_login_sweep',
 ]
 
 /** The Postgres family's own modules, relative to `packages/kit/src`, each with why it is the family's. */

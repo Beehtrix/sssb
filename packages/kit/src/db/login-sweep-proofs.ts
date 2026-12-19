@@ -6,7 +6,7 @@ import type { RlsProofContext, RlsProofSuite } from './rls-proofs'
 import { runWithTenant } from './with-tenant'
 
 /**
- * The login sweep (migration 0044, safeinsights/sssb#1003), on every engine and pass the proof suite runs on: pglite,
+ * The login sweep (migration 0045, safeinsights/sssb#1003), on every engine and pass the proof suite runs on: pglite,
  * `pg` and the Data API, as a superuser and as a non-superuser owner.
  *
  * - `sssb_sweep_logins` is `SECURITY DEFINER` with its `search_path` pinned; PUBLIC holds no EXECUTE on it, and neither

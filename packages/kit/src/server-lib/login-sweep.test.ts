@@ -12,7 +12,7 @@ import { makeTestTmpDir } from '../testing/tmp-dir'
 import { runLoginSweep } from './login-sweep'
 
 /**
- * The tick's login sweep (safeinsights/sssb#1003) over a database migrated to the framework's latest (migration 0044),
+ * The tick's login sweep (safeinsights/sssb#1003) over a database migrated to the framework's latest (migration 0045),
  * with two tenants of its own. What the function itself keeps to (the grace, the tenant, the limit, who may call it),
  * on every engine and pass, is ../db/login-sweep-proofs.ts's, and that it never waits on an erasure is proved on real
  * Postgres (../adapters/real/db.contract.test.ts); this is the run around it: every tenant, the bound per tick, and

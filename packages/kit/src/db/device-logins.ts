@@ -184,7 +184,7 @@ export async function decideDeviceLogin(
 
 /**
  * The longest rate window there may be: ten minutes (the service's are a minute). The scheduled tick's login sweep
- * deletes a window fifteen minutes after it began (`sssb_sweep_logins`, migration 0044, safeinsights/sssb#1003), so a
+ * deletes a window fifteen minutes after it began (`sssb_sweep_logins`, migration 0045, safeinsights/sssb#1003), so a
  * window this long has been closed five minutes by then, and a longer one could lose its count while it was still
  * counting: it is refused rather than swept early.
  */

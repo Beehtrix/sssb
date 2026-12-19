@@ -1681,7 +1681,7 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
     // (./audit-retention-proofs.ts).
     await auditRetentionProofs(context)
 
-    // ---- the login sweep: `sssb_sweep_logins` (0044, safeinsights/sssb#1003) ----
+    // ---- the login sweep: `sssb_sweep_logins` (0045, safeinsights/sssb#1003) ----
     //
     // How the command-line logins' dead rows leave their tables: a definer function only its owner may call, never
     // app_user, that keeps to the tenant named, the grace past an expiry and its limit, and the tick's run. In its own

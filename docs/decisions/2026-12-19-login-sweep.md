@@ -5,7 +5,7 @@
 Phase 2's untraded command-line login codes (`cli_login_codes`, 0040) stayed in their table after they expired until
 their person approved again or was erased, and phase 3's device requests and rate windows (`device_logins`,
 `device_login_rates`, 0043) were deleted only by a poll that saw the end. The scheduled tick now sweeps all three
-(migration 0044, `packages/kit/src/server-lib/login-sweep.ts`).
+(migration 0045, `packages/kit/src/server-lib/login-sweep.ts`).
 
 **An owner-only definer, not a grant.** `app_user` already has DELETE on the three tables, but the sweep must skip a row
 another transaction holds (an erasure deletes its person's codes and holds them until its pass commits; a sweep that

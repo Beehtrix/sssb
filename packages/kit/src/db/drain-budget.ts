@@ -255,7 +255,7 @@ export const PERSONAL_DATA_EXPORT_MIN_START_MS = PERSONAL_DATA_EXPORT_DEADLINE_M
 export const LOGIN_SWEEP_WINDOW_MS = 24_000
 /**
  * The most rows of each login table (`cli_login_codes`, `device_logins`, `device_login_rates`) one batch deletes in one
- * tenant: `sssb_sweep_logins`'s limit (migration 0044, at most 10,000). A tenant's dead rows are a few minutes' worth of
+ * tenant: `sssb_sweep_logins`'s limit (migration 0045, at most 10,000). A tenant's dead rows are a few minutes' worth of
  * logins and rate windows, far under it, so only a burst a network's caps let through takes more than one tick.
  */
 export const LOGIN_SWEEP_BATCH = 1_000

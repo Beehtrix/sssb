@@ -8,7 +8,7 @@
 
 **Action.** none
 
-**What changed.** Framework migration 0044 adds `sssb_sweep_logins`, a function only the server's own database
+**What changed.** Framework migration 0045 adds `sssb_sweep_logins`, a function only the server's own database
 connection may call (EXECUTE revoked from PUBLIC and `app_user`), and indexes on `cli_login_codes`, `device_logins`
 and `device_login_rates` for it. The scheduled tick calls it in each tenant after the personal-data work and before the
 audit purge, starting no tenant after 24 seconds of a 30-second server limit (later by as much as a longer limit

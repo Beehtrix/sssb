@@ -591,7 +591,7 @@ rate windows, names nobody: a person's lookups are counted under a hash of their
 
 ## Addendum (2026-12-19): the login sweep (safeinsights/sssb#1003)
 
-Migration 0044 adds `sssb_sweep_logins`, and the scheduled tick calls it in every tenant: a command-line login code or
+Migration 0045 adds `sssb_sweep_logins`, and the scheduled tick calls it in every tenant: a command-line login code or
 a device login request goes fifteen minutes after it expired, whether or not it was decided, and a device login rate
 window fifteen minutes after it began. So the two addenda above no longer hold that a row outlives its validity until
 its person approves again or is erased: where the tick runs, a row of either table names its person for its life, the

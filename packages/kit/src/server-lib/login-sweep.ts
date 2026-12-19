@@ -15,12 +15,12 @@ import type { DbPort } from '../ports/db'
  * personal-data work and before the audit purge, in its own window (`LOGIN_SWEEP_WINDOW_MS`, ../db/drain-budget.ts):
  * phase 2's untraded codes (`cli_login_codes`), phase 3's device requests nobody collected (`device_logins`) and its
  * closed rate windows (`device_login_rates`). A code or a request goes fifteen minutes after it expired, decided or
- * not, and a rate window fifteen minutes after it began: migration 0044 says why those are safe, and why a decided
+ * not, and a rate window fifteen minutes after it began: migration 0045 says why those are safe, and why a decided
  * request stays no longer than an undecided one. A code names its person, and an approved request does until it is
  * collected, so without the sweep a person's id stayed in a table for as long as the deployment ran.
  *
  * Each tenant's turn is one transaction over the raw handle, the database owner the server connects as. The family's
- * `sweepLogins` names the tenant and calls `sssb_sweep_logins` (migration 0044), which deletes at most
+ * `sweepLogins` names the tenant and calls `sssb_sweep_logins` (migration 0045), which deletes at most
  * `LOGIN_SWEEP_BATCH` rows of each table and skips any row another transaction holds, so the sweep never waits on an
  * erasure deleting its person's rows (a later tick takes what it skipped). `app_user` cannot call the function, so no
  * request transaction can sweep anything: this is the only caller. It records no audit row: a login that was never
