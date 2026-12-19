@@ -60,18 +60,23 @@ function newSession(): SimulatedSession {
  * seconds, the `sf` claim): the fake's twin of Clerk's `fva`, read back as `AuthUser.sessionSecondFactor`. A rewrite
  * for the same session carries it over (an org switch) or sets it to now (a step-up the session just passed,
  * `markSessionSecondFactorPassed` in ./auth.ts); a new sign-in writes it only when a second factor was passed then.
+ * `firstFactorAt` (the `ff` claim, epoch seconds) is when the session last proved the person's password, for the
+ * reverification window (`markSessionPasswordPassed` in ./auth.ts): the first factor's half of `fva`, which never counts
+ * as a second factor. A rewrite carries it over too.
  */
 export async function writeSession(
     personId: string,
     orgSlug: string,
     secondFactorAt?: number,
     session: SimulatedSession = newSession(),
+    firstFactorAt?: number,
 ): Promise<void> {
     const token = await new SignJWT({
         org: orgSlug,
         sid: session.id,
         sst: session.startedAt,
         ...(secondFactorAt === undefined ? {} : { sf: secondFactorAt }),
+        ...(firstFactorAt === undefined ? {} : { ff: firstFactorAt }),
     })
         .setProtectedHeader({ alg: 'HS256' })
         .setSubject(personId)

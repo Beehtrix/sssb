@@ -306,6 +306,7 @@ async function readSession(): Promise<{
     person: SeedPerson
     orgSlug: string
     secondFactorAt?: number
+    firstFactorAt?: number
     session?: SimulatedSession
 } | null> {
     const jar = await cookies()
@@ -321,6 +322,9 @@ async function readSession(): Promise<{
         // When this session passed a second factor (written by ./session.ts `writeSession`); anything else is none.
         const sf = payload['sf']
         const secondFactorAt = typeof sf === 'number' && Number.isInteger(sf) && sf > 0 ? sf : undefined
+        // When it last proved the person's password (`ff`, the reverification window's); anything else is none.
+        const ff = payload['ff']
+        const firstFactorAt = typeof ff === 'number' && Number.isInteger(ff) && ff > 0 ? ff : undefined
         // Which session (./session.ts `writeSession`); a cookie written before sessions had ids names none.
         const sid = payload['sid']
         const sst = payload['sst']
@@ -332,6 +336,7 @@ async function readSession(): Promise<{
             person,
             orgSlug,
             ...(secondFactorAt === undefined ? {} : { secondFactorAt }),
+            ...(firstFactorAt === undefined ? {} : { firstFactorAt }),
             ...(session === undefined ? {} : { session }),
         }
     } catch {
@@ -348,8 +353,35 @@ async function readSession(): Promise<{
 export async function markSessionSecondFactorPassed(personId: string): Promise<boolean> {
     const session = await readSession()
     if (!session || session.person.id !== personId) return false
-    await writeSession(personId, session.orgSlug, nowSeconds(), session.session)
+    await writeSession(personId, session.orgSlug, nowSeconds(), session.session, session.firstFactorAt)
     return true
+}
+
+/**
+ * Records that the session of `personId` proved the person's password just now (its `ff` claim): the reverification
+ * step's twin of Clerk updating the first factor's half of `fva` (`../../server-lib/simulated-second-factor.ts`, a
+ * set-up past the window). It is no second factor: `sf` is kept as it was. The same session, its person and org; nothing
+ * when the browser holds no session, or one of somebody else. INTERNAL, as the session module is.
+ */
+export async function markSessionPasswordPassed(personId: string): Promise<boolean> {
+    const session = await readSession()
+    if (!session || session.person.id !== personId) return false
+    await writeSession(personId, session.orgSlug, session.secondFactorAt, session.session, nowSeconds())
+    return true
+}
+
+/**
+ * When the session of `personId` last proved it was the person, in epoch milliseconds: the latest of its sign-in
+ * (`sst`), a password (`ff`) and a second factor (`sf`); undefined when the browser holds no such session, or one that
+ * names none of them. What the reverification window is measured from (`../../core/simulated-identity.ts`).
+ */
+export async function sessionLastCheckMs(personId: string): Promise<number | undefined> {
+    const session = await readSession()
+    if (!session || session.person.id !== personId) return undefined
+    const checks = [session.session?.startedAt, session.firstFactorAt, session.secondFactorAt].filter(
+        (at): at is number => at !== undefined,
+    )
+    return checks.length === 0 ? undefined : Math.max(...checks) * 1000
 }
 
 /** How a simulated sign-in ended (`devSignIn`). */
@@ -670,7 +702,7 @@ export const fakeAuth: AuthPort = {
             throw new ForbiddenError(`no membership in org: ${orgSlug}`)
         }
         // The same session in another org: what it has passed, it keeps.
-        await writeSession(session.person.id, orgSlug, session.secondFactorAt, session.session)
+        await writeSession(session.person.id, orgSlug, session.secondFactorAt, session.session, session.firstFactorAt)
         updatePersonState(`person:${session.person.id}`, { activeOrgSlug: orgSlug })
     },
 

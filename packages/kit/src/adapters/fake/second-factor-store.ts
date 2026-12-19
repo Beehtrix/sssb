@@ -14,6 +14,7 @@ import type { SecondFactorProof } from '../../ports/second-factor'
 import { writeJsonAtomic } from './atomic-write'
 import { dataDir } from './data-dir'
 
+import { DEFAULT_REVERIFICATION_MINUTES, LOCKOUT_MS, MAX_FAILED_ATTEMPTS } from '../../core/simulated-identity'
 /**
  * The fake identity provider's second factors: what a simulated world's people have set up, kept in
  * `<data dir>/auth/second-factor.json` beside the invitations and the dynamic people (./auth.ts), as the same
@@ -44,11 +45,18 @@ interface StoredSecondFactor {
     lockedUntil?: number
 }
 
-/** How many wrong codes in a row a person may give before they are locked out. */
-export const MAX_FAILED_ATTEMPTS = 5
+// The lockout (how many wrong codes in a row, and for how long) is shared with the static demo's twin.
+export { LOCKOUT_MS, MAX_FAILED_ATTEMPTS }
 
-/** How long a lockout lasts, in milliseconds. */
-export const LOCKOUT_MS = 5 * 60_000
+/**
+ * The reverification window of this simulated world, in minutes: `SIMULATED_REVERIFICATION_MINUTES` when it is a number
+ * above zero, else `DEFAULT_REVERIFICATION_MINUTES` (10, Clerk's default). Read on each call, so a test or a dev server
+ * started with another sees it.
+ */
+export function reverificationWindowMinutes(): number {
+    const configured = Number(process.env['SIMULATED_REVERIFICATION_MINUTES'])
+    return Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_REVERIFICATION_MINUTES
+}
 
 function secondFactorFile(): string {
     return path.join(dataDir('auth'), 'second-factor.json')
