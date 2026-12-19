@@ -23,9 +23,10 @@ it never filters `http.target`. `scrubEvent` already cut the query off `request.
   `http.url`, `http.target`, `url`, `from`, `to`, `filename`, `abs_path`) the whole value is cut at `?` or `#`;
   anywhere else the query is cut off every path or URL in the text, to the next whitespace (a query can hold a raw
   `"` or backtick, so stopping there would leave the rest); the query keys (`url.query`, `http.query`, `query.<key>`
-  and their fragments) are dropped. What is lost is the rest of a JSON or markup word that holds a URL, and the query
-  of a URL with no `/` before it (`host?q`), or with whitespace in its last segment (`/a b?q`), which no SDK producer
-  writes. The cut is one pass over each word, so a long string costs time in its length: a regex that rescanned from
+  and their fragments) are dropped. A `?` or `#` with no `/` before it is cut where it opens a `name=` pair (`?t=…`,
+  `invite?t=…`), so a bare query string under any key goes too, while `a ? b` and `C#` stay. What is lost is the rest of
+  a JSON or markup word that holds a URL. What stays: a percent-encoded query (`%3Ft%3D…`), a query with no `name=`
+  (`host?secret`), and one after whitespace in a URL's last segment (`/a b?q`), which no SDK producer writes. The cut is one pass over each word, so a long string costs time in its length: a regex that rescanned from
   each `/` took a second of a browser's main thread on 400 KB of base64, and ten seconds in Node on 1 MB, on every
   string of every event. What the walk cannot read
   (deeper than it goes, or not plain data, which the SDK's normalizing leaves none of) is replaced, never passed.

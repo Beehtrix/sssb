@@ -275,11 +275,17 @@ describe('withoutQueries', () => {
         expect(withoutQueries('GET /a?b=1#c then x?y and /p#h and a?b/c?d')).toBe('GET /a then x?y and /p and a?b/c')
     })
 
+    test('cuts a query with no path before it, and leaves text that only holds a ? or #', () => {
+        expect(withoutQueries('?__clerk_ticket=t invite?state=s #access_token=t')).toBe(' invite ')
+        expect(withoutQueries('why? a ? b C# #1 x?y q=1')).toBe('why? a ? b C# #1 x?y q=1')
+    })
+
     // It runs on every string Sentry is sent, so a long one must cost time in its length, never its square.
     test('takes linear time on a long word of slashes with no query', () => {
-        const hostile = '/'.repeat(512 * 1024)
         const started = performance.now()
-        expect(withoutQueries(hostile)).toBe(hostile)
+        for (const hostile of ['/'.repeat(512 * 1024), `?${'a'.repeat(1024)}`.repeat(512)]) {
+            expect(withoutQueries(hostile)).toBe(hostile)
+        }
         expect(performance.now() - started).toBeLessThan(1000)
     })
 })

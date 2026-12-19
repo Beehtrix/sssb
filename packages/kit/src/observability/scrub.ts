@@ -87,7 +87,8 @@ const QUERY_KEY = /^(?:url\.query|url\.fragment|http\.query|http\.fragment|query
 const URL_KEY = /^(?:url\.full|http\.url|http\.target|url|from|to|filename|abs_path)$/
 // A path or URL inside any other text, up to its query or fragment and then the rest of that word: a span's name or
 // Next.js's `next.span_name` (`fetch GET https://bucket.test/k?X-Amz-Signature=s`), `sentry.segment.name`, `lcp.url`, a
-// logged message, an error's text. A word with no `/` before its `?` or `#` is left as written (`a ? b`, `C#`). The cut
+// logged message, an error's text. A `?` or `#` with no `/` before it is cut only where it opens a `name=` pair
+// (below), so `a ? b`, `C#` and `why?` are left as written. The cut
 // runs to the next whitespace, whatever is between: a query can hold a raw `"`, `<`, `>` or backtick (a non-browser
 // client sends them), so stopping at one would leave what follows it; what is lost is the rest of a JSON or markup
 // word around a URL. A query with raw whitespace in it keeps what follows the whitespace, and so does a path with
@@ -99,13 +100,20 @@ function withoutQuery(url: string): string {
     return url.split(/[?#]/)[0]!
 }
 
-/** Text with the query and fragment cut off every path or URL in it: each word, at its first `?` or `#` after a `/`. */
+// A query with no path before it (`?t=…`, `invite?t=…`, a bare `search`): a `?` or `#` that opens `name=`.
+const BARE_QUERY = /[?#][^\s?#&=]+=/
+
+/**
+ * Text with the query and fragment cut off every path or URL in it: each word, at its first `?` or `#` after a `/`, or
+ * at one that opens a `name=` pair wherever it stands.
+ */
 export function withoutQueries(text: string): string {
     return text.replace(WORD, (word) => {
         const slash = word.indexOf('/')
-        if (slash < 0) return word
-        const cut = word.slice(slash).search(/[?#]/)
-        return cut < 0 ? word : word.slice(0, slash + cut)
+        const afterSlash = slash < 0 ? -1 : word.slice(slash).search(/[?#]/)
+        const bare = word.search(BARE_QUERY)
+        const cuts = [afterSlash < 0 ? -1 : slash + afterSlash, bare].filter((at) => at >= 0)
+        return cuts.length === 0 ? word : word.slice(0, Math.min(...cuts))
     })
 }
 
