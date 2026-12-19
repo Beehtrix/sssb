@@ -1,5 +1,6 @@
 ---
 '@sssb/kit': patch
+'@sssb/create': patch
 ---
 
 ### The simulated world ages audit rows out by the period your server seam declares

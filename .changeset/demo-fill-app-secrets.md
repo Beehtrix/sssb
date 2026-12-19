@@ -2,7 +2,7 @@
 '@sssb/kit': minor
 ---
 
-### The demo fill takes an app's own secrets, saves them, and plays the product that keeps them
+### A new `simulated-only` check, and the demo fill takes an app's own secrets and plays the product that keeps them
 
 **Kind.** seam
 
@@ -32,7 +32,13 @@
   own, as the locale layout loads `SimulatorHost`.
 - **To fill a secret of your own:**
     1. Define its kind: `defineDemoFillKinds({ 'app:<name>': { keeper: 'password-manager', entry, save } })`.
-    2. Pass the kinds from your simulator glue: `<SimulatorHost demoFill={kinds}>`.
+    2. Pass the kinds to the Simulator from a client glue of your own, since the generated app has none: a
+       `'use client'` module (`src/app/[locale]/simulator-glue.tsx`, say) that imports the kinds and `SimulatorHost`
+       and renders `<SimulatorHost locale={locale} nonce={nonce} demoFill={kinds}>`. The locale layout's
+       `SimulatorChrome` then loads that glue with `import()` behind `isSimulated`, where it loads `SimulatorHost`
+       now. Never pass `demoFill` from the layout itself: the kinds hold functions, which cannot cross from a server
+       layout to the client host, and a static import of their module there fails `simulated-only`. A kind's `entry`
+       on the server asks a route of your own under `src/app/api/simulator/`, which opens with the simulated-mode 404.
     3. Pass them from your static demo too: `<DemoShell demoFill={kinds}>`.
     4. Render `<DemoFill secret={{ kind: 'app:<name>' }} onFill={…} />` beside the field.
     5. Render `<DemoFill secret={{ kind: 'app:<name>' }} offerToSave={value} />` where the person is given a new one.
