@@ -437,7 +437,7 @@ describe('a copy', () => {
                 expiresAt: null,
                 lastUsedAt: null,
                 revokedAt: 'revoked',
-                revokedReason: 'owner',
+                revokedReason: 'owner' as const,
             },
             {
                 id: 'token-2',
