@@ -1,0 +1,26 @@
+// @ts-check
+// Where Next put an app's standalone server. In a monorepo Next nests the standalone output under the app's path
+// relative to the inferred workspace root, so the server is at `.next/standalone/<…>/apps/<app>/server.js`, not at the
+// top, and static assets must sit beside THAT file. The exact prefix depends on where Next infers the root, so it is
+// discovered rather than assumed.
+import { readdirSync } from 'node:fs'
+import path from 'node:path'
+
+/**
+ * The single server.js Next emitted, wherever it nested it, or null.
+ * @param {string} dir the app's `.next/standalone`
+ * @returns {string | null}
+ */
+export function findServer(dir) {
+    const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))
+    for (const entry of entries) {
+        if (entry.isFile() && entry.name === 'server.js') return path.join(dir, entry.name)
+    }
+    for (const entry of entries) {
+        if (entry.isDirectory() && entry.name !== 'node_modules' && entry.name !== '.next') {
+            const found = findServer(path.join(dir, entry.name))
+            if (found) return found
+        }
+    }
+    return null
+}

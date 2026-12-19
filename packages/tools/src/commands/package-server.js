@@ -1,0 +1,118 @@
+// @ts-check
+// `sssb package-server [--app <dir>] [--out <dir>]`: the server's deployable artifact, from the app's `next build`
+// (`output: 'standalone'`). SSSB builds the artifact and `sssb check-server` checks it; uploading it and deploying it
+// stay the adopter's pipeline (ADR-0001, addendum 2026-12-18). It writes, under `--out` (`.next/sssb-server` by
+// default, which the next `next build` clears with the rest of `.next`):
+//
+// - `server/`: the standalone tree with no links in it (../server-package/materialize.js says why pnpm's links cannot
+//   simply be followed), the app's `.next/static` and `public/` beside its server.js, as Next serves them, and a
+//   `run.sh` at its root that starts that server.js, for the Lambda Web Adapter. It sets no HOSTNAME or PORT: the
+//   function's environment does (`SssbApp`).
+// - `server.zip`: `server/`, zipped the same way every time (../server-package/zip.js), for `update-function-code`, or
+//   for `SssbApp`'s `serverCode` as `aws_lambda.Code.fromAsset('<out>/server.zip')`, which uploads it as it is.
+// - `static/`: what the assets bucket serves, at its keys: `_next/static/…` from `.next/static`, and `public/`'s files
+//   at the top (`/assets/*` is served from the bucket). `serverCode.staticAssets` takes it as
+//   `aws_s3_deployment.Source.asset('<out>/static')`.
+//
+// The same build makes the same bytes. It fails when the unzipped server is over Lambda's 250 MB, which no deploy
+// would get past.
+import { chmodSync, cpSync, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import { takeAppDir, takeOption, UsageError } from '../app.js'
+import { materialize, MaterializeError } from '../server-package/materialize.js'
+import { findServer } from '../server-package/standalone.js'
+import { filesUnder, writeZip } from '../server-package/zip.js'
+
+/** Lambda's limit on a function's unzipped code, its layers included (Lambda's quotas: 250 MB). */
+export const LAMBDA_UNZIPPED_LIMIT = 250 * 1024 * 1024
+
+/** The output directory, relative to the app, when `--out` is not given. */
+export const DEFAULT_OUT = path.join('.next', 'sssb-server')
+
+/**
+ * The run.sh the Web Adapter starts, for a server.js at `serverPath` (relative to the bundle's root, `/` separators).
+ * @param {string} serverPath
+ */
+export function runScript(serverPath) {
+    return [
+        '#!/bin/bash',
+        '# Written by `sssb package-server`: starts the standalone server for the Lambda Web Adapter.',
+        "# HOSTNAME and PORT come from the function's environment (SssbApp sets them): never set them here.",
+        `exec node ${JSON.stringify(serverPath)}`,
+        '',
+    ].join('\n')
+}
+
+/**
+ * Packages the app at `appDir` into `out`.
+ * @param {string} appDir
+ * @param {string} out
+ */
+export function packageServer(appDir, out) {
+    const standalone = path.join(appDir, '.next', 'standalone')
+    if (!existsSync(standalone)) {
+        throw new UsageError(
+            `sssb package-server: no standalone build at ${standalone}. Run the app's \`next build\` first ` +
+                "(its next.config sets `output: 'standalone'`).",
+        )
+    }
+    const server = findServer(standalone)
+    if (!server)
+        throw new UsageError(`sssb package-server: no server.js under ${standalone}: the build looks incomplete`)
+    const serverRel = path.relative(standalone, path.dirname(server))
+    const staticDir = path.join(appDir, '.next', 'static')
+    if (!existsSync(staticDir)) throw new UsageError(`sssb package-server: no ${staticDir}: the build looks incomplete`)
+    const publicDir = path.join(appDir, 'public')
+
+    rmSync(out, { recursive: true, force: true })
+    mkdirSync(out, { recursive: true })
+    const bundle = path.join(out, 'server')
+    try {
+        materialize(standalone, bundle)
+    } catch (error) {
+        if (error instanceof MaterializeError) throw new UsageError(`sssb package-server: ${error.message}`)
+        throw error
+    }
+    const beside = path.join(bundle, serverRel)
+    cpSync(staticDir, path.join(beside, '.next', 'static'), { recursive: true, dereference: true })
+    if (existsSync(publicDir)) cpSync(publicDir, path.join(beside, 'public'), { recursive: true, dereference: true })
+    const run = path.join(bundle, 'run.sh')
+    writeFileSync(run, runScript([...serverRel.split(path.sep).filter(Boolean), 'server.js'].join('/')))
+    chmodSync(run, 0o755)
+
+    const assets = path.join(out, 'static')
+    cpSync(staticDir, path.join(assets, '_next', 'static'), { recursive: true, dereference: true })
+    if (existsSync(publicDir)) cpSync(publicDir, assets, { recursive: true, dereference: true })
+
+    const zipFile = path.join(out, 'server.zip')
+    const { entries, bytes } = writeZip(bundle, zipFile)
+    const unzipped = filesUnder(bundle).reduce((sum, file) => sum + statSync(path.join(bundle, file)).size, 0)
+    return { bundle, zipFile, assets, entries, bytes, unzipped }
+}
+
+/** @param {number} bytes */
+const mb = (bytes) => `${(bytes / 1024 / 1024).toFixed(1)} MB`
+
+/** @param {string[]} args */
+export async function run(args) {
+    const appDir = takeAppDir(args)
+    const outOption = takeOption(args, '--out')
+    if (args.length > 0) throw new UsageError('usage: sssb package-server [--app <dir>] [--out <dir>]')
+    const out = path.resolve(appDir, outOption ?? DEFAULT_OUT)
+    const result = packageServer(appDir, out)
+    console.log(`sssb package-server: ${path.relative(process.cwd(), out) || '.'}`)
+    console.log(
+        `  server/      the Lambda's code, run.sh at its root (${result.entries} files, ${mb(result.unzipped)})`,
+    )
+    console.log(`  server.zip   the same, zipped (${mb(result.bytes)})`)
+    console.log('  static/      the assets bucket: _next/static/… and public/')
+    if (result.unzipped > LAMBDA_UNZIPPED_LIMIT) {
+        console.error(
+            `sssb package-server: the server is ${mb(result.unzipped)} unzipped, over Lambda's ${mb(LAMBDA_UNZIPPED_LIMIT)} ` +
+                '(its layers included): no deploy would take it.',
+        )
+        return 1
+    }
+    console.log('Next: `sssb check-server` loads it with stand-in values.')
+    return 0
+}

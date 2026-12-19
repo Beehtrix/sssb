@@ -1,0 +1,240 @@
+// @ts-check
+// `sssb check-server [--app <dir>] [--zip <file>] [--path <path>] [--env NAME=VALUE]... [--timeout <seconds>]`: unpacks
+// the zip `sssb package-server` wrote, as Lambda would, starts its `run.sh` with stand-in values for everything a real
+// deployment's server needs, and fails unless the server answers a GET of `--path` (`/api/health`) with a 2xx. What it
+// proves: the bundle is complete (every module its server loads is in it, where Node finds it), its run.sh starts it,
+// and the app's real adapters accept a deployment's shape of environment. What it cannot: that the deployment's own
+// values are right, which only the deployed server's `/api/health` and sign-in page show (docs/runbooks/deploy.md).
+//
+// It listens where the function's server does, on every address (HOSTNAME 0.0.0.0, below), for as long as the check
+// runs, and is asked on loopback.
+//
+// HERMETIC. The server is handed the stand-ins and nothing of this shell's environment but PATH (so `node` is found,
+// this Node first), so no credential of the machine running the check reaches it. The stand-ins point at nothing:
+// the database URL at a closed local port, Clerk's keys at a reserved `.invalid` name, AWS at no account. The health
+// route reads no data, so nothing is called; a server that reached out anyway would fail, not leak.
+//
+// The stand-ins cover what a real deployment requires with every optional port at its default (`pg`, the storage,
+// email, LLM and job ports as `@sssb/kit` defaults them: the kit's `required-env.json` snapshot). A deployment that
+// chooses otherwise passes its switches, `--env STORAGE_PROVIDER=none`, as its stack sets them; any `--env` replaces a
+// stand-in. The server runs under APP_MODE=real: the zip is what a deployment ships.
+import { Buffer } from 'node:buffer'
+import { spawn } from 'node:child_process'
+import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs'
+import { request } from 'node:http'
+import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { takeAppDir, takeOption, UsageError } from '../app.js'
+import { readZip } from '../server-package/zip.js'
+import { DEFAULT_OUT } from './package-server.js'
+
+/** A Clerk publishable key for a frontend API at a reserved name that resolves nowhere: `pk_live_` + base64("<host>$"). */
+const STANDIN_PUBLISHABLE_KEY = `pk_live_${Buffer.from('clerk.sssb-check-server.invalid$').toString('base64')}`
+
+/**
+ * Values in the shape a real deployment's server is given, pointing at nothing. Every variable `@sssb/kit` requires
+ * of a `pg` deployment with its optional ports at their defaults is here (tests/tooling/check-server.test.ts holds
+ * this to the kit's snapshot), so a kit that requires a new one fails that test, not an adopter's pipeline.
+ * @param {number} port
+ * @returns {Record<string, string>}
+ */
+export function standIns(port) {
+    return {
+        APP_MODE: 'real',
+        NODE_ENV: 'production',
+        NEXT_TELEMETRY_DISABLED: '1',
+        DATABASE_TRANSPORT: 'pg',
+        // Port 9 (discard) on loopback: nothing listens, so a connection is refused at once.
+        DATABASE_URL: 'postgres://sssb_check_server:stand-in@127.0.0.1:9/sssb_check_server',
+        NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: STANDIN_PUBLISHABLE_KEY,
+        CLERK_SECRET_KEY: 'sk_live_sssb-check-server-stand-in',
+        CLERK_AUTHORIZED_PARTIES: `http://127.0.0.1:${port}`,
+        WEBHOOK_SECRET: 'sssb-check-server-stand-in-webhook-secret',
+        ERASURE_LOG_KEY: 'sssb-check-server-stand-in-erasure-log-key',
+        STORAGE_BUCKET: 'sssb-check-server-stand-in',
+        AWS_REGION: 'us-east-1',
+        // No AWS SDK reaches for credentials from the instance metadata service, or anywhere else, if one is ever asked.
+        AWS_ACCESS_KEY_ID: 'sssb-check-server-stand-in',
+        AWS_SECRET_ACCESS_KEY: 'sssb-check-server-stand-in',
+        AWS_EC2_METADATA_DISABLED: 'true',
+        EMAIL_FROM: 'SSSB check <check-server@sssb-check-server.invalid>',
+        MAILGUN_API_KEY: 'sssb-check-server-stand-in',
+        MAILGUN_DOMAIN: 'sssb-check-server.invalid',
+        MAILGUN_WEBHOOK_SIGNING_KEY: 'sssb-check-server-stand-in',
+        ANTHROPIC_API_KEY: 'sk-ant-sssb-check-server-stand-in',
+        JOBS_CODEBUILD_PROJECT: 'sssb-check-server-stand-in',
+    }
+}
+
+/** A free port on loopback. */
+function freePort() {
+    return /** @type {Promise<number>} */ (
+        new Promise((resolve, reject) => {
+            const server = createServer()
+            server.once('error', reject)
+            server.listen(0, '127.0.0.1', () => {
+                const address = server.address()
+                const port = typeof address === 'object' && address ? address.port : 0
+                server.close(() => resolve(port))
+            })
+        })
+    )
+}
+
+/**
+ * One GET, with no redirect followed: its status, or null when nothing answered.
+ * @param {number} port
+ * @param {string} urlPath
+ * @returns {Promise<{ status: number, body: string } | null>}
+ */
+function get(port, urlPath) {
+    return new Promise((resolve) => {
+        const req = request({ host: '127.0.0.1', port, path: urlPath, method: 'GET', timeout: 15_000 }, (res) => {
+            let body = ''
+            res.setEncoding('utf8')
+            res.on('data', (chunk) => {
+                if (body.length < 2000) body += chunk
+            })
+            res.on('end', () => resolve({ status: res.statusCode ?? 0, body }))
+        })
+        req.on('timeout', () => req.destroy())
+        req.on('error', () => resolve(null))
+        req.end()
+    })
+}
+
+/**
+ * `--env NAME=VALUE` options, in order (a later one wins).
+ * @param {string[]} args
+ */
+function takeEnv(args) {
+    /** @type {Record<string, string>} */
+    const env = {}
+    for (let value = takeOption(args, '--env'); value !== undefined; value = takeOption(args, '--env')) {
+        const at = value.indexOf('=')
+        if (at <= 0) throw new UsageError(`sssb check-server: --env takes NAME=VALUE (got "${value}")`)
+        env[value.slice(0, at)] = value.slice(at + 1)
+    }
+    return env
+}
+
+/**
+ * Starts the bundle in `dir` and asks it for `urlPath`.
+ * @param {{ dir: string, urlPath: string, env: Record<string, string>, timeoutMs: number }} options
+ * @returns {Promise<{ ok: boolean, reason: string, output: string }>}
+ */
+export async function checkBundle({ dir, urlPath, env: overrides, timeoutMs }) {
+    const runSh = path.join(dir, 'run.sh')
+    if (!existsSync(runSh)) return { ok: false, reason: 'the bundle has no run.sh at its root', output: '' }
+    if (!(statSync(runSh).mode & 0o100)) {
+        return { ok: false, reason: 'run.sh is not executable: Lambda could not start it', output: '' }
+    }
+    const port = await freePort()
+    const env = {
+        PATH: [path.dirname(process.execPath), process.env['PATH'] ?? ''].join(path.delimiter),
+        HOME: dir,
+        TMPDIR: dir,
+        ...standIns(port),
+        ...overrides,
+        // The port is the check's own. The address is the function's (SssbApp's HOSTNAME): under 127.0.0.1 Next names
+        // itself `localhost` and fetches every request Clerk's middleware rewrites over the network, which hangs
+        // (ADR-0001, addendum 2026-11-19). Measured here too, 2026-12-18: every proxied request hung until 0.0.0.0.
+        PORT: String(port),
+        HOSTNAME: '0.0.0.0',
+    }
+    const child = spawn(runSh, [], { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true })
+    let output = ''
+    /** @param {Buffer} chunk */
+    const keep = (chunk) => {
+        output = (output + chunk.toString('utf8')).slice(-20_000)
+    }
+    child.stdout.on('data', keep)
+    child.stderr.on('data', keep)
+    /** @type {{ code: number | null, signal: string | null } | null} */
+    let exited = null
+    child.on('exit', (code, signal) => (exited = { code, signal }))
+    child.on('error', (error) => (exited = { code: null, signal: error.message }))
+    const stop = () => {
+        if (exited || child.pid === undefined) return
+        try {
+            process.kill(-child.pid, 'SIGKILL')
+        } catch {
+            child.kill('SIGKILL')
+        }
+    }
+    try {
+        const deadline = Date.now() + timeoutMs
+        while (Date.now() < deadline) {
+            if (exited) {
+                const how = /** @type {{ code: number | null, signal: string | null }} */ (exited)
+                return {
+                    ok: false,
+                    reason: `the server exited before it answered (${how.code ?? how.signal})`,
+                    output,
+                }
+            }
+            const answer = await get(port, urlPath)
+            if (answer) {
+                const ok = answer.status >= 200 && answer.status < 300
+                return {
+                    ok,
+                    reason: `GET ${urlPath} answered ${answer.status}${ok ? '' : `: ${answer.body.trim().slice(0, 500)}`}`,
+                    output,
+                }
+            }
+            await new Promise((resolve) => setTimeout(resolve, 250))
+        }
+        return { ok: false, reason: `nothing answered GET ${urlPath} within ${timeoutMs / 1000} s`, output }
+    } finally {
+        stop()
+    }
+}
+
+/** @param {string[]} args */
+export async function run(args) {
+    const appDir = takeAppDir(args)
+    const zipOption = takeOption(args, '--zip')
+    const urlPath = takeOption(args, '--path') ?? '/api/health'
+    const timeoutOption = takeOption(args, '--timeout')
+    const env = takeEnv(args)
+    if (args.length > 0) {
+        throw new UsageError(
+            'usage: sssb check-server [--app <dir>] [--zip <file>] [--path <path>] [--env NAME=VALUE]... [--timeout <seconds>]',
+        )
+    }
+    if (!urlPath.startsWith('/')) throw new UsageError(`sssb check-server: --path must start with / (got "${urlPath}")`)
+    const timeoutSeconds = timeoutOption === undefined ? 60 : Number(timeoutOption)
+    if (!Number.isFinite(timeoutSeconds) || timeoutSeconds <= 0) {
+        throw new UsageError(
+            `sssb check-server: --timeout must be a number of seconds above 0 (got "${timeoutOption}")`,
+        )
+    }
+    const zipFile = path.resolve(appDir, zipOption ?? path.join(DEFAULT_OUT, 'server.zip'))
+    if (!existsSync(zipFile)) {
+        throw new UsageError(
+            `sssb check-server: no ${zipFile}. Run \`sssb package-server\` after the app's \`next build\`.`,
+        )
+    }
+    const dir = mkdtempSync(path.join(tmpdir(), 'sssb-check-server-'))
+    try {
+        try {
+            readZip(zipFile, dir)
+        } catch (error) {
+            console.error(`sssb check-server: ${/** @type {Error} */ (error).message}`)
+            return 1
+        }
+        const result = await checkBundle({ dir, urlPath, env, timeoutMs: timeoutSeconds * 1000 })
+        if (result.ok) {
+            console.log(
+                `sssb check-server: ${result.reason}, from ${path.relative(process.cwd(), zipFile)} with stand-in values`,
+            )
+            return 0
+        }
+        console.error(`sssb check-server: ${result.reason}`)
+        if (result.output.trim()) console.error(`--- the server's output (its end) ---\n${result.output.trimEnd()}`)
+        return 1
+    } finally {
+        rmSync(dir, { recursive: true, force: true })
+    }
+}
