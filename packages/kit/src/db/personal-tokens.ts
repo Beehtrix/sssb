@@ -269,7 +269,7 @@ async function whyNotStored(
     if ((await liveCount(trx, tenantId, orgId, userId)) >= PERSONAL_TOKENS_MAX_LIVE) return 'too-many'
     const minted = await trx
         .selectFrom('personal_tokens')
-        .select((eb) => eb.fn.countAll<string | number>().as('n'))
+        .select((eb) => eb.fn.countAll<string>().as('n'))
         .where('tenant_id', '=', tenantId)
         .where('org_id', '=', orgId)
         .where('user_id', '=', userId)
@@ -281,7 +281,7 @@ async function whyNotStored(
 async function liveCount(trx: Transaction<DB>, tenantId: string, orgId: string, userId: string): Promise<number> {
     const counted = await trx
         .selectFrom('personal_tokens')
-        .select((eb) => eb.fn.countAll<string | number>().as('n'))
+        .select((eb) => eb.fn.countAll<string>().as('n'))
         .where('tenant_id', '=', tenantId)
         .where('org_id', '=', orgId)
         .where('user_id', '=', userId)
