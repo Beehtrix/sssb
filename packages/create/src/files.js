@@ -326,7 +326,7 @@ export function knipJson(c) {
                 project: ['src/**'],
                 // The tools SSSB's presets load from the app's directory (@sssb/tools/vite and /vitest), none of which
                 // the app imports. The seam needs none: the app's own files import @sssb/app-config (the starter's
-                // src/demo-static/theme-functions.test.tsx), so knip sees it used and hints at an entry for it.
+                // src/demo-static/theme-functions.test.tsx), so knip counts it used and hints to remove an entry.
                 ignoreDependencies: ['@vitejs/plugin-react', 'vite-plugin-singlefile'],
             },
             // The seam, a workspace package of its own: read mostly by SSSB's framework, from node_modules, which knip
