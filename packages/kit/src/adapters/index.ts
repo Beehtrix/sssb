@@ -12,11 +12,8 @@ import { simulatedDevServer } from './dev-server'
 import { fakeAnalytics } from './fake/analytics'
 import { simulatedAuth } from './fake/simulated-auth'
 import { fakeDb } from './fake/db'
-import { fakeEmail } from './fake/email'
-import { fakeJobs } from './fake/jobs'
-import { fakeLlm } from './fake/llm'
-import { fakeStorage } from './fake/storage'
 import { devErasureLogKey } from './fake/erasure-log-key'
+import { simulatedPorts, type SimulatedPorts } from './simulated-ports'
 import { lazyJobs } from './lazy-jobs'
 import { failLostJob } from './fail-lost-job'
 import { appMode, isSimulated } from './run-mode'
@@ -117,20 +114,35 @@ const real =
           })
         : null
 
+// The optional ports: a deployment's, as its switches choose them (./real/optional-ports.ts), and a simulated world's, as
+// the app declares them (`params.ports`, through the identity seam's `ports`: ./simulated-ports.ts). A port that is
+// `none` is absent in both, so the simulated world offers nothing the deployment will not.
+const optional: SimulatedPorts = real
+    ? {
+          storage: real.storage,
+          storageInUse: real.storageInUse ? real.storage : null,
+          llm: real.llm,
+          email: real.email,
+          jobs: real.jobs,
+      }
+    : simulatedPorts()
+
 // The simulated world runs the deployment's auth tenancy when its environment sets one (./fake/simulated-auth.ts).
 export const auth: AuthPort = real?.auth ?? simulatedAuth()
 export const db: DbPort = real?.db ?? fakeDb
-export const storage: StoragePort = real?.storage ?? fakeStorage
+export const storage: StoragePort = optional.storage
 /**
  * `storage` where the app uses storage, and null where it declared `none` (`params.ports.storage`): what a caller hands
  * code that must tell "no storage" from a store that failed, such as a personal-data hook (`@sssb/kit/core/personal-data`).
+ * In both modes: a deployment reads its `STORAGE_PROVIDER` switch, and a simulated world the app's declaration.
  */
-export const storageInUse: StoragePort | null = real ? (real.storageInUse ? real.storage : null) : fakeStorage
+export const storageInUse: StoragePort | null = optional.storageInUse
 /**
  * The erasure log (`@sssb/kit/server-lib/personal-data`, ADR-0016 decision 7): the store an erasure's first pass writes its
  * entry to and the tick's replay reads, and the key both hash with (`ERASURE_LOG_KEY` in a deployment, a per-checkout
- * key under `.data/` in a simulated world). Null exactly where the app declared storage `none`: no log is kept, and
- * an erasure is not replayed after a restore (the server says so at boot, `sssb doctor` reports it).
+ * key under `.data/` in a simulated world). Null exactly where the app declared storage `none`, in a deployment and in
+ * a simulated world alike: no log is kept, an erasure is not replayed after a restore, and the personal tokens' restore
+ * guard does not run (a deployment's server says so at boot, `sssb doctor` reports it).
  */
 export const erasureLog: ErasureLogDeps | null =
     storageInUse === null ? null : { storage: storageInUse, key: real ? real.erasureLogKey : devErasureLogKey }
@@ -139,10 +151,10 @@ if (real && storageInUse === null) {
         "SSSB: storage is `none`, so no erasure log is kept: an erasure is not replayed after a database restore (SSSB's guide, topic `personal-data`)",
     )
 }
-export const llm: LlmPort = real?.llm ?? fakeLlm
-export const email: EmailPort = real?.email ?? fakeEmail
+export const llm: LlmPort = optional.llm
+export const email: EmailPort = optional.email
 export const analytics: AnalyticsPort = real?.analytics ?? fakeAnalytics
-export const jobs: JobsPort = real?.jobs ?? fakeJobs
+export const jobs: JobsPort = optional.jobs
 /**
  * The largest copy of a person's data the scheduled tick makes, in bytes: the real server's
  * `PERSONAL_DATA_EXPORT_MAX_BYTES` (./real/personal-data-settings.ts), and undefined (the request service's default)

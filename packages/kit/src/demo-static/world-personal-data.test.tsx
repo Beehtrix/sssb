@@ -43,6 +43,16 @@ vi.mock('@sssb/app-config/personal-data', async (importOriginal) => {
     }
 })
 
+/** The app's declared storage (the identity seam's `ports`): the fixture declares none, so every port is in use. */
+const storage = vi.hoisted(() => ({ value: undefined as 'none' | undefined }))
+
+vi.mock('@sssb/app-config/identity', async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    get ports() {
+        return storage.value === undefined ? undefined : { storage: storage.value }
+    },
+}))
+
 vi.mock('@sssb/app-config/seed', async (importOriginal) => ({
     ...(await importOriginal<Record<string, unknown>>()),
     agreements: [
@@ -548,6 +558,30 @@ describe("a copy of a person's data", () => {
         const noCopies = await renderWorld()
         await refused(noCopies, 'fixture-lead', (data) => data.requestExport())
         expect(noCopies.current.personalData.selfView?.offers.export).toBe(false)
+    })
+
+    it('is neither offered nor made where the app declares storage none, as its deployment keeps none', async () => {
+        storage.value = 'none'
+        try {
+            const world = await renderWorld()
+            act(() => world.current.signIn('fixture-crew'))
+            expect(world.current.personalData.selfView?.offers.export).toBe(false)
+            const codeOf = async (personId: string, action: (data: World['personalData']) => Promise<void>) => {
+                act(() => world.current.signIn(personId))
+                let code: unknown
+                await act(async () => {
+                    await action(world.current.personalData).catch(
+                        (caught: unknown) => (code = (caught as { code?: unknown }).code),
+                    )
+                })
+                return code
+            }
+            expect(await codeOf('fixture-crew', (data) => data.requestExport())).toBe('unavailable')
+            expect(await codeOf('fixture-steward', (data) => data.requestExportFor('fixture-crew'))).toBe('unavailable')
+            expect(world.current.auditEntries.some((e) => e.action === 'personal-data.export-requested')).toBe(false)
+        } finally {
+            storage.value = undefined
+        }
     })
 
     it('holds the name the person saved, when an operator asks for it too', async () => {

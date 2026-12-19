@@ -41,6 +41,15 @@
             ]
         },
         {
+            "id": "simulated-ports",
+            "runner": "unit",
+            "title": "the simulated world leaves out every optional port the app declares none, as its deployment does",
+            "tests": [
+                "params.ports and the identity seam's ports agree",
+                "the simulated registry leaves out every port the app declares none"
+            ]
+        },
+        {
             "id": "theme-contrast",
             "runner": "unit",
             "title": "text in every theme the app renders clears WCAG's contrast minimums",

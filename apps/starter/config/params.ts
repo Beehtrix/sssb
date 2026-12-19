@@ -1,3 +1,4 @@
+import { ports } from './ports'
 import { theme } from './theme'
 
 /**
@@ -40,28 +41,8 @@ export const params = {
         // the RDS Data API from a Lambda outside any VPC, with no NAT.
         transport: 'pg' as 'pg' | 'data-api',
     },
-    ports: {
-        // Which of SSSB's optional ports this app uses in a deployment; infra/ (SssbApp) sets LLM_PROVIDER,
-        // EMAIL_PROVIDER, INBOUND_EMAIL_PROVIDER, JOBS_RUNNER and STORAGE_PROVIDER from it. `none` leaves the port
-        // absent: real mode requires none of its settings (and its cutover row does not apply), and a call through it
-        // fails naming the switch. Never fill an unused port's settings with placeholder values instead.
-        // No model calls: set 'anthropic' when the app adds one (cutover: llm-key)
-        llm: 'none' as 'anthropic' | 'none',
-        // cutover: email-outbound — invitations, notifications, digests
-        email: 'mailgun' as 'mailgun' | 'none',
-        // No inbound email route: set 'mailgun' when the app adds /api/webhooks/email (cutover: email-inbound)
-        inboundEmail: 'none' as 'mailgun' | 'none',
-        // Each job's handler runs in the server, within its time limit, so no CodeBuild project is needed. A job that a
-        // schedule or a retry starts runs inside the scheduled tick, so a long one starves the tick's later work (the
-        // app guide's job rules); 'codebuild' (cutover: job-runner) runs each job as a build instead, completed through
-        // a jobs webhook route
-        jobs: 'in-process' as 'codebuild' | 'in-process' | 'none',
-        // No object storage: set 's3' when the app stores files, and SssbApp builds its bucket (cutover:
-        // cloud-accounts); 's3-compatible' keeps them in another store (R2, MinIO, B2) and builds none (cutover:
-        // storage-compatible-store). With 'none' a person gets no copy of their data and no erasure is logged, so a
-        // database restore brings erased people back.
-        storage: 'none' as 's3' | 's3-compatible' | 'none',
-    },
+    // Which of SSSB's optional ports this app uses, and SssbApp's switches for them: ./ports.ts says how to choose.
+    ports,
     auth: {
         // How sign-in places people; SssbApp sets AUTH_TENANCY and AUTH_ORG_SOURCE from it. cutover: auth-tenancy
         // Two choices. `tenancy`, where the tenant comes from: 'multi', each user's claim in their identity

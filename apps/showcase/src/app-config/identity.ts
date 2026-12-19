@@ -20,6 +20,11 @@ export { APP_SLUG } from '../../config/app'
  */
 export { theme as themeTokens } from '../../config/theme'
 /**
+ * Which of SSSB's optional ports the app uses (`params.ports`), which SSSB's simulated world reads here, so it leaves out
+ * a port the deployment declares `none`: the server's and the static demo's alike.
+ */
+export { ports } from '../../config/ports'
+/**
  * The languages the app serves, in the order a person is offered them, and the one a request with none is given. Each
  * needs the app's catalog (`messages/<locale>.json`) and is one SSSB ships its own copy in (`SUPPORTED_LOCALES`). With
  * one locale the language field and the Simulator's language switch are not shown.
