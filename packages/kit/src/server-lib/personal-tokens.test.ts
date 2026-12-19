@@ -327,6 +327,26 @@ describe('a token at a route (requirePersonCaller with personalTokens)', () => {
         errors.mockRestore()
     })
 
+    test('a recent "not required" answer stands while the provider cannot answer, for an hour', async () => {
+        const { token } = await issue()
+        const start = Date.now()
+        const clock = vi.spyOn(Date, 'now')
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+        try {
+            clock.mockReturnValue(start)
+            expect((await requirePersonCaller(call(token), personalTokens)).actor.userId).toBe(who)
+            coverage.answer = () => Promise.reject(new Error('throttled'))
+            clock.mockReturnValue(start + 10 * 60_000)
+            expect((await requirePersonCaller(call(token), personalTokens)).actor.userId).toBe(who)
+            clock.mockReturnValue(start + 2 * 60 * 60_000)
+            await expect(requirePersonCaller(call(token), personalTokens)).rejects.toBeInstanceOf(AuthRequiredError)
+            expect((await tokens.listOwnPersonalTokens(harbor, who)).map((t) => t.revokedAt)).toEqual([null])
+        } finally {
+            clock.mockRestore()
+            errors.mockRestore()
+        }
+    })
+
     test("an app's verifier may not claim SSSB's api-token kind", async () => {
         const impostor = {
             header: 'x-fixture-badge',

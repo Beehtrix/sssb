@@ -6,6 +6,7 @@ import { NotFoundError } from '../ports/errors'
 import { CliLoginRefusedError, approveCliLogin, redeemCliLoginCode } from './cli-login'
 import { PersonalTokenRefusedError } from './personal-tokens'
 import { readJsonObject, refuseOtherMethod, withPortErrors } from './route-respond'
+import { sessionPassedOwnSecondFactor } from '../core/second-factor'
 import { requireRecentSecondFactor } from './second-factor'
 
 /**
@@ -66,7 +67,7 @@ export async function approveCliLoginPOST(request: Request): Promise<Response> {
                 state: String(body['state'] ?? ''),
                 label: typeof body['label'] === 'string' ? body['label'] : '',
                 expiresInDays: days === null ? null : typeof days === 'number' ? days : Number.NaN,
-                secondFactor: user.sessionSecondFactor !== undefined,
+                secondFactor: sessionPassedOwnSecondFactor(user),
             })
             return Response.json(approved, { headers: { 'cache-control': 'no-store' } })
         } catch (error) {

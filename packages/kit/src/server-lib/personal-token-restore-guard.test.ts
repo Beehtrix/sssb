@@ -245,6 +245,65 @@ describe('the restore guard', () => {
         expect(JSON.parse(store.objects.get(restoreGuardObjectKey(harbor))!)).toMatchObject({ beat: 0 })
     })
 
+    test("a tenant with no row takes storage's counter: 0042 run again after a rollback revokes nothing", async () => {
+        const world = await load(base)
+        const store = memoryStore()
+        const token = await mint(world)
+        const other = await mint(world)
+        await revokePersonalToken(world.port, {
+            tenantId: harbor,
+            userId: 'fixture-hand',
+            id: other.id,
+            reason: 'owner',
+            by: { actorUserId: 'fixture-hand' },
+        })
+        expect(await guardTenantPersonalTokens(world.port, store.log, harbor)).toMatchObject({ kind: 'noted', beat: 1 })
+        // The table dropped and made again: its rows are gone, storage still holds 1.
+        await world.db.deleteFrom('personal_token_restore_guard').execute()
+        expect(await guardTenantPersonalTokens(world.port, store.log, harbor)).toEqual({ kind: 'clean', beat: 1 })
+        expect(await live(world, token.hash)).toBe(true)
+    })
+
+    test('a write never puts storage behind a later counter an overlapping tick wrote', async () => {
+        const revokeOne = async (world: World) => {
+            const token = await mint(world)
+            await revokePersonalToken(world.port, {
+                tenantId: harbor,
+                userId: 'fixture-hand',
+                id: token.id,
+                reason: 'owner',
+                by: { actorUserId: 'fixture-hand' },
+            })
+        }
+        // A later counter, as the overlapping tick wrote it: two noted steps in a copy of the world.
+        const world = await load(base)
+        const copy = await load(await world.client.dumpDataDir('none'))
+        const later = memoryStore()
+        await revokeOne(copy)
+        await guardTenantPersonalTokens(copy.port, later.log, harbor)
+        await revokeOne(copy)
+        await guardTenantPersonalTokens(copy.port, later.log, harbor)
+        const written = later.objects.get(restoreGuardObjectKey(harbor))!
+        expect(JSON.parse(written)).toMatchObject({ beat: 2 })
+
+        // This tick reads none, notes beat 1, and finds beat 2 there when it reads again before its write.
+        const store = memoryStore()
+        await revokeOne(world)
+        let reads = 0
+        const racing = {
+            key: store.log.key,
+            storage: {
+                get: async (key: string) => {
+                    if (++reads === 2) store.objects.set(key, written)
+                    return store.log.storage.get(key)
+                },
+                put: (key: string, body: string, type: string) => store.log.storage.put(key, body, type),
+            } as unknown as StoragePort,
+        }
+        expect(await guardTenantPersonalTokens(world.port, racing, harbor)).toMatchObject({ kind: 'noted', beat: 1 })
+        expect(JSON.parse(store.objects.get(restoreGuardObjectKey(harbor))!)).toMatchObject({ beat: 2 })
+    })
+
     test('the tick steps every tenant, and one tenant failing stops none of the others', async () => {
         const world = await load(base)
         const store = memoryStore()

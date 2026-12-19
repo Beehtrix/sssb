@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import { beforeDeadline, type DrainBudget, resolveDrainBudget } from '../db/drain-budget'
+import { beforeDeadline, type DrainBudget, resolveDrainBudget, shuffled } from '../db/drain-budget'
 import { type RestoreGuardStep, stepRestoreGuard } from '../db/personal-token-restore-guard'
 import { allTenantIds } from '../db/tenant-lookup'
 import type { DbPort } from '../ports/db'
@@ -109,7 +109,10 @@ export async function guardTenantPersonalTokens(
         )
     }
     if (step.kind !== 'clean' || stored === null || stored < step.beat) {
-        await writeBeat(log.storage, key, tenantId, step.beat)
+        // Read again just before the write: an overlapping tick may have written a later counter since, and writing
+        // this one over it would put storage behind the database for a while, where a restore would go unseen.
+        const now = await readBeat(log.storage, key, tenantId)
+        if (now === null || now < step.beat) await writeBeat(log.storage, key, tenantId, step.beat)
     }
     return step
 }
@@ -126,19 +129,29 @@ export interface RestoreGuardResult {
     deferred: number
 }
 
+/** The most of a tick the guard takes: what is left of its window goes to the erasures behind it. */
+const RESTORE_GUARD_SLICE_MS = 2_000
+
 /**
  * The guard over every tenant, for the scheduled tick (./personal-data-tick.ts), where storage keeps the erasure log.
- * Each tenant's step is one storage read, one short transaction and, when something moved, one write. The deadline is
- * checked before each tenant; past it, the rest are `deferred`. A tenant's failure is a warning, and the others go on.
+ * Each tenant's step is one storage read, one short transaction and, when something moved, one write (two reads then).
+ * It takes at most {@link RESTORE_GUARD_SLICE_MS} of the window it is given, so the erasures that share it keep the
+ * rest, and steps the tenants in a new random order each tick (`shuffled`), so a deployment with more tenants than one
+ * slice reaches each of them in turn. The deadline is checked before each tenant; past it, the rest are
+ * `deferred`. A tenant's failure is a warning, and the others go on.
  */
 export async function runPersonalTokenRestoreGuard(
     db: DbPort,
     log: ErasureLogDeps,
     budget?: DrainBudget,
 ): Promise<RestoreGuardResult> {
-    const bound = resolveDrainBudget(budget)
+    const given = resolveDrainBudget(budget)
+    const bound: DrainBudget = {
+        ...given,
+        deadline: Math.min(given.deadline, (given.clock ?? Date.now)() + RESTORE_GUARD_SLICE_MS),
+    }
     const result: RestoreGuardResult = { tenants: 0, restored: 0, failed: 0, deferred: 0 }
-    const tenants = await allTenantIds(db)
+    const tenants = shuffled(await allTenantIds(db), bound, (tenant) => tenant.id)
     for (const [index, { id }] of tenants.entries()) {
         if (!beforeDeadline(bound)) {
             result.deferred = tenants.length - index

@@ -136,8 +136,15 @@ describe('the command-line login, end to end', () => {
 
     test('the token carries whether the approving session had passed a second factor (safeinsights/sssb#985)', async () => {
         const marks: boolean[] = []
-        for (const passed of [false, true]) {
-            h.user = passed ? { ...h.user!, sessionSecondFactor: { ageMinutes: 1 } } : h.user
+        const plain = h.user!
+        const enrolled = { factors: ['authenticator' as const], backupCodes: false }
+        for (const user of [
+            plain,
+            // A check the provider counts that is no factor of theirs (an emailed code for a new device): no mark.
+            { ...plain, sessionSecondFactor: { ageMinutes: 1 } },
+            { ...plain, secondFactor: enrolled, sessionSecondFactor: { ageMinutes: 1 } },
+        ]) {
+            h.user = user
             const { code, verifier } = await approved()
             const response = await trade({ code, codeVerifier: verifier, redirectUri: REDIRECT })
             const { row } = (await response.json()) as { row: { id: string } }
@@ -149,7 +156,7 @@ describe('the command-line login, end to end', () => {
                 .executeTakeFirstOrThrow()
             marks.push(stored.second_factor)
         }
-        expect(marks).toEqual([false, true])
+        expect(marks).toEqual([false, false, true])
     })
 
     test('a code trades once', async () => {

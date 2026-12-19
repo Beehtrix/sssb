@@ -13,6 +13,7 @@ import {
     revokeOwnPersonalToken,
 } from './personal-tokens'
 import { readJsonObject, refuseOtherMethod, requireUuidParam, withPortErrors } from './route-respond'
+import { sessionPassedOwnSecondFactor } from '../core/second-factor'
 import { requireRecentSecondFactor } from './second-factor'
 
 /**
@@ -112,7 +113,7 @@ export async function mintPersonalTokenPOST(request: Request): Promise<Response>
                 label,
                 expiresAt,
                 credential: { kind: 'session', id: null },
-                secondFactor: user.sessionSecondFactor !== undefined,
+                secondFactor: sessionPassedOwnSecondFactor(user),
             })
             return Response.json(issued, { status: 201, headers: { 'cache-control': 'no-store' } })
         } catch (error) {

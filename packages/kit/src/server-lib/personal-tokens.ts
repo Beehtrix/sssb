@@ -92,6 +92,11 @@ const UNCOVERED_RECHECK_MS = 5 * 60 * 1_000
 const UNCOVERED_MAX = 1_000
 /** `<tenant id> <user id>` → until when a token of theirs minted without a second factor is not asked about. */
 const uncoveredUntil = new Map<string, number>()
+/**
+ * How long a "not required" answer still stands when the next ask fails (the identity provider throttles or is down):
+ * a provider's bad minute does not refuse every token minted without a second factor. In this process only.
+ */
+const UNCOVERED_STALE_MS = 60 * 60 * 1_000
 
 /**
  * Whether the deployment requires a second factor of the owner of a token minted without one (safeinsights/sssb#985),
@@ -101,10 +106,22 @@ async function secondFactorNowRequired(tenantId: string, userId: string): Promis
     if (!auth.secondFactorCoversAccount) return false
     const key = `${tenantId} ${userId}`
     const now = Date.now()
-    if ((uncoveredUntil.get(key) ?? 0) > now) return false
-    const tenantSlug = await tenantSlugForId(db, tenantId)
-    if (tenantSlug === null) return false
-    if (await auth.secondFactorCoversAccount(tenantSlug, userId)) return true
+    const until = uncoveredUntil.get(key) ?? 0
+    if (until > now) return false
+    let covered: boolean
+    try {
+        const tenantSlug = await tenantSlugForId(db, tenantId)
+        if (tenantSlug === null) return false
+        covered = await auth.secondFactorCoversAccount(tenantSlug, userId)
+    } catch (error) {
+        // The last answer was "not required", recently enough: it stands until the provider answers again.
+        if (until > 0 && now - (until - UNCOVERED_RECHECK_MS) < UNCOVERED_STALE_MS) return false
+        throw error
+    }
+    if (covered) {
+        uncoveredUntil.delete(key)
+        return true
+    }
     if (uncoveredUntil.size >= UNCOVERED_MAX) uncoveredUntil.clear()
     uncoveredUntil.set(key, now + UNCOVERED_RECHECK_MS)
     return false
