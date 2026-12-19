@@ -279,6 +279,23 @@ describe('materialize', () => {
         expect(findServer(scratch)).toBe(path.join(scratch, 'aaa/server.js'))
     })
 
+    it('leaves out every .env and .env.* file, linked or not, and nothing else named like one', () => {
+        const scratch = realpathSync(makeTestTmpDir('sssb-server-package-'))
+        const app = standaloneTree(path.join(scratch, 'standalone'))
+        for (const name of ['.env', '.env.local', '.env.production']) write(path.join(app, name), 'SECRET=1\n')
+        write(path.join(app, 'config', '.env'), 'SECRET=1\n')
+        link(path.join(app, '.env.linked'), path.join(app, '.env'))
+        for (const name of ['.envrc', 'x.env', '.environment', 'env']) write(path.join(app, name), 'kept\n')
+        const out = path.join(scratch, 'out')
+        materialize(path.join(scratch, 'standalone'), out)
+        const copied = path.join(out, 'apps', 'web')
+        for (const name of ['.env', '.env.local', '.env.production', '.env.linked', 'config/.env'])
+            expect(existsSync(path.join(copied, name)), name).toBe(false)
+        for (const name of ['.envrc', 'x.env', '.environment', 'env'])
+            expect(existsSync(path.join(copied, name)), name).toBe(true)
+        expect(report(copied)).toMatchObject({ a: 'a1', d: 'd1' })
+    })
+
     it('refuses a link out of the tree, and drops a link to nothing', () => {
         const scratch = realpathSync(makeTestTmpDir('sssb-server-package-'))
         const root = path.join(scratch, 'standalone')
@@ -481,6 +498,9 @@ describe('sssb package-server --out', () => {
             ['notes/keep.txt', 'is a file'],
             ['alias/standalone/x', 'overlaps'],
             ['PUBLIC', 'overlaps'],
+            // A name that begins with two dots is inside the directory, not a step out of it.
+            ['public/..x', 'overlaps'],
+            ['.next/static/..x', 'overlaps'],
         ]) {
             const result = sssb(app, 'package-server', '--out', out)
             expect(result.status, out).toBe(1)
@@ -490,6 +510,7 @@ describe('sssb package-server --out', () => {
         expect(existsSync(path.join(app, '.next', 'standalone', 'apps', 'web', 'server.js'))).toBe(true)
         expect(sssb(app, 'package-server', '--out', 'dist-server').status).toBe(0)
         expect(sssb(app, 'package-server', '--out', 'dist-server').status).toBe(0)
+        expect(sssb(app, 'package-server', '--out', '..dist-server').status).toBe(0)
     })
 })
 

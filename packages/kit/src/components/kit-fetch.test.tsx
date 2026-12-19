@@ -249,6 +249,28 @@ describe('a gateway error, a timeout or a dropped connection (#989)', () => {
         expect(fetchMock).toHaveBeenCalledTimes(1)
     })
 
+    test('a response asked again is let go once a newer one replaces it, or the call ends otherwise', async () => {
+        const first = unavailable('1')
+        const firstCancelled = vi.spyOn(first.body!, 'cancel')
+        answering(first, json(200, { ok: true }))
+        const answered = await kitFetch('/api/items', undefined, options)
+        expect(await answered.json()).toEqual({ ok: true })
+        expect(firstCancelled).toHaveBeenCalledTimes(1)
+        // Aborted during the wait: the response it held is let go too.
+        const held = unavailable('1')
+        const heldCancelled = vi.spyOn(held.body!, 'cancel')
+        answering(held)
+        const controller = new AbortController()
+        const abortingSleep = async () => {
+            controller.abort(new DOMException('stop', 'AbortError'))
+            throw controller.signal.reason as Error
+        }
+        await expect(
+            kitFetch('/api/items', { signal: controller.signal }, { ...options, sleep: abortingSleep }),
+        ).rejects.toThrow('stop')
+        expect(heldCancelled).toHaveBeenCalledTimes(1)
+    })
+
     test('a HEAD that answers 502 is asked again', async () => {
         const fetchMock = answering(new Response(null, { status: 502 }), new Response(null, { status: 200 }))
         expect((await kitFetch('/api/items', { method: 'HEAD' }, options)).status).toBe(200)

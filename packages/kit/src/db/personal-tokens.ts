@@ -314,10 +314,25 @@ export async function findAndTouchLivePersonalToken(
     })
 }
 
+/**
+ * How many days after a token stopped (revoked, or expired) a refusal of it is still recorded. A script or a tool left
+ * running somewhere keeps trying its dead token, and the first week of refusals tells the person and the team that
+ * something still holds it; past that, the same refusals say nothing new, and it is the long tail of dead tokens, kept
+ * until their owner's erasure, that left the rows a holder could write with no bound (safeinsights/sssb#108's review).
+ */
+const DEAD_TOKEN_RECORDED_DAYS = 7
+
 /** A token whose hash matched a row that is no longer live: whose it is, where it acted, and why it stopped. */
 export interface DeadPersonalToken extends LivePersonalToken {
     /** `revoked` when it was revoked (whether or not it has also expired), else `expired`. */
     reason: 'revoked' | 'expired'
+    /** Why it was revoked (the row's `revoked_reason`), or null for a token that only expired. */
+    revokedReason: PersonalTokenRevokedReason | null
+    /**
+     * It stopped (was revoked, or expired) more than {@link DEAD_TOKEN_RECORDED_DAYS} days ago by the server's clock,
+     * whichever came first.
+     */
+    endedLongAgo: boolean
 }
 
 /**
@@ -333,7 +348,15 @@ export async function findDeadPersonalToken(
     return db.withTenant(tenantId, async (trx) => {
         const found = await trx
             .selectFrom('personal_tokens')
-            .select(['id', 'tenant_id', 'org_id', 'user_id', 'revoked_at'])
+            .select(['id', 'tenant_id', 'org_id', 'user_id', 'revoked_at', 'revoked_reason'])
+            .select((eb) => {
+                // The server's clock: a skew of minutes moves nothing that matters at a week.
+                const cutoff = new Date(Date.now() - DEAD_TOKEN_RECORDED_DAYS * DAY_MS).toISOString()
+                return eb
+                    .or([eb('revoked_at', '<=', cutoff), eb('expires_at', '<=', cutoff)])
+                    .$castTo<boolean | null>()
+                    .as('ended_long_ago')
+            })
             .where('tenant_id', '=', tenantId)
             .where('token_hash', '=', hash)
             .where((eb) =>
@@ -350,6 +373,8 @@ export async function findDeadPersonalToken(
             orgId: found.org_id,
             userId: found.user_id,
             reason: found.revoked_at !== null ? 'revoked' : 'expired',
+            revokedReason: found.revoked_reason as PersonalTokenRevokedReason | null,
+            endedLongAgo: found.ended_long_ago === true,
         }
     })
 }

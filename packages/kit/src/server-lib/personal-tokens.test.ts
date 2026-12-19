@@ -334,6 +334,160 @@ describe('a refused token on the audit trail (sign-in.failed, safeinsights/sssb#
         expect(rows.map((r) => [r.actor_user_id, r.org_id, r.detail])).toEqual([[who, depot, { reason: 'standing' }]])
     })
 
+    /** Moves the token's `sign-in.failed` rows out of their window, and makes this process forget them. */
+    async function pastTheWindow(tokenId: string) {
+        await fakeDb
+            .getDb()
+            .updateTable('audit_events')
+            .set({ at: new Date(Date.now() - 16 * 60 * 1_000).toISOString() as never })
+            .where('action', '=', 'sign-in.failed')
+            .where('credential_id', '=', tokenId)
+            .execute()
+        forgetRefusedTokens()
+    }
+
+    test('records nothing more for a token revoked when its owner left the team, past the window too', async () => {
+        const { token, row } = await issue()
+        standing.member = null
+        await expect(requirePersonCaller(call(token), personalTokens)).rejects.toBeInstanceOf(AuthRequiredError)
+        await pastTheWindow(row.id)
+        // Revoked for `standing`: its owner is gone from the team, so the team's trail takes no more of their refusals.
+        await expect(requirePersonCaller(call(token), personalTokens)).rejects.toBeInstanceOf(AuthRequiredError)
+        expect((await failedRows(row.id)).map((r) => r.detail)).toEqual([{ reason: 'standing' }])
+    })
+
+    test("records nothing for a token revoked by a manager's removal of its owner", async () => {
+        const { token, row } = await issue()
+        expect(
+            await tokens.revokeMemberPersonalTokens({
+                tenantId: harbor,
+                orgId: depot,
+                userId: who,
+                actorUserId: 'fixture-lead',
+            }),
+        ).toBe(1)
+        standing.member = null
+        await expect(requirePersonCaller(call(token), personalTokens)).rejects.toBeInstanceOf(AuthRequiredError)
+        expect(await failedRows(row.id)).toEqual([])
+    })
+
+    test('records nothing for a token that stopped more than a week ago, revoked or expired', async () => {
+        const revoked = await issue({ label: 'revoked' })
+        const expired = await issue({ label: 'expired', expiresAt: new Date(Date.now() + DAY) })
+        const recent = await issue({ label: 'recent' })
+        const raw = fakeDb.getDb()
+        await raw
+            .updateTable('personal_tokens')
+            .set({
+                created_at: new Date(Date.now() - 10 * DAY).toISOString() as never,
+                revoked_at: new Date(Date.now() - 8 * DAY).toISOString() as never,
+                revoked_reason: 'owner',
+            })
+            .where('id', '=', revoked.row.id)
+            .execute()
+        await raw
+            .updateTable('personal_tokens')
+            .set({
+                created_at: new Date(Date.now() - 10 * DAY).toISOString() as never,
+                expires_at: new Date(Date.now() - 8 * DAY).toISOString() as never,
+            })
+            .where('id', '=', expired.row.id)
+            .execute()
+        await raw
+            .updateTable('personal_tokens')
+            .set({
+                created_at: new Date(Date.now() - 10 * DAY).toISOString() as never,
+                revoked_at: new Date(Date.now() - 6 * DAY).toISOString() as never,
+                revoked_reason: 'owner',
+            })
+            .where('id', '=', recent.row.id)
+            .execute()
+        for (const { token } of [revoked, expired, recent])
+            await expect(requirePersonCaller(call(token), personalTokens)).rejects.toBeInstanceOf(AuthRequiredError)
+        expect(await failedRows(revoked.row.id)).toEqual([])
+        expect(await failedRows(expired.row.id)).toEqual([])
+        expect((await failedRows(recent.row.id)).map((r) => r.detail)).toEqual([{ reason: 'revoked' }])
+    })
+
+    /** Writes `count` `sign-in.failed` rows in the team `orgId` now, as `actor`'s; returns a function that removes them. */
+    async function fillWindow(orgId: string, actor: string, count: number) {
+        const raw = fakeDb.getDb()
+        await raw
+            .insertInto('audit_events')
+            .values(
+                Array.from({ length: count }, () => ({
+                    tenant_id: harbor,
+                    org_id: orgId,
+                    actor_user_id: actor,
+                    action: 'sign-in.failed',
+                    subject_type: 'PersonalToken',
+                    subject_id: crypto.randomUUID(),
+                    credential_kind: 'api-token',
+                    credential_id: crypto.randomUUID(),
+                    detail: JSON.stringify({ reason: 'revoked' }) as never,
+                })),
+            )
+            .execute()
+        return {
+            age: () =>
+                raw
+                    .updateTable('audit_events')
+                    .set({ at: new Date(Date.now() - 16 * 60 * 1_000).toISOString() as never })
+                    .where('actor_user_id', '=', actor)
+                    .where('org_id', '=', orgId)
+                    .execute(),
+            remove: () => raw.deleteFrom('audit_events').where('actor_user_id', '=', actor).execute(),
+        }
+    }
+
+    /** A token of `userId` in `orgId`, revoked by its owner, and refused once at a route. */
+    async function refuseRevoked(userId: string, orgId: string) {
+        const { token, row } = await issue({ userId, orgId })
+        expect(await tokens.revokeOwnPersonalToken({ tenantId: harbor, userId, id: row.id })).toBe(true)
+        await expect(requirePersonCaller(call(token), personalTokens)).rejects.toBeInstanceOf(AuthRequiredError)
+        return { token, row }
+    }
+
+    test("one person at their cap in a team writes nothing more there, and stops nobody else's row", async () => {
+        const { FAILED_SIGN_IN_OWNER_CAP } = await import('../db/sign-ins')
+        const annex = (await orgIdForSlug(fakeDb, harbor, 'annex'))!
+        // This case's person has already written their cap's rows in the team's window, from other tokens.
+        const filled = await fillWindow(annex, who, FAILED_SIGN_IN_OWNER_CAP)
+        try {
+            const own = await refuseRevoked(who, annex)
+            expect(await failedRows(own.row.id)).toEqual([])
+            // Another member of the same team is not held by it.
+            const other = await refuseRevoked(`${who}-colleague`, annex)
+            expect(await failedRows(other.row.id)).toHaveLength(1)
+            // Once the person's rows are older than the window, their token's refusal is written.
+            await filled.age()
+            forgetRefusedTokens()
+            await expect(requirePersonCaller(call(own.token), personalTokens)).rejects.toBeInstanceOf(AuthRequiredError)
+            expect((await failedRows(own.row.id)).map((r) => r.org_id)).toEqual([annex])
+        } finally {
+            await filled.remove()
+        }
+    })
+
+    test("a team at its cap writes nothing more but a standing row, and another team's are written", async () => {
+        const { FAILED_SIGN_IN_TEAM_CAP } = await import('../db/sign-ins')
+        const steward = (await orgIdForSlug(fakeDb, harbor, 'steward'))!
+        const filled = await fillWindow(steward, `cap-filler-${who}`, FAILED_SIGN_IN_TEAM_CAP)
+        try {
+            const capped = await refuseRevoked(who, steward)
+            expect(await failedRows(capped.row.id)).toEqual([])
+            const elsewhere = await refuseRevoked(who, depot)
+            expect(await failedRows(elsewhere.row.id)).toHaveLength(1)
+            // The one row that says an owner is gone from the team is never capped.
+            const { token, row } = await issue({ userId: `${who}-leaver`, orgId: steward })
+            standing.member = null
+            await expect(requirePersonCaller(call(token), personalTokens)).rejects.toBeInstanceOf(AuthRequiredError)
+            expect((await failedRows(row.id)).map((r) => r.detail)).toEqual([{ reason: 'standing' }])
+        } finally {
+            await filled.remove()
+        }
+    })
+
     test('writes nothing for a token that matches no row, and answers every refusal alike', async () => {
         const { token, row } = await issue()
         const forged = `${token.slice(0, -1)}${token.endsWith('0') ? '1' : '0'}`

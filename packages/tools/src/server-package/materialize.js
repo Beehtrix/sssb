@@ -24,6 +24,9 @@
 // used undeclared may now resolve to another version (the top-level entry where pnpm's hoisting directory held
 // another, or the one its new neighbours depend on).
 //
+// A `.env` or `.env.*` file (one Next copied into the standalone tree from the app, say) is left out, wherever it is:
+// the server's environment is the Lambda's, which the deployment supplies, and a file of secrets has no place in the zip.
+//
 // A link that points outside the standalone tree is refused: the server would have read it from the build machine,
 // and it is not in the bundle. A link that points nowhere is dropped, as Node would find nothing there either.
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, statSync } from 'node:fs'
@@ -31,6 +34,9 @@ import path from 'node:path'
 
 /** How deep a placement may be: a dependency cycle between two versions of each package would otherwise nest forever. */
 const MAX_DEPTH = 96
+
+/** The name of a dotenv file: `.env`, or `.env.` and anything (`.env.local`, `.env.production`). */
+const DOTENV = /^\.env(?:\..*)?$/s
 
 /** A refusal the command prints without a stack. */
 export class MaterializeError extends Error {}
@@ -138,9 +144,9 @@ export function materialize(source, dest) {
                 if (statSync(target).isDirectory()) {
                     if (chain.includes(target)) continue
                     copyDir(target, into, [...chain, target])
-                } else copyFile(target, into)
+                } else if (!DOTENV.test(name)) copyFile(target, into)
             } else if (stat.isDirectory()) copyDir(at, into, chain)
-            else if (stat.isFile()) copyFile(at, into)
+            else if (stat.isFile() && !DOTENV.test(name)) copyFile(at, into)
         }
     }
 

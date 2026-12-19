@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { sql } from 'kysely'
 import {
     findAndTouchLivePersonalToken,
+    findDeadPersonalToken,
     insertPersonalToken,
     listPersonalTokens,
     revokePersonalToken,
@@ -306,6 +307,17 @@ async function proveStore(
     expect(await revokePersonalToken(dbPort, { ...base, userId })).toBe(true)
     expect(await revokePersonalToken(dbPort, { ...base, userId })).toBe(false)
     expect(await findAndTouchLivePersonalToken(dbPort, alphaTenantId, hash)).toBe(null)
+
+    // a dead token is found as dead, with why it was revoked and whether it stopped more than a week ago
+    const dead = await findDeadPersonalToken(dbPort, alphaTenantId, hash)
+    expect(JSON.stringify([dead?.id, dead?.reason, dead?.revokedReason, dead?.endedLongAgo])).toBe(
+        JSON.stringify([tokenId, 'revoked', 'owner', false]),
+    )
+    const old = await findDeadPersonalToken(dbPort, alphaTenantId, expiredHash)
+    expect(JSON.stringify([old?.reason, old?.revokedReason, old?.endedLongAgo])).toBe(
+        JSON.stringify(['expired', null, true]),
+    )
+    expect(await findDeadPersonalToken(dbPort, demoTenantId, hash)).toBe(null)
 
     // the team's revocation: every live one of theirs in the team, each audited
     for (const label of ['one', 'two']) {

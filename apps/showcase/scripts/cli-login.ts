@@ -39,9 +39,19 @@ export interface LoopbackLoginOptions {
     timeoutMs?: number
 }
 
+/**
+ * `text` without the slashes it ends with, in one pass: a pattern such as `/\/+$/` retries each run of slashes from
+ * every position in it, which takes seconds on a long run that does not end the text.
+ */
+export function withoutTrailingSlashes(text: string): string {
+    let end = text.length
+    while (end > 0 && text.charCodeAt(end - 1) === 0x2f) end--
+    return text.slice(0, end)
+}
+
 /** Starts a login: listens, and answers the approval address and the token to come. */
 export async function startLoopbackLogin(options: LoopbackLoginOptions): Promise<LoopbackLogin> {
-    const origin = options.origin.replace(/\/+$/, '')
+    const origin = withoutTrailingSlashes(options.origin)
     // The code, the verifier and the token cross this connection: https, but for an app on this machine.
     const { protocol, hostname: host } = new URL(origin)
     // Only names Node itself keeps on this machine: not `*.localhost`, which a resolver may forward.

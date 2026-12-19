@@ -12,6 +12,11 @@ import type { DbPort } from '../ports/db'
  *   ({@link REMEMBERED} at most, then forgotten all at once), and in the database, whose insert checks for a row of the
  *   token's in the window in the same statement, so a script retrying a dead token against many servers writes a row
  *   or two, never one per request.
+ * - **About 20 rows per person per team, and 500 per team, in the same window** (`FAILED_SIGN_IN_OWNER_CAP`,
+ *   `FAILED_SIGN_IN_TEAM_CAP`), every token's together, checked in the same insert, never for a `standing` refusal: past
+ *   either a refusal writes nothing, and the server's log says so at most once a minute, naming the teams by id (never
+ *   the person or the token). Each token's own limit alone left the rows a holder of many dead tokens could write
+ *   unbounded, and a cap shared by the whole team alone would let one member's replays silence everyone else's.
  * - **Never after an erasure.** The write declines while an erasure of the owner runs or settles in the tenant, and past
  *   a deadline the caller sets when it reads the request (`SIGN_IN_WRITE_DEADLINE_MS` ahead, by the database's clock),
  *   so a write frozen mid-flight cannot land after the erasure's settle pass (../db/sign-ins.ts).
@@ -29,9 +34,16 @@ const REMEMBERED = 10_000
 /** How often, at most, a line says how many tokens matching no row were refused. */
 const UNMATCHED_LOG_MS = 60 * 1_000
 
+/** How often, at most, a line says that refusals went unrecorded for a team's cap. */
+const CAPPED_LOG_MS = 60 * 1_000
+
 /** Token row id (within its tenant) → until when this process records nothing more for it. */
 const recordedUntil = new Map<string, number>()
 let unmatched = { count: 0, loggedAt: Number.NEGATIVE_INFINITY }
+/** Teams (by org id) whose refusals went unrecorded for a cap since the last line, with how many; and when that was. */
+let capped = { teams: new Map<string, number>(), loggedAt: Number.NEGATIVE_INFINITY }
+/** The most teams one line names; the rest are counted. */
+const CAPPED_TEAMS_LOGGED = 10
 
 /** What {@link recordRefusedToken} is told: the matched row's tenant, team, owner and id, and why it was refused. */
 export type RefusedToken = FailedSignIn
@@ -64,6 +76,8 @@ export async function recordRefusedToken(
             // Past its deadline (held up, or the clocks differ): not recorded, so the token's next refusal may try
             // again. Written, already in its window, or declined for an erasure of the owner: settled.
             if (outcome === 'late') forget()
+            // Past the team's cap: settled for the token's window too, and said in the log, at most once a minute.
+            if (outcome === 'capped') noteCapped(refused.orgId, now(), log)
             return 'done' as const
         },
         (error: unknown) => {
@@ -83,6 +97,22 @@ export async function recordRefusedToken(
     } finally {
         clearTimeout(timer)
     }
+}
+
+/**
+ * Notes a refusal a cap left unrecorded in the team `orgId`, and says so in the log at most once a minute: the teams by
+ * id (an org id names no person), each with how many. An operator finds the team, and its trail names who filled it.
+ */
+function noteCapped(orgId: string, at: number, log: (message: string) => void): void {
+    capped.teams.set(orgId, (capped.teams.get(orgId) ?? 0) + 1)
+    if (at - capped.loggedAt < CAPPED_LOG_MS) return
+    const teams = [...capped.teams]
+    const named = teams.slice(0, CAPPED_TEAMS_LOGGED).map(([team, count]) => `${team} (${count})`)
+    const more = teams.length > CAPPED_TEAMS_LOGGED ? ` and ${teams.length - CAPPED_TEAMS_LOGGED} more` : ''
+    log(
+        `[personal-tokens] refused tokens not recorded for a cap on sign-in.failed rows in ${FAILED_SIGN_IN_WINDOW_MS / 60_000} minutes, in team(s) ${named.join(', ')}${more}`,
+    )
+    capped = { teams: new Map(), loggedAt: at }
 }
 
 /**
@@ -124,4 +154,5 @@ export function noteUnmatchedToken(options: { now?: () => number; log?: (message
 export function forgetRefusedTokens(): void {
     recordedUntil.clear()
     unmatched = { count: 0, loggedAt: Number.NEGATIVE_INFINITY }
+    capped = { teams: new Map(), loggedAt: Number.NEGATIVE_INFINITY }
 }

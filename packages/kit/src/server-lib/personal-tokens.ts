@@ -276,6 +276,10 @@ async function refused(tenantId: string, hash: string): Promise<void> {
         return
     }
     if (dead === null) return noteUnmatchedToken()
+    // No row once the token's refusals say nothing new: it stopped more than DEAD_TOKEN_RECORDED_DAYS ago, or it was
+    // revoked because its owner left the team (`standing`, `member-removed`), whose trail is no longer theirs to write
+    // in. The refusal that found them gone already wrote its row (`standing`, in `standingLost`).
+    if (dead.endedLongAgo || dead.revokedReason === 'standing' || dead.revokedReason === 'member-removed') return
     await recordRefusedToken(
         db,
         {
@@ -301,8 +305,12 @@ async function refused(tenantId: string, hash: string): Promise<void> {
  *
  * A token refused against its own row, revoked, expired, or its owner no longer a member of its team, is recorded on
  * the team's audit trail as `sign-in.failed` (reason `revoked`, `expired` or `standing`), as its owner, at most once
- * per token in 15 minutes (./failed-sign-ins.ts): the tenant, team and person are the row's, never the request's. A
- * token matching no row is a line in the server's log. The caller's 401 is the same either way.
+ * per token in 15 minutes, and about `FAILED_SIGN_IN_OWNER_CAP` rows per owner and `FAILED_SIGN_IN_TEAM_CAP` per team
+ * in that window but for a `standing` row (./failed-sign-ins.ts):
+ * the tenant, team and person are the row's, never the request's. Not recorded: a token that stopped more than
+ * `DEAD_TOKEN_RECORDED_DAYS` days ago, and one revoked because its owner left the team (`standing`, `member-removed`),
+ * past the one `standing` row of the refusal that found them gone. A token matching no row is a line in the server's
+ * log. The caller's 401 is the same either way.
  */
 export const personalTokens: PersonCredentialVerifier = Object.freeze({
     header: PERSONAL_TOKEN_HEADER,
