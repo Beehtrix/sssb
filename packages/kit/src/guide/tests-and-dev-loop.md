@@ -90,8 +90,8 @@ Read this before writing tests, running the app in development, ticking schedule
   Its field renders `<DemoFill secret={{ kind: 'app:<name>' }} onFill={…} />`, and the screen that hands the person a
   new one `<DemoFill … offerToSave={value} />`; `frame` draws it in a frame of your own, keeping its heading and the
   line that says it is the demo's stand-in. Nothing a real build loads may import that module, the host or the static
-  demo: the conformance suite's `simulated-only` check follows your routing files' imports, every one but an
-  `import()`.
+  demo: the conformance suite's `simulated-only` check follows the imports of your routing files and seam modules,
+  every one but an `import()`, which must sit behind `isSimulated`.
 - In a linked git worktree the app's ports are derived per checkout, so parallel sessions never adopt each other's dev
   server; `pnpm exec sssb port`, run from the app, prints its port. An app declares its port slot in its package.json,
   `"sssb": { "port": { "name": "ledger", "default": 3800 } }`, and reads its override from `LEDGER_PORT`; its scripts and

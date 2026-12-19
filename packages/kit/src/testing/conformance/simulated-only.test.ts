@@ -86,6 +86,18 @@ export default function Layout({ children }) { return <SimulatorHost>{children}<
         ])
     })
 
+    it('reads the seam modules, which SSSB itself loads in every real build', () => {
+        const appDir = app({
+            'app/page.tsx': 'export default function Page() { return null }\n',
+            'demo/fill-kinds.ts': KINDS,
+            // The Simulator seam is read by SSSB's own adapters, whether or not a file of the app's imports it.
+            'app-config/simulator.ts': `export const flags = []\nexport { demoFillKinds } from '../demo/fill-kinds'\n`,
+        })
+        expect(simulatedOnlyLeaks(appDir).leaks).toEqual([
+            'src/demo/fill-kinds.ts loads @sssb/kit/components/demo-fill/app-kinds (from src/app-config/simulator.ts)',
+        ])
+    })
+
     it('reads route handlers, the proxy and instrumentation as files a real build loads, and the static demo as not', () => {
         const appDir = app({
             'app/api/x/route.ts': `export { world } from '@sssb/kit/demo-static/world'\n`,

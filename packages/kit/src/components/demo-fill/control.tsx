@@ -113,16 +113,45 @@ function DemoFillControl({ secret, onFill, offerToSave, frame }: DemoFillProps) 
             setShown(null)
             return null
         }
+        if (action === 'copy') return copyEntry()
         const entry = await entryOrWhy()
         if ('why' in entry) return entry.why
-        if (action === 'copy') {
-            await navigator.clipboard.writeText(entry.value)
+        if (!live.current) return null
+        // A shown value follows the latest one asked for: an authenticator's code changes every 30 seconds.
+        if (action === 'show' || shown !== null) setShown(entry.value)
+        if (action === 'fill') onFill?.(entry.value)
+        return null
+    }
+
+    /**
+     * Copies the entry. The clipboard write starts within the press, with the value still on its way, where the browser
+     * can (`ClipboardItem` with a promise): a browser that wants the write inside the gesture (Safari) refuses one made
+     * after a request has come back. Elsewhere it writes once the value is in.
+     */
+    async function copyEntry(): Promise<Said | null> {
+        const entry = entryOrWhy()
+        if (typeof ClipboardItem === 'function' && typeof navigator.clipboard.write === 'function') {
+            const text = entry.then((got) => {
+                if ('why' in got) throw new Error(got.why)
+                return new Blob([got.value], { type: 'text/plain' })
+            })
+            try {
+                await navigator.clipboard.write([new ClipboardItem({ 'text/plain': text })])
+            } catch (error) {
+                const got = await entry
+                if ('why' in got) return got.why
+                throw error
+            }
+            const got = await entry
+            if ('why' in got) return got.why
+            if (live.current && shown !== null) setShown(got.value)
             return 'copied'
         }
-        if (!live.current) return null
-        if (action === 'show') setShown(entry.value)
-        else onFill?.(entry.value)
-        return null
+        const got = await entry
+        if ('why' in got) return got.why
+        await navigator.clipboard.writeText(got.value)
+        if (live.current && shown !== null) setShown(got.value)
+        return 'copied'
     }
 
     /** Runs one action, holding the others off until it settles. */
@@ -155,6 +184,9 @@ function DemoFillControl({ secret, onFill, offerToSave, frame }: DemoFillProps) 
             loading={pending === action}
             disabled={pending !== null && pending !== action}
             onClick={() => void act(action)}
+            // "Show", "Copy" and "Fill" alone say nothing of which secret: the heading names it.
+            aria-describedby={headingId}
+            {...(action === 'show' ? { 'aria-pressed': shown !== null } : {})}
             data-testid={testId}
         >
             {label}
@@ -178,7 +210,7 @@ function DemoFillControl({ secret, onFill, offerToSave, frame }: DemoFillProps) 
                     data-testid={`${id}-value`}
                     style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
                 >
-                    {shown ?? t('demoFillMasked')}
+                    {shown ?? <span aria-label={t('demoFillHidden')}>{t('demoFillMasked')}</span>}
                 </Text>
             ) : null}
             <Group gap="xs" wrap="wrap">
@@ -239,7 +271,7 @@ export function DemoFillProvider({
     nameOf: DemoFillNameOf
     children: ReactNode
 }) {
-    const merged = useMemo<DemoFillSources>(() => ({ ...sources, ...app?.kinds }), [sources, app])
+    const merged = useMemo<DemoFillSources>(() => ({ ...sources, ...appKindsOnly(app) }), [sources, app])
     const value = useMemo<Sources>(() => ({ sources: merged, nameOf }), [merged, nameOf])
     const host = useMemo<DemoFillHost>(() => {
         const kinds = (Object.keys(merged) as DemoSecretKind[]).filter((kind) => merged[kind] !== undefined)
@@ -254,6 +286,23 @@ export function DemoFillProvider({
             <DemoFillContext.Provider value={host}>{children}</DemoFillContext.Provider>
         </SourcesContext.Provider>
     )
+}
+
+/**
+ * An app's kinds as the provider takes them: only `app:<name>` entries kept by a keeper SSSB names, whatever reached it
+ * (a cast, or plain JavaScript, can skip `defineDemoFillKinds`), so none can stand for one of SSSB's kinds.
+ */
+function appKindsOnly(app: DemoFillAppKinds | undefined): DemoFillSources {
+    const kept: DemoFillSources = {}
+    for (const [name, source] of Object.entries(app?.kinds ?? {})) {
+        if (
+            /^app:[a-z0-9][a-z0-9-]*$/.test(name) &&
+            Object.hasOwn(HEADING, source.keeper) &&
+            typeof source.entry === 'function'
+        )
+            kept[name as `app:${string}`] = source
+    }
+    return kept
 }
 
 /**

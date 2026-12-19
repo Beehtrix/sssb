@@ -145,10 +145,18 @@ describe('the demo fill in a real build', () => {
         expect(importers.has('components/demo-fill.tsx')).toBe(false)
         expect(EXPORTED).toContain('components/demo-fill.tsx')
         // `app-kinds` is published on purpose, for an app's simulated-only modules: the conformance suite's
-        // `simulated-only` check holds an app's real build to never loading it.
+        // `simulated-only` check holds an app's real build to never loading it. So it may never load the control or
+        // the server's sources itself, or an app that loads it would carry them.
         expect(
-            EXPORTED.filter((file) => importers.has(file) && !SIMULATED_HOSTS(file) && !IMPLEMENTATION.includes(file)),
+            EXPORTED.filter(
+                (file) => importers.has(file) && !SIMULATED_HOSTS(file) && file !== 'components/demo-fill/app-kinds.ts',
+            ),
         ).toEqual([])
+        const loadersOfControl = importersOf(
+            ['components/demo-fill/control.tsx', 'components/demo-fill/server-sources.ts'],
+            GRAPH,
+        )
+        expect(loadersOfControl.has('components/demo-fill/app-kinds.ts')).toBe(false)
     })
 
     it('reads a value import, a re-export, an import() and a require() as edges, and a type-only import as none', () => {

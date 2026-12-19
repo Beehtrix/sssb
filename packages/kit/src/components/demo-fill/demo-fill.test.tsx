@@ -119,6 +119,14 @@ describe('the slot', () => {
         expect(container.querySelector('[data-demo-fill]')).toBeNull()
     })
 
+    it('offers to save no empty value', async () => {
+        const container = await render(<DemoFill secret={{ kind: 'app:encryption-key' }} offerToSave="" />, {
+            sources: {},
+            app: appKey().app,
+        })
+        expect(container.querySelector('[data-demo-fill]')).toBeNull()
+    })
+
     it('offers to save only a kind whose source can keep it', async () => {
         const container = await render(
             <DemoFill secret={{ kind: 'authenticator-code' }} offerToSave="123456" />,
@@ -193,6 +201,51 @@ describe("the keeper's stand-in", () => {
 })
 
 describe('Show, Copy and Fill', () => {
+    it('names which secret each button acts on, and says whether the value is shown', async () => {
+        const container = await render(<DemoFill secret={{ kind: 'backup-code' }} onFill={vi.fn()} />, fixedSources())
+        const frame = byTestId(container, 'demo-fill-backup-code-frame')!
+        const headingId = frame.getAttribute('aria-labelledby')!
+        for (const id of ['show', 'copy']) {
+            expect(byTestId(container, `demo-fill-backup-code-${id}`)!.getAttribute('aria-describedby')).toBe(headingId)
+        }
+        expect(fillButton(container, 'backup-code')!.getAttribute('aria-describedby')).toBe(headingId)
+        const show = byTestId(container, 'demo-fill-backup-code-show')!
+        expect(show.getAttribute('aria-pressed')).toBe('false')
+        expect(container.querySelector(`[aria-label="${copy.demoFillHidden}"]`)).not.toBeNull()
+        await press(show)
+        expect(show.getAttribute('aria-pressed')).toBe('true')
+    })
+
+    it('keeps a shown value to the latest one asked for, as a code changes', async () => {
+        let code = 0
+        const container = await render(<DemoFill secret={{ kind: 'authenticator-code' }} onFill={vi.fn()} />, {
+            sources: {
+                'authenticator-code': { keeper: 'authenticator-app', entry: async () => String(111111 * ++code) },
+            },
+        })
+        await press(byTestId(container, 'demo-fill-authenticator-code-show')!)
+        expect(byTestId(container, 'demo-fill-authenticator-code-value')!.textContent).toBe('111111')
+        await press(fillButton(container, 'authenticator-code')!)
+        expect(byTestId(container, 'demo-fill-authenticator-code-value')!.textContent).toBe('222222')
+    })
+
+    it('starts the clipboard write within the press where the browser can, with the value on its way', async () => {
+        const writes: Promise<Blob>[] = []
+        class FakeClipboardItem {
+            constructor(items: Record<string, Promise<Blob>>) {
+                writes.push(items['text/plain']!)
+            }
+        }
+        vi.stubGlobal('ClipboardItem', FakeClipboardItem)
+        const write = vi.fn(async () => undefined)
+        vi.stubGlobal('navigator', { ...navigator, clipboard: { write, writeText: vi.fn() } })
+        const container = await render(<DemoFill secret={{ kind: 'backup-code' }} onFill={vi.fn()} />, fixedSources())
+        await press(byTestId(container, 'demo-fill-backup-code-copy')!)
+        expect(write).toHaveBeenCalledTimes(1)
+        expect(await (await writes[0]!).text()).toBe('abcde-12345')
+        expect(byTestId(container, 'demo-fill-backup-code-status')!.textContent).toBe(copy.demoFillCopied)
+    })
+
     it('masks the entry until Show, which asks the source and shows it, and Hide masks it again', async () => {
         const { sources, asked } = fixedSources()
         const container = await render(<DemoFill secret={{ kind: 'backup-code' }} onFill={vi.fn()} />, { sources })
@@ -362,6 +415,53 @@ describe("an app's own kinds", () => {
         expect(container.querySelector('[data-demo-fill="authenticator-code"]')).not.toBeNull()
     })
 
+    it('offers again, as unsaved, a new value after one was saved', async () => {
+        const { app, save } = appKey()
+        const container = document.createElement('div')
+        document.body.append(container)
+        const root = createRoot(container)
+        const nameOf = nameFromPeople(PEOPLE, 'person:ana')
+        const tree = (value: string) => (
+            <NextIntlClientProvider locale="en" messages={enFramework}>
+                <MantineProvider>
+                    <DemoFillProvider sources={{}} app={app} nameOf={nameOf}>
+                        <DemoFill secret={{ kind: 'app:encryption-key' }} offerToSave={value} />
+                    </DemoFillProvider>
+                </MantineProvider>
+            </NextIntlClientProvider>
+        )
+        await act(async () => root.render(tree('first key')))
+        await press(byTestId(container, 'demo-fill-app:encryption-key-save')!)
+        expect(byTestId(container, 'demo-fill-app:encryption-key-save')!.textContent).toBe(copy.demoFillSaved)
+        await act(async () => root.render(tree('second key')))
+        expect(byTestId(container, 'demo-fill-app:encryption-key-save')!.textContent).toBe(copy.demoFillSave)
+        expect(save.mock.calls.map(([, value]) => value)).toEqual(['first key'])
+        act(() => root.unmount())
+        container.remove()
+    })
+
+    it("never stand for one of SSSB's kinds, nor render with a keeper SSSB does not name, however they were made", async () => {
+        const entry = async () => 'from the app'
+        // A cast, or plain JavaScript, skips defineDemoFillKinds.
+        const smuggled = {
+            kinds: {
+                'authenticator-code': { keeper: 'authenticator-app', entry },
+                'app:odd': { keeper: 'vault', entry },
+            },
+        } as unknown as DemoFillAppKinds
+        const onFill = vi.fn()
+        const container = await render(
+            <>
+                <DemoFill secret={{ kind: 'authenticator-code' }} onFill={onFill} />
+                <DemoFill secret={{ kind: 'app:odd' }} onFill={onFill} />
+            </>,
+            { sources: fixedSources().sources, app: smuggled },
+        )
+        await press(fillButton(container, 'authenticator-code')!)
+        expect(onFill.mock.calls).toEqual([['123456']])
+        expect(container.querySelector('[data-demo-fill="app:odd"]')).toBeNull()
+    })
+
     it('are refused unless named app:<name>, kept by a keeper SSSB names, and answered by functions', () => {
         const entry = async () => null
         const kinds = (name: string, source: DemoFillSource) =>
@@ -371,9 +471,9 @@ describe("an app's own kinds", () => {
             /app:<lower-case name>/,
         )
         expect(() => kinds('app:key', { keeper: 'vault' as 'password-manager', entry })).toThrow(/keeper/)
-        expect(() =>
-            kinds('app:key', { keeper: 'password-manager', entry: 'x' as unknown as typeof entry }),
-        ).toThrow(/entry/)
+        expect(() => kinds('app:key', { keeper: 'password-manager', entry: 'x' as unknown as typeof entry })).toThrow(
+            /entry/,
+        )
         expect(() =>
             kinds('app:key', { keeper: 'password-manager', entry, save: 1 as unknown as () => Promise<void> }),
         ).toThrow(/save/)

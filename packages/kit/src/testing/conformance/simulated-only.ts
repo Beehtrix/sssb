@@ -14,14 +14,19 @@ import type { CheckImpl } from './types'
  * fill's control or the app's simulated secrets in every page; it renders nothing there, which is why nothing else
  * shows it.
  *
- * How it reads the app: from the files Next loads in a real build, every routing file under `src/app` (pages, layouts
- * and the rest of the rendering files, route handlers, metadata routes) and `src/proxy`, `src/middleware` and
- * `src/instrumentation*`, it follows the app's own imports (a relative path, `@/` for `src/`, `@sssb/app-config/` for
- * its seam) through import and export declarations, `import x = require()` and `require()` of a literal, as the
- * `real-auth-provider` check does, and fails a file so reached that loads a simulated-only module. An `import()` is not
- * followed: it is how a module is kept to simulated mode, and the check cannot read whether it sits behind
- * `isSimulated`, so write it there. An `import type`, or one whose every name is a type, loads nothing and is not
- * followed. Not read: a workspace package of the app's, a path alias but those two, and a file behind a symbolic link.
+ * How it reads the app: from the files a real build loads, every routing file under `src/app` (pages, layouts and the
+ * rest of the rendering files, route handlers, metadata routes), `src/proxy`, `src/middleware` and
+ * `src/instrumentation*`, and every seam module under `src/app-config` (SSSB's own real-build code loads them), it
+ * follows the app's own imports (a relative path, `@/` for `src/`, `@sssb/app-config/` for its seam) through import and
+ * export declarations, `import x = require()` and `require()` of a literal, as the `real-auth-provider` check does, and
+ * fails a file so reached that loads a simulated-only module. An `import()` is not followed: it is how a module is kept
+ * to simulated mode. An `import type`, or one whose every name is a type, loads nothing and is not followed.
+ *
+ * What it cannot read, each of which can let a real leak pass: whether an `import()` sits behind `isSimulated` (a
+ * client page's ungated `import()`, `next/dynamic` included, is in the real build), so write it there; a type import
+ * written with only inline `type` names, which an app compiled under `verbatimModuleSyntax` still loads; a path alias
+ * but `@/`; a workspace package of the app's; and a file behind a symbolic link. A type imported without `type` is
+ * read as loading its module, which TypeScript would erase: mark it `type`.
  */
 
 const SIMULATED_ONLY: readonly string[] = [
@@ -33,6 +38,7 @@ const SIMULATED_ONLY: readonly string[] = [
 /** The files Next loads under `src/app` in a real build: routing files, rendering and route handlers alike. */
 const ROUTING =
     /^(page|layout|template|default|not-found|global-not-found|error|global-error|loading|forbidden|unauthorized|route|sitemap|robots|manifest|opengraph-image|twitter-image|icon|apple-icon)\.(tsx?|jsx?|mts|cts|mjs|cjs)$/
+const SOURCE = /\.(tsx?|jsx?|mts|cts|mjs|cjs)$/
 /** The files Next loads from `src` itself. */
 const TOP_LEVEL = /^(proxy|middleware|instrumentation(-client)?)\.(tsx?|jsx?|mts|cts|mjs|cjs)$/
 
@@ -48,6 +54,26 @@ function routingFiles(dir: string, unreadable: Map<string, string>): string[] {
         const full = path.join(dir, entry.name)
         if (entry.isDirectory()) return routingFiles(full, unreadable)
         return entry.isFile() && ROUTING.test(entry.name) ? [full] : []
+    })
+}
+
+/**
+ * The app's seam modules, `src/app-config/**`, less tests and stories: SSSB's own real-build code loads them (its
+ * adapters read the Simulator seam, its registry the rest), so a seam module is in every real build whether or not a
+ * file of the app's imports it.
+ */
+function seamFiles(dir: string, unreadable: Map<string, string>): string[] {
+    let entries
+    try {
+        entries = readdirSync(dir, { withFileTypes: true })
+    } catch (error) {
+        unreadable.set(dir, (error as Error).message)
+        return []
+    }
+    return entries.flatMap((entry) => {
+        const full = path.join(dir, entry.name)
+        if (entry.isDirectory()) return seamFiles(full, unreadable)
+        return entry.isFile() && SOURCE.test(entry.name) && !/\.(test|stories)\.[a-z]+$/.test(entry.name) ? [full] : []
     })
 }
 
@@ -84,7 +110,12 @@ export function simulatedOnlyLeaks(appDir: string): { walked: number; leaks: str
     const appRoot = path.join(srcDir, 'app')
     const unreadable = new Map<string, string>()
     if (!isDirectory(appRoot)) return { walked: 0, leaks: [], unreadable: [] }
-    const roots = [...routingFiles(appRoot, unreadable), ...topLevelFiles(srcDir)]
+    const seamDir = path.join(srcDir, 'app-config')
+    const roots = [
+        ...routingFiles(appRoot, unreadable),
+        ...topLevelFiles(srcDir),
+        ...(isDirectory(seamDir) ? seamFiles(seamDir, unreadable) : []),
+    ]
     const resolve = resolverFor(srcDir)
     const rel = (file: string) => relativeTo(appDir, file)
     // Each file once, with the entry file it was first reached from.

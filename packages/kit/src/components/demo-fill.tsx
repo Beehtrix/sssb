@@ -28,14 +28,17 @@ export type { DemoFillParts, DemoFillProps, DemoSecret } from './demo-fill/conte
  * `defineDemoFillKinds`, `@sssb/kit/components/demo-fill/app-kinds`). `frame` draws it in the app's own frame instead
  * of SSSB's, from its parts (`DemoFillParts`): keep the heading and the stand-in line, which say what plays the keeper.
  *
- * It renders nothing for a kind its host has no source for, nor offers to save a kind its source cannot keep. `onFill`
+ * It renders nothing for a kind its host has no source for, nor offers to save a kind its source cannot keep, or an
+ * empty value. A new secret, person or value to save starts the control afresh. `onFill`
  * gets the value once per press; focus the field there if the person should go on typing or press Enter.
  */
 export function DemoFill(props: DemoFillProps) {
     const host = useContext(DemoFillContext)
     const kind = props.secret.kind
     if (!host || !host.kinds.has(kind)) return null
-    if (props.offerToSave !== undefined && !host.saving.has(kind)) return null
+    if (props.offerToSave !== undefined && (props.offerToSave === '' || !host.saving.has(kind))) return null
     const { Control } = host
-    return <Control {...props} />
+    // A new secret, person or value to save is a new control: nothing it said or showed about the last one stays.
+    const person = 'person' in props.secret ? (props.secret.person ?? '') : ''
+    return <Control key={`${kind}\u0000${person}\u0000${props.offerToSave ?? ''}`} {...props} />
 }
