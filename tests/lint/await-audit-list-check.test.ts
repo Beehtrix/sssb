@@ -36,6 +36,14 @@ ruleTester.run('sssb/await-audit-list-check', rule, {
         { code: `${IMPORT}const g = (user) => canReadAuditList(user).catch(() => false)` },
         { code: `${IMPORT}const g = (user) => Promise.all([canReadAuditList(user), 1])` },
         { code: `${IMPORT}const g = (user) => Promise.allSettled([1, canReadAuditList(user)])` },
+        // handed on through a conditional, a logical operator's right side, a sequence's last expression, an optional call
+        { code: `${IMPORT}async function f(a, u) { return a ? canReadAuditList(u) : false }` },
+        { code: `${IMPORT}async function f(a, u) { return !(await (a && canReadAuditList(u))) }` },
+        { code: `${IMPORT}async function f(a, u) { return await (a ? canReadAuditList(u) : false) }` },
+        { code: `${IMPORT}async function f(u) { return await (log(), canReadAuditList(u)) }` },
+        { code: `${IMPORT}async function f(u) { return !(await canReadAuditList?.(u)) }` },
+        { code: `${IMPORT}async function f(u) { return (await Promise.all([canReadAuditList(u), 1]))[0] }` },
+        { code: `${IMPORT}async function f(u) { return await canReadAuditList(u).catch(() => false) }` },
         // under another local name, and through a namespace
         {
             code: "import { canReadAuditList as can } from '@sssb/kit/server-lib/audit-list'\nasync function f(u) { return await can(u) }",
@@ -75,6 +83,12 @@ ruleTester.run('sssb/await-audit-list-check', rule, {
         // an array that is not a Promise combinator's argument
         { code: `${IMPORT}export const g = (user) => [canReadAuditList(user)].every(Boolean)`, errors: unawaited() },
         { code: `${IMPORT}export const g = (user) => other.all([canReadAuditList(user)])`, errors: unawaited() },
+        // a chain or a combinator makes another promise, which is as truthy as this one
+        { code: `${IMPORT}export const g = (u) => !canReadAuditList(u).catch(() => false)`, errors: unawaited() },
+        { code: `${IMPORT}export const g = (u) => !Promise.all([canReadAuditList(u)])`, errors: unawaited() },
+        { code: `${IMPORT}export const g = (u) => (a ? canReadAuditList(u) : false) && 1`, errors: unawaited() },
+        { code: `${IMPORT}export const g = (u) => !(a && canReadAuditList(u))`, errors: unawaited() },
+        { code: `${IMPORT}export const g = (u) => !canReadAuditList?.(u)`, errors: unawaited() },
         // a .then that is not called is no consumption
         { code: `${IMPORT}export const g = (user) => !canReadAuditList(user).then`, errors: unawaited() },
         // under another local name, and through a namespace
@@ -123,6 +137,11 @@ describe('the app preset', () => {
                 path,
             ).toHaveLength(1)
         }
+    })
+
+    it('leaves a test file to await it as it likes', async () => {
+        const code = `${IMPORT}export const hidden = (u: never) => expect(canReadAuditList(u)).resolves.toBe(true)\n`
+        expect(await lint(`${APP}/src/domain/audit.test.ts`, code)).toEqual([])
     })
 
     it('says where to read about it, in the guide the workspace carries', async () => {

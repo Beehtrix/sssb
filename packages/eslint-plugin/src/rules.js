@@ -255,7 +255,7 @@ const directMkdtemp = {
 // stored value tested later compile, and a promise is always truthy, so a page
 // written `if (!canReadAuditList(user)) redirect(…)` never redirects and shows a screen that then fails. The type
 // cannot be made to refuse `!`, and the preset has no type-aware linting, so this rule reads the call: it must be
-// awaited, returned, handed to Promise.all/allSettled/race/any, or chained with then/catch/finally.
+// awaited or returned, directly or through a `then`/`catch`/`finally` chain or a Promise.all/allSettled/race/any of it.
 //
 // The callee is followed to its import (a scope lookup, so a local of the same name is no finding): the named import
 // under any local name, or the member of a namespace import. Deliberately narrow, like sssb/no-direct-mkdtemp: a call
@@ -279,10 +279,26 @@ function importBindingOf(sourceCode, node, name) {
     return null
 }
 
-/** Whether a promise-returning call at `node` is consumed as one: awaited, returned, combined or chained. */
+/**
+ * Whether a promise-returning expression at `node` is consumed as one: awaited, returned, or an arrow's body. A
+ * `then`/`catch`/`finally` call, and a `Promise.all/allSettled/race/any` of it, make another promise, so that one is
+ * judged in its turn (`!check(u).catch(f)` is as truthy as `!check(u)`). A value passed through a conditional, a
+ * logical operator's right side or a sequence's last expression, or an optional call, is judged where it ends up.
+ */
 function isConsumedAsPromise(node) {
     let child = node
-    while (TS_WRAPPERS.has(child.parent?.type)) child = child.parent
+    for (;;) {
+        const parent = child.parent
+        if (TS_WRAPPERS.has(parent?.type) || parent?.type === 'ChainExpression') {
+            child = parent
+        } else if (parent?.type === 'ConditionalExpression' && parent.test !== child) {
+            child = parent
+        } else if (parent?.type === 'LogicalExpression' && parent.right === child) {
+            child = parent
+        } else if (parent?.type === 'SequenceExpression' && parent.expressions.at(-1) === child) {
+            child = parent
+        } else break
+    }
     const parent = child.parent
     switch (parent?.type) {
         case 'AwaitExpression':
@@ -296,7 +312,8 @@ function isConsumedAsPromise(node) {
                 !parent.computed &&
                 PROMISE_CHAIN.has(parent.property.name) &&
                 parent.parent?.type === 'CallExpression' &&
-                parent.parent.callee === parent
+                parent.parent.callee === parent &&
+                isConsumedAsPromise(parent.parent)
             )
         case 'ArrayExpression': {
             const call = parent.parent
@@ -307,7 +324,8 @@ function isConsumedAsPromise(node) {
                 !call.callee.computed &&
                 call.callee.object.type === 'Identifier' &&
                 call.callee.object.name === 'Promise' &&
-                PROMISE_COMBINATORS.has(call.callee.property.name)
+                PROMISE_COMBINATORS.has(call.callee.property.name) &&
+                isConsumedAsPromise(call)
             )
         }
         default:

@@ -437,6 +437,9 @@ export async function appConfig(plugin, options = /** @type {any} */ ({})) {
         // `!` and a callback's return test as truthy without a word from the compiler. Every module of src/ and config/.
         at('await-audit-list-check', {
             files: files('src', 'config'),
+            // Tests are exempt: one that forgets the await asserts on a promise and fails, and `await
+            // expect(check(user)).resolves.toBe(true)` is the idiom.
+            ignores: [TEST_FILES],
             plugins: sssb,
             rules: { 'sssb/await-audit-list-check': 'error' },
         }),
