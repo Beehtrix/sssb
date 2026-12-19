@@ -121,7 +121,9 @@ const REDIRECT_TARGETS = new Set(['$GITHUB_STEP_SUMMARY', '/dev/null', '&1', '&2
 // verify-release has reported a pass, it appends the staged notes it checked (docs/releases/v$VERSION.md, a file of the
 // checked patch) to the step summary, which `plan` no longer does. A read of a file into the summary, before the token
 // exists. Every use of the token, and the push, are as they were.
-const PUSH_JOB_SHA256 = '364613bb2ce8f3f42b3d4832d71927256235a6d90606a709f93aee1aee931d9e'
+// Re-reviewed 2026-12-18 (safeinsights/sssb#981): the one change is `timeout-minutes: 10` at the job's level, which
+// stops the job, token and all, if a step hangs. No step changed: every use of the token, and the push, are as they were.
+const PUSH_JOB_SHA256 = '3a7a1dc3855916db276d65380cb8819c3809805f6c946684435bec262008fee4'
 
 /** Variables the token step may assign, as release.yml does: the commit, the scratch repository, the header. */
 const ALLOWED_ASSIGNMENTS = new Set(['sha', 'pusher', 'auth'])
