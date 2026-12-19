@@ -125,3 +125,8 @@ it.
   successful sign-ins; the checkbox beside it adds the failed ones.
 - **The static demo** writes its twin of `sign-in.succeeded` when a person signs in and on each team they first act in,
   with a random stand-in for the hash.
+- **Two costs accepted in the security review.** A well-formed token naming a real tenant that matches no live row
+  now costs a second read (the dead-row lookup) before its 401, inside the same 1 s budget: one read by hash with a
+  liveness flag would save it, at the price of a store function shaped for this one caller. And `AuthUser.session`
+  rides wherever a route serialises the whole user (the person's own session id, which authorises nothing alone); a
+  route that returns a user to the browser should pick the fields it shows.
