@@ -910,6 +910,14 @@ export function useTours(
     // `data-driving` (safeinsights/sssb#711), with `advancing` and a replay.
     const [entering, setEntering] = useState<number | null>(null)
     /**
+     * The step (0-based) that has SETTLED (safeinsights/sssb#920), or -1: its entry is over (the wait for a light that goes
+     * first, its script, every card the script put up), its light has reached a verdict (lit and checked, or missed), and
+     * a switch scene's cast switcher is up or missed. Nothing more is recorded against the step until Next, so this is when
+     * the bar's miss count is the step's own. The bar says so as `data-step-settled`, which a walk waits for before it
+     * reads `data-step-misses` (`@sssb/kit/testing/e2e`).
+     */
+    const [settledStep, setSettledStep] = useState(-1)
+    /**
      * The entry whose press is loading another document: its unwinding leaves `entering` set until the page has had
      * `OWN_MOVE_UNLOAD_MS` to go, so the bar is not at rest on the page that is leaving.
      */
@@ -1495,6 +1503,7 @@ export function useTours(
         setAdvancing(false)
         // An entry script still unwinding from a sleep is not driving the opening page.
         setEntering(null)
+        setSettledStep(-1)
         setActiveId(tourId)
         setIdx(0)
         setIntroUp(true)
@@ -1524,6 +1533,7 @@ export function useTours(
         cancelScript()
         const token = (runTokenRef.current += 1)
         setEntering(token)
+        setSettledStep(-1)
         // A replay that was under way has handed over (or was abandoned): the veil lifts and the viewer's speed is back.
         setReplayTo(null)
         setReplayStep(-1)
@@ -1644,10 +1654,20 @@ export function useTours(
                             if (runTokenRef.current !== token || nextPressesRef.current !== presses) return
                             // People still to come (a slow first summary): wait a while longer, then call the pick missing.
                             if ((sourceRef.current?.people().length ?? 1) === 0 && tries > 1) open(tries - 1)
-                            else openScene(target, step, next)
+                            else {
+                                openScene(target, step, next)
+                                // The scene is up, or its pick is the step's miss: nothing more comes before Next.
+                                settleStep(token, next)
+                            }
                         })
                     }
                     open(SCENE_PEOPLE_TRIES)
+                } else if (lit === null) settleStep(token, next)
+                else {
+                    // The light is asked for in the render this one commits: after it, the step waits for the light's
+                    // verdict (lit and checked, or given up as a miss), `lightSettleCapMs` at most.
+                    const committed = new Promise<void>((resolve) => commitWaitersRef.current.push(resolve))
+                    void committed.then(() => lightSettled(lit, lightSettleCapMs())).then(() => settleStep(token, next))
                 }
                 // The ghost leaves focus where it typed. Take it back to the page, so a key the viewer presses next
                 // scrolls rather than reaching the app's field (the guard holds it either way); the value stays.
@@ -1663,6 +1683,11 @@ export function useTours(
                 if (leavingRef.current === token) afterUnloadWait(clear)
                 else clear()
             })
+    }
+
+    /** The step entered under `token` has settled (`settledStep`), unless the story has moved on since. */
+    function settleStep(token: number, stepIndex: number) {
+        if (runTokenRef.current === token && engineMountedRef.current) setSettledStep(stepIndex)
     }
 
     /** End the run: its report (unless it never began, as an Exit while its world was being built), and the marker cleared. */
@@ -1689,6 +1714,7 @@ export function useTours(
         setIntroUp(false)
         setAdvancing(false)
         setEntering(null)
+        setSettledStep(-1)
         setSpotlight(null)
         setDerailed(false)
         setGuardPrompt(false)
@@ -3098,6 +3124,11 @@ export function useTours(
                 narration={introUp && tour ? t(tour.titleKey) : step ? rich(step.textKey) : null}
                 advancing={advancing}
                 driving={touring && (advancing || replayTo !== null || entering !== null)}
+                // At rest on the step, with its verdict in: no Next under way, no replay, the entry over (its press's
+                // document has not left), the light judged and a scene up.
+                settled={
+                    touring && !introUp && settledStep === idx && !advancing && replayTo === null && entering === null
+                }
                 nextLabel={nextLabel}
                 nextLabels={nextLabels}
                 spotlit={spotlit}
