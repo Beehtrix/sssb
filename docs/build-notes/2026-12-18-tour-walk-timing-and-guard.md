@@ -3,9 +3,8 @@
 2026-12-18 · `feat/tour-settled-helpers` · safeinsights/sssb#920
 
 - **Time.** Measured locally 2026-12-18, Desktop Chrome at Fast: the ticket tour's walk in `tours.spec.ts` took 9.4 to
-  9.8 s with the settled read and watchers, against 3.8 s for a run that failed early; the whole static-demo suite (89
-  specs, 4 workers) took 2.7 min. The wait is the light's verdict after each script, about a second and a half at most
-  for a target that is there.
+  9.8 s with the settled read and the watchers, and the whole static-demo suite (89 specs, 4 workers) 2.7 min. The old
+  helper's time was not measured beside it.
 - **A late miss is caught.** With step 2's `expectText` pointed at a selector that does not exist, the walk failed at
   step 2 naming it (Desktop Chrome, 1280 by 720), where the old helper passed it; `apps/showcase/tests/demo-static/tour-walk.spec.ts`
   keeps that case (by renaming the list in the page) and a ring with no contrast, both expected to fail.
