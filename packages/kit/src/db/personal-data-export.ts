@@ -1,4 +1,5 @@
 import type { DbPort } from '../ports/db'
+import { exportRow, type FrameworkExportSection } from '../core/personal-data-copy'
 import { OPEN_PERSONAL_DATA_REQUEST_STATES, type PersonalDataRequestKind } from './personal-data'
 
 /**
@@ -24,20 +25,8 @@ import { OPEN_PERSONAL_DATA_REQUEST_STATES, type PersonalDataRequestKind } from 
  * ISO-8601 string. A row with an `org_id` is filed under that team by the caller.
  */
 
-/** The framework's sections, in the order the copy lists them. */
-export const FRAMEWORK_EXPORT_SECTIONS = [
-    'notifications',
-    'notificationPreferences',
-    'agreements',
-    'activity',
-    'jobs',
-    'schedules',
-    'webhookEndpoints',
-    'inboundMail',
-    'peopleDirectory',
-    'personalTokens',
-] as const
-export type FrameworkExportSection = (typeof FRAMEWORK_EXPORT_SECTIONS)[number]
+// The sections and each one's columns are one list, which the static demo's copy reads too (`../core/personal-data-copy.ts`).
+export { FRAMEWORK_EXPORT_SECTIONS, type FrameworkExportSection } from '../core/personal-data-copy'
 
 /** One row of a section: plain JSON values. */
 export type ExportRow = Record<string, unknown>
@@ -196,84 +185,104 @@ export async function readFrameworkExport(
         return {
             teams: new Map(orgs.map((org) => [org.id, { slug: org.slug, name: org.name }])),
             sections: {
-                notifications: notifications.map((row) => ({
-                    org_id: row.org_id,
-                    kind: row.kind,
-                    read_at: iso(row.read_at),
-                    created_at: iso(row.created_at),
-                })),
-                notificationPreferences: prefs.map((row) => ({
-                    org_id: row.org_id,
-                    kind: row.kind,
-                    channel: row.channel,
-                    enabled: row.enabled,
-                    updated_at: iso(row.updated_at),
-                })),
-                agreements: acceptances.map((row) => ({
-                    kind: row.kind,
-                    title: row.title,
-                    version: Number(row.version),
-                    accepted_at: iso(row.accepted_at),
-                    metadata: row.metadata,
-                })),
-                activity: activity.map((row) => ({
-                    org_id: row.org_id,
-                    action: row.action,
-                    subject_type: row.subject_type,
-                    credential_kind: row.credential_kind,
-                    at: iso(row.at),
-                })),
-                jobs: jobs.map((row) => ({
-                    id: row.id,
-                    org_id: row.org_id,
-                    kind: row.kind,
-                    status: row.status,
-                    attempt: Number(row.attempt),
-                    created_at: iso(row.created_at),
-                    updated_at: iso(row.updated_at),
-                })),
-                schedules: schedules.map((row) => ({
-                    id: row.id,
-                    org_id: row.org_id,
-                    kind: row.kind,
-                    enabled: row.enabled,
-                    next_run_at: iso(row.next_run_at),
-                    created_at: iso(row.created_at),
-                })),
-                webhookEndpoints: endpoints.map((row) => ({
-                    id: row.id,
-                    org_id: row.org_id,
-                    url: endpointUrl(row.url),
-                    event_kinds: [...row.event_kinds],
-                    enabled: row.enabled,
-                    created_at: iso(row.created_at),
-                })),
-                inboundMail: mail.map((row) => ({
-                    id: row.id,
-                    org_id: row.org_id,
-                    from_email: row.from_email,
-                    subject: row.subject,
-                    body_text: row.body_text,
-                    body_html: row.body_html,
-                    status: row.status,
-                    received_at: iso(row.created_at),
-                })),
-                peopleDirectory: directory.map((row) => ({
-                    org_id: row.org_id,
-                    name: row.name,
-                    email: row.email,
-                    first_seen_at: iso(row.first_seen_at),
-                    last_seen_at: iso(row.last_seen_at),
-                })),
-                personalTokens: tokens.map((row) => ({
-                    org_id: row.org_id,
-                    label: row.label,
-                    created_at: iso(row.created_at),
-                    expires_at: iso(row.expires_at),
-                    last_used_at: iso(row.last_used_at),
-                    revoked_at: iso(row.revoked_at),
-                    revoked_reason: row.revoked_reason,
-                })),
+                notifications: notifications.map((row) =>
+                    exportRow('notifications', {
+                        org_id: row.org_id,
+                        kind: row.kind,
+                        read_at: iso(row.read_at),
+                        created_at: iso(row.created_at),
+                    }),
+                ),
+                notificationPreferences: prefs.map((row) =>
+                    exportRow('notificationPreferences', {
+                        org_id: row.org_id,
+                        kind: row.kind,
+                        channel: row.channel,
+                        enabled: row.enabled,
+                        updated_at: iso(row.updated_at),
+                    }),
+                ),
+                agreements: acceptances.map((row) =>
+                    exportRow('agreements', {
+                        kind: row.kind,
+                        title: row.title,
+                        version: Number(row.version),
+                        accepted_at: iso(row.accepted_at),
+                        metadata: row.metadata,
+                    }),
+                ),
+                activity: activity.map((row) =>
+                    exportRow('activity', {
+                        org_id: row.org_id,
+                        action: row.action,
+                        subject_type: row.subject_type,
+                        credential_kind: row.credential_kind,
+                        at: iso(row.at),
+                    }),
+                ),
+                jobs: jobs.map((row) =>
+                    exportRow('jobs', {
+                        id: row.id,
+                        org_id: row.org_id,
+                        kind: row.kind,
+                        status: row.status,
+                        attempt: Number(row.attempt),
+                        created_at: iso(row.created_at),
+                        updated_at: iso(row.updated_at),
+                    }),
+                ),
+                schedules: schedules.map((row) =>
+                    exportRow('schedules', {
+                        id: row.id,
+                        org_id: row.org_id,
+                        kind: row.kind,
+                        enabled: row.enabled,
+                        next_run_at: iso(row.next_run_at),
+                        created_at: iso(row.created_at),
+                    }),
+                ),
+                webhookEndpoints: endpoints.map((row) =>
+                    exportRow('webhookEndpoints', {
+                        id: row.id,
+                        org_id: row.org_id,
+                        url: endpointUrl(row.url),
+                        event_kinds: [...row.event_kinds],
+                        enabled: row.enabled,
+                        created_at: iso(row.created_at),
+                    }),
+                ),
+                inboundMail: mail.map((row) =>
+                    exportRow('inboundMail', {
+                        id: row.id,
+                        org_id: row.org_id,
+                        from_email: row.from_email,
+                        subject: row.subject,
+                        body_text: row.body_text,
+                        body_html: row.body_html,
+                        status: row.status,
+                        received_at: iso(row.created_at),
+                    }),
+                ),
+                peopleDirectory: directory.map((row) =>
+                    exportRow('peopleDirectory', {
+                        org_id: row.org_id,
+                        name: row.name,
+                        email: row.email,
+                        first_seen_at: iso(row.first_seen_at),
+                        last_seen_at: iso(row.last_seen_at),
+                    }),
+                ),
+                personalTokens: tokens.map((row) =>
+                    exportRow('personalTokens', {
+                        org_id: row.org_id,
+                        label: row.label,
+                        created_at: iso(row.created_at),
+                        expires_at: iso(row.expires_at),
+                        last_used_at: iso(row.last_used_at),
+                        revoked_at: iso(row.revoked_at),
+                        revoked_reason: row.revoked_reason,
+                    }),
+                ),
             },
         }
     })

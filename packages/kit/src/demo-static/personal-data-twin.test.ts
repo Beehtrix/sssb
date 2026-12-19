@@ -3,12 +3,14 @@ import { describe, expect, it } from 'vitest'
 import type { SeedPerson } from '@sssb/app-config/seed'
 import type { AuditEntry } from '../components/simulator/events-app'
 import type { PersonalDataPolicy } from '../core/personal-data'
+import { FRAMEWORK_EXPORT_COLUMNS, FRAMEWORK_EXPORT_SECTIONS } from '../core/personal-data-copy'
 import {
     approveErasure,
     buildDemoArchive,
     buildSelfView,
     type DemoErasedPerson,
     type DemoPersonalDataRequest,
+    type PersonalDataSources,
     downloadExport,
     erasureOf,
     holdRecipients,
@@ -206,6 +208,53 @@ describe('what an erasure does to the tables', () => {
         subjectId: null,
         actorUserId: 'someone',
         ...over,
+    })
+
+    it("deletes their directory rows, and clears their address from another account's row, as the function does", () => {
+        const sighting = (personId: string, email: string | null) => ({
+            personId,
+            orgSlug: 'depot',
+            name: personId,
+            email,
+            firstSeenAt: 'first',
+            lastSeenAt: 'last',
+        })
+        expect(
+            erase.directory([
+                sighting('gone', 'gone@example.test'),
+                sighting('earlier-account', 'GONE@example.test'),
+                sighting('someone', 'someone@example.test'),
+            ]),
+        ).toEqual([sighting('earlier-account', null), sighting('someone', 'someone@example.test')])
+    })
+
+    it("unlinks them in a webhook delivery's payload, as sssb_jsonb_replace_strings does, and leaves the rest", () => {
+        const delivery = (payload: Record<string, unknown>) => ({
+            id: 'd',
+            endpointId: 'e',
+            tenantSlug: 'harbor',
+            orgSlug: 'depot',
+            eventKind: 'ticket.assigned',
+            payload: payload as never,
+            status: 'pending',
+            attemptCount: 0,
+            nextAttemptAtMs: 0,
+            lastError: null,
+            createdAtMs: 0,
+            deliveredAtMs: null,
+            signature: null,
+            body: null,
+        })
+        const [named, other] = erase.deliveries([
+            delivery({ assignee: 'gone', by: { email: 'Gone@Example.test' }, note: 'gone' }),
+            delivery({ assignee: 'someone' }),
+        ])
+        expect(named!.payload).toEqual({
+            assignee: erased.unlinked,
+            by: { email: erased.unlinked },
+            note: erased.unlinked,
+        })
+        expect(other!.payload).toEqual({ assignee: 'someone' })
     })
 
     it("deletes the person's personal API tokens, and no one else's", () => {
@@ -520,6 +569,74 @@ describe('a copy', () => {
             },
         ])
         expect(files['README.html']).toContain('readme.made 2026-03-01')
+    })
+
+    it("holds exactly the server's columns in every section, and no other person's data (a payload, a subject id)", () => {
+        const full: PersonalDataSources = {
+            ...sources,
+            notifications: [
+                {
+                    id: 'n1',
+                    recipientPersonId: 'team-member',
+                    orgSlug: 'depot',
+                    kind: 'org.invited',
+                    payload: { email: 'invitee@example.test', role: 'member', orgName: 'Depot' },
+                    readAt: null,
+                    createdAt: 'then',
+                },
+            ],
+            notifPrefs: { 'team-member:depot': [{ kind: 'org.invited', channel: 'email', enabled: false }] },
+            audit: [{ ...sources.audit[0]!, subjectId: 'another-person-id' }],
+            jobs: [
+                {
+                    id: 'j1',
+                    kind: 'export',
+                    status: 'completed',
+                    tenantSlug: 'harbor',
+                    orgSlug: 'depot',
+                    createdAt: 'made',
+                    error: null,
+                    timeline: [{ status: 'completed', at: 'ended' }],
+                    requestedBy: 'team-member',
+                },
+            ],
+            inbound: [
+                {
+                    id: 'm1',
+                    toEmail: 'harbor.depot+desk@in.example.test',
+                    fromEmail: 'team-member@example.test',
+                    subject: 'Hi',
+                    status: 'processed',
+                    handler: 'desk',
+                    error: null,
+                    createdAt: 'sent',
+                    tenantSlug: 'harbor',
+                    orgSlug: 'depot',
+                },
+            ],
+        }
+        const files = Object.fromEntries(
+            Object.entries(unzipSync(buildDemoArchive({ sources: full, locale: 'en', nowMs: NOW, t }))).map(
+                ([path, bytes]) => [path, strFromU8(bytes)],
+            ),
+        )
+        const judged: string[] = []
+        for (const name of FRAMEWORK_EXPORT_SECTIONS) {
+            const file = JSON.parse(files[`sections/${name}.json`] ?? '') as {
+                teams: { rows: Record<string, unknown>[] }[]
+                rows: Record<string, unknown>[]
+            }
+            const rows = [...file.teams.flatMap((group) => group.rows), ...file.rows]
+            if (rows.length > 0) judged.push(name)
+            for (const row of rows) expect(Object.keys(row), name).toEqual([...FRAMEWORK_EXPORT_COLUMNS[name]])
+        }
+        // Every section the demo keeps rows for was judged; it keeps none for schedules and webhook endpoints.
+        expect(judged).toEqual(
+            FRAMEWORK_EXPORT_SECTIONS.filter((name) => name !== 'schedules' && name !== 'webhookEndpoints'),
+        )
+        const copy = Object.values(files).join('\n')
+        expect(copy).not.toContain('invitee@example.test')
+        expect(copy).not.toContain('another-person-id')
     })
 
     it("is made for the person alone: an operator's own download never reaches theirs", () => {

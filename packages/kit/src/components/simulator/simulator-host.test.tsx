@@ -541,6 +541,8 @@ describe('SimulatorHost: the subsystem tabs', () => {
                     handler: 'note',
                     subject: '',
                     body: '',
+                    // Signed by its own domain unless the compose unticks it.
+                    senderAuthenticated: true,
                 },
             },
         ])

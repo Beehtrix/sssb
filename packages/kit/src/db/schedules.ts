@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { Kysely } from 'kysely'
+import { SCHEDULER_AUDIT_ACTOR } from '../core/audit'
 import { teamScheduleEntries } from '../core/jobs'
 import { computeNextRunAt, parseScheduleSpec, type ScheduleSpec } from '../core/schedules'
 import type { DbPort } from '../ports/db'
@@ -21,7 +22,7 @@ import { toIso } from './jobs'
 import type { DB } from './schema'
 
 /** Opaque actor id for the system-initiated scheduler in the audit trail (no user drives a tick). */
-const SCHEDULER_ACTOR = 'system:scheduler'
+const SCHEDULER_ACTOR = SCHEDULER_AUDIT_ACTOR
 
 /**
  * Safety bound on the coalesce loop (see computeNextRunAt's drift note). A pathological combination —
