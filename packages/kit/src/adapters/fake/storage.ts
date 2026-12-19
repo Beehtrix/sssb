@@ -104,6 +104,22 @@ function uploadSecret(): Buffer {
  *  silently swap an artifact's bytes after confirm. */
 const UPLOAD_TARGET_TTL_SECONDS = 900
 
+/** A download link's default life: `getSignedDownloadUrl`'s `expiresInSeconds` default in the real adapter (S3's). */
+const DOWNLOAD_URL_DEFAULT_SECONDS = 900
+
+/**
+ * The key that signs download links: derived from the upload secret (the same per-checkout secret) under a label of
+ * its own, so a signature made for one purpose never verifies as the other, whatever a key or a field holds.
+ */
+function downloadSecret(): Buffer {
+    return createHmac('sha256', uploadSecret()).update('download-url').digest()
+}
+
+/** HMAC-SHA256 (hex) over a download link's key and expiry (Unix seconds). The expiry is inside the signature. */
+function signDownload(key: string, expires: number): string {
+    return createHmac('sha256', downloadSecret()).update(`${key}\n${expires}`).digest('hex')
+}
+
 /** Canonical string the signature covers — order-fixed so signer and verifier never disagree. The
  *  expiry is INSIDE the signature, so a caller can't extend a target's life by editing the field. A PUT target's
  *  also holds its exact size, after a `PUT` marker, so a POST target's signature never verifies as a PUT's, nor the
@@ -156,6 +172,28 @@ export function verifyUploadFields(fields: Record<string, string | undefined>): 
     // Expiry check AFTER the signature check, so the timestamp we trust is the one that was signed.
     if (expires * 1000 < Date.now()) return null
     return size === undefined ? { key, contentType, maxBytes } : { key, contentType, maxBytes, size }
+}
+
+/**
+ * The local twin of S3 refusing a presigned GET: `null` when `request` carries a download link that
+ * `getSignedDownloadUrl` minted for `key` and that has not expired, else the 403 to answer with. The route that serves
+ * `/api/storage/<key>` calls this FIRST, after its simulated-mode 404, because it has no session: the link is the
+ * authority, as an S3 URL is. A link without `expires` and `signature`, one whose signature is not for this key and this
+ * expiry, and one past its expiry are all refused; the expiry is judged after the signature, so the time trusted is the
+ * one that was signed. Simulated-mode-only (NOT part of StoragePort).
+ */
+export function refuseUnsignedDownload(request: Request, key: string): Response | null {
+    const query = new URL(request.url).searchParams
+    const expiresRaw = query.get('expires')
+    const signature = query.get('signature')
+    const expires = expiresRaw === null ? NaN : Number(expiresRaw)
+    const refuse = (error: string): Response => Response.json({ error }, { status: 403 })
+    if (signature === null || !Number.isInteger(expires) || expires < 0) return refuse('signature-invalid')
+    const got = Buffer.from(signature, 'utf8')
+    const want = Buffer.from(signDownload(key, expires), 'utf8')
+    if (got.length !== want.length || !timingSafeEqual(got, want)) return refuse('signature-invalid')
+    if (expires * 1000 < Date.now()) return refuse('link-expired')
+    return null
 }
 
 export const fakeStorage: StoragePort = {
@@ -290,9 +328,16 @@ export const fakeStorage: StoragePort = {
         }
     },
 
-    async getSignedDownloadUrl(key): Promise<string> {
-        // Served by the simulated-mode-only /api/storage route; "signing" is meaningless locally.
-        return `/api/storage/${key.split('/').map(encodeURIComponent).join('/')}`
+    async getSignedDownloadUrl(key, expiresInSeconds = DOWNLOAD_URL_DEFAULT_SECONDS): Promise<string> {
+        // Served by the simulated-mode-only /api/storage route, which takes no session: like an S3 presigned GET, the
+        // link is the authority, so it carries its expiry and an HMAC over the key and that expiry
+        // (`refuseUnsignedDownload` checks both). It is a path, so a link stored or sent is relative to the app.
+        if (!Number.isFinite(expiresInSeconds) || expiresInSeconds <= 0) {
+            throw new Error(`storage getSignedDownloadUrl: expiresInSeconds must be above 0, got ${expiresInSeconds}`)
+        }
+        const expires = Math.floor(Date.now() / 1000 + expiresInSeconds)
+        const query = new URLSearchParams({ expires: String(expires), signature: signDownload(key, expires) })
+        return `/api/storage/${key.split('/').map(encodeURIComponent).join('/')}?${query.toString()}`
     },
 
     async createUploadTarget(key, { contentType, maxBytes }: UploadConstraints): Promise<UploadTarget> {

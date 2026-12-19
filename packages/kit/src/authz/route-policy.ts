@@ -193,8 +193,8 @@ export const EXEMPT_FILES: Readonly<Record<string, Exemption>> = {
     'storage/[...key]/route.ts': {
         reason:
             'simulated-mode-only (404 in real) download endpoint — the local twin of an S3 signed GET URL, serving the ' +
-            'fake storage adapter by key; in real mode an object is read through a signed URL that an authorized app ' +
-            'route minted',
+            'fake storage adapter by key, to a link whose HMAC and expiry `getSignedDownloadUrl` signed and the route ' +
+            'checks (no session); in real mode an object is read through a signed URL that an authorized app route minted',
         mustMatch: SIMULATED_404,
     },
 }
