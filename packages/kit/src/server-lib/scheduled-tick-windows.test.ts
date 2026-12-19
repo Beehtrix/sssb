@@ -24,6 +24,9 @@ const seen = vi.hoisted(() => ({
     /** The erasures' and the exports' wall-clock deadlines, as the tick hands them over (#951). */
     eraseDeadline: undefined as number | undefined,
     exportDeadline: undefined as number | undefined,
+    /** How much longer than their backoff the personal-data runs and the deliveries hold their claims (#951). */
+    personalLeaseExtraMs: undefined as number | undefined,
+    deliveryLeaseExtraMs: undefined as number | undefined,
     db: undefined as unknown,
 }))
 
@@ -62,8 +65,15 @@ vi.mock('../db/jobs', async (importOriginal) => ({
 }))
 vi.mock('../db/webhooks', async (importOriginal) => ({
     ...(await importOriginal<typeof import('../db/webhooks')>()),
-    runDueDeliveries: async (_db: unknown, _now: unknown, _dispatch: unknown, budget: DrainBudget) => {
+    runDueDeliveries: async (
+        _db: unknown,
+        _now: unknown,
+        _dispatch: unknown,
+        budget: DrainBudget,
+        options?: { leaseExtraMs?: number },
+    ) => {
         seen.deadlines['deliveries'] = budget.deadline
+        seen.deliveryLeaseExtraMs = options?.leaseExtraMs
         if (seen.deliveriesEndAt !== undefined) seen.t = seen.deliveriesEndAt
         return { delivered: 0, failed: 0, dead: 0, deferred: 0, stoppedBy: null }
     },
@@ -73,12 +83,13 @@ vi.mock('./personal-data-tick', () => ({
     runPersonalDataTick: async (
         _db: unknown,
         _now: unknown,
-        deps: { eraseDeadline?: number; exportDeadline?: number; exportMinBudgetMs?: number },
+        deps: { eraseDeadline?: number; exportDeadline?: number; exportMinBudgetMs?: number; leaseExtraMs?: number },
         budgets: { erasures: DrainBudget; replay: DrainBudget; exports: DrainBudget },
     ) => {
         seen.eraseLessExportDeadline = deps.eraseDeadline! - deps.exportDeadline!
         seen.eraseDeadline = deps.eraseDeadline
         seen.exportDeadline = deps.exportDeadline
+        seen.personalLeaseExtraMs = deps.leaseExtraMs
         seen.exportMinBudgetMs = deps.exportMinBudgetMs
         seen.deadlines['erasures'] = budgets.erasures.deadline
         seen.deadlines['replay'] = budgets.replay.deadline
@@ -414,6 +425,15 @@ describe("the tick's windows under a deployment's server limit (#951)", () => {
         expect(deadlines['deliveries']).toBeGreaterThan(51_000)
         expect(seen.shiftMs).toBe(0)
         expect(deadlines).toMatchObject({ erasures: 108_000, replay: 110_000, exports: 111_000 })
+    })
+
+    test('the claims of the personal-data runs and the deliveries outlast a longer tick, and are unchanged at 30 seconds', async () => {
+        await tickAfterWake(0)
+        expect(seen.personalLeaseExtraMs).toBeUndefined()
+        expect(seen.deliveryLeaseExtraMs).toBe(0)
+        await tickAfterWake(0, undefined, undefined, undefined, 180_000)
+        expect(seen.personalLeaseExtraMs).toBe(150_000)
+        expect(seen.deliveryLeaseExtraMs).toBe(150_000)
     })
 
     test('a budget field still wins over the derived default', async () => {

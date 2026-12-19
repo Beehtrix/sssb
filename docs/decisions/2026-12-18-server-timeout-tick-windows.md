@@ -39,6 +39,12 @@ prop on `SssbApp` alone would have lied about the windows, so the windows come f
 - **Inbound mail's in-flight window follows the limit.** A claimed handler run was taken for lost after two minutes,
   90 seconds past the 30-second limit. Under a longer limit it is the limit plus the same 90 seconds
   (`inboundRunInFlightMs`), so a run a longer invocation is still making is never failed `outcome-unknown` under it.
+- **Claims outlast a longer tick.** A personal-data run's claim and a webhook delivery's were held until the backoff
+  of one more failure, measured from the tick's `now`: a minute on a first attempt, which no run of a 30-second server
+  outlives. Under a longer limit an erasure's steps run until T less 11 seconds and a delivery is claimed until T less
+  14, so a tick that overlaps (the tick function's second attempt, an extra rule, a short rate) could claim the same
+  request or send the same delivery again. Both are now held for that backoff plus T less 30 seconds (`leaseExtraMs`),
+  none at 30 seconds. A job retry's claim clears `run_after` and holds no lease, so it needs none.
 - **The tick's function** gets two of the server's invocations and the wait between them with a minute's room,
   `max(2 minutes, 2T + 60 s)`: two minutes at 30 seconds, as before.
 - **The LLM port's 25-second default stays.** Requests reach the server through the distribution, and CloudFront waits

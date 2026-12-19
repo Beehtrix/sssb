@@ -17,7 +17,7 @@
  */
 
 /** The server's time limit when the deployment says none: 30 seconds, `SssbApp`'s default. */
-export const SERVER_TIMEOUT_DEFAULT_SECONDS = 30
+const SERVER_TIMEOUT_DEFAULT_SECONDS = 30
 /** The shortest server time limit the tick's windows fit in. */
 export const SERVER_TIMEOUT_MIN_SECONDS = 30
 /** The longest server time limit SSSB derives the tick's windows for. */

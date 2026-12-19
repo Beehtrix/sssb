@@ -1242,6 +1242,45 @@ describe('runPersonalDataRequest', () => {
         expect(await reread(request.id)).toMatchObject({ state: 'settling', attempts: 0 })
     })
 
+    it('holds its claim the longer a longer server limit lets it run, so an overlapping tick does not claim it too (#951)', async () => {
+        let release!: () => void
+        const gate = new Promise<void>((resolve) => (release = resolve))
+        let entered!: () => void
+        const inHook = new Promise<void>((resolve) => (entered = resolve))
+        const inventory = withPolicy(
+            { holdDays: 0 },
+            {
+                erase: async () => {
+                    entered()
+                    await gate
+                    return 'done' as const
+                },
+            },
+        )
+        const { request } = await operatorRequest(person, inventory)
+        // A 180-second server: the tick passes 150 seconds more than the first backoff.
+        const running = runPersonalDataRequest(
+            port,
+            harbor,
+            request.id,
+            { ...deps(inventory), leaseExtraMs: 150_000 },
+            T0,
+        )
+        await inHook
+        expect(await reread(request.id)).toMatchObject({
+            state: 'running',
+            attempts: 1,
+            nextRunAt: at(60_000 + 150_000).toISOString(),
+        })
+        // A tick that comes after the first backoff, while the run may still be going, finds nothing to claim.
+        expect((await runPersonalDataRequest(port, harbor, request.id, deps(inventory), at(90_000))).outcome).toBe(
+            'skipped',
+        )
+        release()
+        expect((await running).outcome).toBe('settling')
+        expect(await reread(request.id)).toMatchObject({ state: 'settling', attempts: 0 })
+    })
+
     it('releases a run past its deadline before it reads the person, spending no attempt, and the next run finishes it', async () => {
         const { request } = await operatorRequest(person, zero)
         auth.calls.length = 0

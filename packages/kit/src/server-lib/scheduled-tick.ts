@@ -14,6 +14,7 @@ import {
     tickWindowsFor,
 } from '../db/drain-budget'
 import { deploymentServerTimeoutMs } from '../adapters/server-timeout'
+import { SERVER_TIMEOUT_DEFAULT_MS } from '../core/server-timeout'
 import { runDueRetries } from '../db/jobs'
 import type { PersonalDataDrainResult } from '../db/personal-data-drain'
 import { runDueSchedules } from '../db/schedules'
@@ -243,7 +244,7 @@ export interface TickBudget {
  * `tickWindowsFor` (../db/drain-budget.ts), the same as SSSB's constants at 30 seconds, and the item bounds, which a
  * longer limit does not raise (a drain's bound on what it starts is about one tick's share of the work, not its time).
  */
-export function defaultTickBudget(serverTimeoutMs: number): Required<TickBudget> {
+function defaultTickBudget(serverTimeoutMs: number): Required<TickBudget> {
     const windows = tickWindowsFor(serverTimeoutMs)
     return {
         maxSweep: DEFAULT_DRAIN_MAX_ITEMS,
@@ -387,12 +388,14 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
         { maxItems: budget.maxRetries, deadline: fromWake(budget.retriesWindowMs), clock, ...random },
         notifyRetryEnd,
     )
-    const deliveries = await runDueDeliveries(db, now, dispatchWebhook, {
-        maxItems: budget.maxDeliveries,
-        deadline: startedAt + budget.deliveriesWindowMs,
-        clock,
-        ...random,
-    })
+    const deliveries = await runDueDeliveries(
+        db,
+        now,
+        dispatchWebhook,
+        { maxItems: budget.maxDeliveries, deadline: startedAt + budget.deliveriesWindowMs, clock, ...random },
+        // A delivery claimed late in a longer tick keeps its claim past its POST (safeinsights/sssb#951).
+        { leaseExtraMs: serverTimeoutMs - SERVER_TIMEOUT_DEFAULT_MS },
+    )
     // An erasure waits days in its hold, and an export one tick leaves a later tick runs, so the personal-data work comes
     // after the deliveries (../db/drain-budget.ts): the erasures, the replay after a backup restore (a request it reopens
     // is due at once, for the next tick's erasures), then the exports, so that one a restore brought back meets the
@@ -424,6 +427,8 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
             wallStart + windows.personalDataEraseDeadlineMs + shift,
             // Only where the windows moved: an unmoved tick's exports run as they always did, with a second's floor.
             shift > 0 ? PERSONAL_DATA_EXPORT_MIN_START_MS : undefined,
+            // A run's claim outlasts what a longer limit lets it run (safeinsights/sssb#951); none at 30 seconds.
+            serverTimeoutMs - SERVER_TIMEOUT_DEFAULT_MS,
         ),
         {
             erasures: drainBudget(budget.maxPersonalData, budget.personalDataWindowMs),
@@ -614,6 +619,7 @@ export function tickPersonalDataDeps(
     exportDeadline?: number,
     eraseDeadline?: number,
     exportMinBudgetMs?: number,
+    leaseExtraMs?: number,
 ): PersonalDataRunDeps {
     return {
         get auth() {
@@ -632,6 +638,7 @@ export function tickPersonalDataDeps(
         ...(exportDeadline !== undefined && { exportDeadline }),
         ...(eraseDeadline !== undefined && { eraseDeadline }),
         ...(exportMinBudgetMs !== undefined && { exportMinBudgetMs }),
+        ...(leaseExtraMs !== undefined && leaseExtraMs > 0 && { leaseExtraMs }),
         publicOrigin: () => publicOrigin(),
     }
 }

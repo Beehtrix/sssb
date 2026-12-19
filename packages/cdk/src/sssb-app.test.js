@@ -581,7 +581,7 @@ describe.each(APPS)('the %s app, synthesized through SssbApp', (name) => {
         )
         // The construct's bounds are the framework's.
         expect([SERVER_TIMEOUT_DEFAULT_SECONDS, SERVER_TIMEOUT_MIN_SECONDS, SERVER_TIMEOUT_MAX_SECONDS]).toEqual([
-            kitLimit.SERVER_TIMEOUT_DEFAULT_SECONDS,
+            kitLimit.SERVER_TIMEOUT_DEFAULT_MS / 1000,
             kitLimit.SERVER_TIMEOUT_MIN_SECONDS,
             kitLimit.SERVER_TIMEOUT_MAX_SECONDS,
         ])

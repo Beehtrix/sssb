@@ -996,7 +996,7 @@ the conformance suite's `job-schedules` check fails an app kind the seed alone s
       long daily job, so the personal-data work that job's tick had no time for runs soon (safeinsights/sssb#475,
       #486). Ticks that overlap both run every drain (safeinsights/sssb#922), so space them further apart than a tick
       runs.
-    - **A longer server timeout** is `params.server.timeoutSeconds` in `config/params.ts` (30 to 180, 30 by
+    - **A longer server timeout** is `params.server.timeoutSeconds` in `apps/<app>/config/params.ts` (30 to 180, 30 by
       default; safeinsights/sssb#951): `SssbApp` sets the server function's timeout and `SERVER_TIMEOUT_SECONDS` from
       it, and gives the tick's function two of those invocations and the wait between them. The kit derives the
       tick's windows from it: every one but the sweep's moves later by as much as the limit exceeds 30 seconds, so a

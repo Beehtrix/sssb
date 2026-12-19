@@ -170,6 +170,14 @@ export interface PersonalDataRunDeps {
      */
     exportMinBudgetMs?: number | undefined
     /**
+     * How much longer than the backoff of one more failure a run holds its claim (safeinsights/sssb#951): the tick
+     * passes its server's limit less 30 seconds, so a run that a longer limit lets go on (an erasure's steps until its
+     * deadline, an export's replay and copy until its own) still holds the request when it writes, and a tick that
+     * overlaps it does not claim it too. The claim is otherwise held for the backoff alone, a minute on a first
+     * attempt, which a 30-second server's run never outlives. Absent, none.
+     */
+    leaseExtraMs?: number | undefined
+    /**
      * The instant (epoch milliseconds, `Date.now`'s) after which an erasure's run starts no further step, and no further
      * identity-provider call within step 3: the tick passes its start plus `PERSONAL_DATA_ERASE_DEADLINE_MS`, later by
      * as much as the drains before the personal-data work overran, at most `PERSONAL_DATA_MAX_SHIFT_MS`
@@ -1274,6 +1282,13 @@ function isDue(request: PersonalDataRequest, now: Date): boolean {
 const backoff = (now: Date, attempts: number): Date => new Date(now.getTime() + backoffDelayMs(attempts))
 
 /**
+ * Until when a run claims a request: the backoff of one more failure (a run cut off by the server's limit runs again
+ * then), later by `deps.leaseExtraMs` under a server whose limit is longer than 30 seconds (safeinsights/sssb#951).
+ */
+const claimLease = (now: Date, attempts: number, deps: Pick<PersonalDataRunDeps, 'leaseExtraMs'>): Date =>
+    new Date(backoff(now, attempts).getTime() + Math.max(0, deps.leaseExtraMs ?? 0))
+
+/**
  * Removes a finished export's copy from storage. Nothing to do when the deployment has no storage: it holds no copy.
  */
 async function deleteCopy(storage: StoragePort | null | undefined, key: string): Promise<void> {
@@ -1660,7 +1675,7 @@ export async function runPersonalDataRequest(
     // own state: a held one moves on only once its precheck passes, so a pause or a cancel meanwhile wins. The claim
     // counts the attempt, as an export's does: a run cut off never returns to count its failure, and must still back
     // off further each time and show on the row. A run that ends otherwise than in a failure gives it back (`spared`).
-    const lease = backoff(now, found.attempts + 1)
+    const lease = claimLease(now, found.attempts + 1, deps)
     const claimed = await claimPersonalDataRequest(db, tenantId, requestId, {
         state: found.state,
         now,
@@ -2543,7 +2558,7 @@ async function runExportRequest(
         sayNoExport(deps, tenantId)
         return { outcome: 'skipped', state: found.state, reason: EXPORT_REPLAY_WAIT }
     }
-    const lease = backoff(now, found.attempts + 1)
+    const lease = claimLease(now, found.attempts + 1, deps)
     const claimed = await claimPersonalDataRequest(db, tenantId, found.id, {
         state: found.state,
         now,
