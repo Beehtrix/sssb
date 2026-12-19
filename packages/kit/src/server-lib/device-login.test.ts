@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import { makeTestTmpDir } from '../testing/tmp-dir'
 import type { AuthUser, MemberStanding } from '../ports/auth'
 import { SecondFactorStepUpError } from '../ports/errors'
@@ -396,6 +396,49 @@ describe('behind the distribution, where each request has an address', () => {
         expect(last).toBe('slow_down')
         // The neighbour's misses leave the real CLI's polls alone.
         expect(await errorOf(await pollFrom(net, started.deviceCode))).toBe('authorization_pending')
+    })
+
+    // One holder of an IPv6 /48 has 65,536 /64s: each refused or missed request must not leave a rate row of its own,
+    // or the table grows faster than the tick's sweep deletes it (safeinsights/sssb#1003).
+    describe('one holder rotating /64s inside a /48', () => {
+        // One fixed minute, far from any other test's windows, so no request straddles two.
+        beforeEach(() => {
+            vi.useFakeTimers({ toFake: ['Date'] })
+            vi.setSystemTime(new Date(Date.UTC(2031, 0, 1, 0, n % 60, 5)))
+        })
+        afterEach(() => {
+            vi.useRealTimers()
+        })
+        const addressesIn = (site: string, count: number) =>
+            Array.from({ length: count }, (_, i) => `2001:db8:${site}:${(i + 1).toString(16)}::1`)
+        async function rateRows(buckets: string[]): Promise<number> {
+            const rows = await fakeDb
+                .getDb()
+                .selectFrom('device_login_rates')
+                .select('bucket')
+                .where('bucket', 'in', buckets)
+                .execute()
+            return rows.length
+        }
+
+        test('writes a network row only for a start the site lets through', async () => {
+            const addresses = addressesIn((0x1000 + n).toString(16), 200)
+            const statuses: number[] = []
+            for (const address of addresses) statuses.push((await startFrom(address)).status)
+            expect(statuses.filter((status) => status === 200)).toHaveLength(120)
+            expect(statuses.slice(120).every((status) => status === 429)).toBe(true)
+            expect(await rateRows(addresses.map((address) => `start:${deviceNetworkKey(address)}`))).toBe(120)
+        })
+
+        test('misses are capped per /48, and leave no row per /64', async () => {
+            const addresses = addressesIn((0x2000 + n).toString(16), 200)
+            const junk = `sssb_dvc_${harbor.replaceAll('-', '')}_${'0'.repeat(64)}`
+            const answers: string[] = []
+            for (const address of addresses) answers.push(await errorOf(await pollFrom(address, junk)))
+            expect(answers.slice(0, 120).every((answer) => answer === 'invalid_grant')).toBe(true)
+            expect(answers.slice(120).every((answer) => answer === 'slow_down')).toBe(true)
+            expect(await rateRows(addresses.map((address) => `poll:${deviceNetworkKey(address)}`))).toBe(0)
+        })
     })
 
     test('a device code naming a tenant that does not exist is invalid_grant, not an error', async () => {

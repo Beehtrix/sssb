@@ -294,7 +294,7 @@ export interface TickBudget {
      * optional, as `maxSweep`.
      */
     erasureReplayWindowMs?: number
-    /** The most tenants one tick's login sweep gives a batch (safeinsights/sssb#1003); optional, as `maxSweep`. */
+    /** The most batches one tick's login sweep starts, a tenant's further ones included (safeinsights/sssb#1003); optional, as `maxSweep`. */
     maxLoginSweep?: number
     /** Milliseconds from the tick's start after which the login sweep starts no batch; optional, as `maxSweep`. */
     loginSweepWindowMs?: number
