@@ -11,7 +11,7 @@ import { makeTestTmpDir } from '../testing/tmp-dir'
 import { AUDIT_RETENTION_ACTOR, runAuditRetention } from './audit-retention'
 
 /**
- * The tick's audit purge (safeinsights/sssb#982) over a database migrated to the framework's latest (migration 0037),
+ * The tick's audit purge (safeinsights/sssb#982) over a database migrated to the framework's latest (migration 0038),
  * with two tenants of its own. What the function itself keeps to, on every engine and pass, is
  * ../db/audit-retention-proofs.ts's; this is the run around it: the period, the bound per tick, the audit rows it
  * records and the line it logs.

@@ -18,7 +18,7 @@ import type { DbPort } from '../ports/db'
  * (`AUDIT_RETENTION_WINDOW_MS`, ../db/drain-budget.ts). With no period set it does nothing at all.
  *
  * Each tenant's turn is one transaction over the raw handle, the database owner the server connects as: the family's
- * `purgeAuditEvents` names the tenant, calls `sssb_purge_audit_events` (migration 0037), which deletes at most
+ * `purgeAuditEvents` names the tenant, calls `sssb_purge_audit_events` (migration 0038), which deletes at most
  * `AUDIT_RETENTION_BATCH` of the tenant's oldest rows past the cut-off (sparing those of a personal-data request still
  * open or due), and records, in the same transaction, one `audit.purged` row in each org it purged, by
  * `system:audit-retention`, saying how many and the period, but where all it deleted there were earlier

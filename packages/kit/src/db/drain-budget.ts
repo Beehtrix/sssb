@@ -253,7 +253,7 @@ export const SECOND_FACTOR_SWEEP_WINDOW_MS = 24_000
 export const AUDIT_RETENTION_WINDOW_MS = 25_000
 
 /**
- * The most audit rows one batch deletes in one tenant (`sssb_purge_audit_events`'s limit, migration 0037, which takes
+ * The most audit rows one batch deletes in one tenant (`sssb_purge_audit_events`'s limit, migration 0038, which takes
  * at most 10,000): one tenant's turn in a tick. At one tick every five minutes that is 288,000 rows a day per tenant,
  * far above what a team writes, so a trail falls behind its period only on the first ticks after the setting is turned
  * on over years of rows, which then take days rather than one long statement.

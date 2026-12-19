@@ -6,7 +6,7 @@ import type { RlsProofContext, RlsProofSuite } from './rls-proofs'
 import { runWithTenant } from './with-tenant'
 
 /**
- * Audit retention's purge (migration 0037, safeinsights/sssb#982), on every engine and pass the proof suite runs on:
+ * Audit retention's purge (migration 0038, safeinsights/sssb#982), on every engine and pass the proof suite runs on:
  * pglite, `pg` and the Data API, as a superuser and as a non-superuser owner.
  *
  * - `sssb_purge_audit_events` is `SECURITY DEFINER` with its `search_path` pinned; PUBLIC holds no EXECUTE on it, and

@@ -854,7 +854,7 @@ By default the trail is kept forever. Set `params.audit.retentionDays` in `confi
 from 30 to 36,500, and `SssbApp` sets `AUDIT_RETENTION_DAYS` on the server (a deployment not built by `SssbApp` sets
 the variable itself; one outside those bounds purges nothing, and every tick says so as an error line). The scheduled
 tick then deletes the rows written before that many days ago, last of its work: in each tenant, in a fresh random order,
-at most 1,000 of the oldest per tick, through `sssb_purge_audit_events` (framework migration 0037), a function only the
+at most 1,000 of the oldest per tick, through `sssb_purge_audit_events` (framework migration 0038), a function only the
 server's own database connection may call and `app_user` never can. Each team it purged gets an `audit.purged` row, by
 "Audit retention", saying how many rows went and the period, and a tick that deleted anything logs one line,
 `SSSB audit retention: purged deleted=… tenants=… retentionDays=… more=…`, whose terms

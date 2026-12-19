@@ -1658,7 +1658,7 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
     // over the owner's connection, rolled back. In its own module (./second-factor-sweep-proofs.ts).
     await secondFactorSweepProofs(context)
 
-    // ---- audit retention's purge: `sssb_purge_audit_events` (0037, safeinsights/sssb#982) ----
+    // ---- audit retention's purge: `sssb_purge_audit_events` (0038, safeinsights/sssb#982) ----
     //
     // The one way a row leaves `audit_events`: a definer function only its owner may call, never app_user, that keeps to
     // the tenant named, the cut-off and its limit, and the tick's run that records its audit rows. In its own module
