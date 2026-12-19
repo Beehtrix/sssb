@@ -48,7 +48,8 @@ import { checkClerkReverificationOnce } from './clerk-reverification'
  * through `clerkIdentitySource` below.
  *
  * AUTHORED — CUTOVER (`auth-dev`): typechecked against @clerk/nextjs, never run against a real
- * Clerk instance. Verify the full port contract suite against the dev instance at cutover.
+ * Clerk instance. The auth port's contract suite (../auth-port-contract.test.ts) holds it to the same table as the fake,
+ * over an in-memory Clerk that does what Clerk documents; check those answers against the dev instance at cutover.
  *
  * What a request costs (safeinsights/sssb#200): reading the session (`auth()`) is local, since Clerk's middleware
  * verified the token; the person's account (`currentUser()`) and their memberships
