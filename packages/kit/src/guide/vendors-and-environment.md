@@ -71,13 +71,15 @@ Read this before adding a vendor SDK, reading configuration or the environment, 
   `timed out`, an HTTP status.
 - Under `pnpm dev` a download link, `storage.getSignedDownloadUrl(key, expiresInSeconds?)`, behaves like S3's: a path
   into your own app that carries `expires` (Unix seconds) and `signature` (an HMAC over the key and that expiry) in its
-  query. It lives `expiresInSeconds` (900 by default; a copy of a person's data gets 300) and needs no session, since the
-  link is the authority. The generated app has no route that serves it. One you write opens with the simulated-mode 404,
-  then answers with the 403 from `refuseUnsignedDownload(request, key)` (`@sssb/kit/adapters/fake/storage`), which
-  refuses a link with no signature, a signature for another key or another expiry, or an expiry past, before it reads
-  the object. A route that skips it serves any stored key to anyone who has its path, on a hosted demo too. Store the
-  key, never a link, and mint a link when someone asks: a stored link fails after its lifetime in dev now, as it does in
-  production.
+  query. It lives `expiresInSeconds` (900 by default; a copy of a person's data gets 300) and needs no session, since
+  the link is the authority. The link's path is `/api/storage/<key>`, and the generated app has no route that serves it:
+  an app that turns storage on writes one under `src/app/api/`, the catch-all `storage/[...key]/route.ts`, whose `GET`
+  opens with the simulated-mode 404, then answers with the 403 from `refuseUnsignedDownload(request, key.join('/'))`
+  (`@sssb/kit/adapters/fake/storage`), which refuses a link with no signature, a signature for another key or another
+  expiry, or an expiry past, before it reads the object. A route that skips it serves any stored key to anyone who has
+  its path, on a hosted demo too, and the conformance suite's `authz-mutations` check fails it. The link expires on real
+  time, not the world clock. Store the key, never a link, and mint a link when someone asks: a stored link fails after
+  its lifetime in dev now, as it does in production.
 - Declare which of SSSB's optional ports the app uses (`llm`, `email`, `inboundEmail`, `jobs`, `storage`) in
   `config/ports.ts`, which `config/params.ts` holds as `ports` and the identity seam exports as `ports`: the deployment
   reads the first, the simulated world (`pnpm dev`, the e2e builds, the static demo) the second, and the conformance

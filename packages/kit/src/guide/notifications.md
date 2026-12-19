@@ -24,19 +24,30 @@ Read this before adding a notification kind, a channel, or changing notification
   (`@sssb/kit/components/notifications/notification-bell`) from two routes that each re-export a kit handler,
   `src/app/api/notifications/route.ts` (`notificationsGET`) and `src/app/api/notifications/read/route.ts`
   (`markNotificationsReadPOST`, `@sssb/kit/server-lib/notification-handlers`). Keep them while the app delivers
-  `in_app`. `notifyMember`
-  answers `true` only when a channel took the notice, or when none was due (the member's own preferences turned the kind
-  off, or left only email and they have no address). The Simulator shows its SMS tab only to an app that delivers on
-  SMS. The grid offers every registered kind, less the held-erasure notice under `notifyDuringHold: 'none'`; pass
-  `kinds` to offer fewer (`job.completed`, say, in an app with no job kinds) and `channels` to offer fewer channels, and
-  `title` and `hint` to render one section per group of your kinds. The static demo's team page shows the webhook endpoints card
-  unless the webhooks seam exports `webhookEndpoints = false`; on the server, your team page mounts the card or not.
+  `in_app`. `notifyMember` answers `true` only when a channel took the notice, or when none was due (the member's own
+  preferences turned the kind off, or left only email and they have no address). The Simulator shows its Messages tab
+  only to an app that delivers on SMS. The grid offers every registered kind, less the held-erasure notice under
+  `notifyDuringHold: 'none'`; pass `kinds` to offer fewer (`job.completed`, say, in an app with no job kinds) and
+  `channels` to offer fewer channels, and `title` and `hint` to render one section per group of your kinds. The static
+  demo's team page shows the webhook endpoints card unless the webhooks seam exports `webhookEndpoints = false`; on the
+  server, your team page mounts the card or not.
 - SSSB ships no SMS vendor. An app delivers SMS by listing `'sms'` and exporting its channel from the server-only seam,
   `src/app-config/server.ts`, as `smsChannel` (`SmsChannel`, `@sssb/kit/server-lib/sms`): a function over an adapter of
   its own in `adapters/real/`, which looks up the recipient's verified number by `recipientUserId` (SSSB holds none).
   Real mode sends through it, and the simulated world records every message to its catch-store instead. The conformance
   suite's `sms-channel` check fails an app that lists `'sms'` and exports no `smsChannel`; a deployment without one logs
   every SMS it could not send. SSSB's SMS recipe, in its repository, writes the channel for Twilio.
+- Notification emails use SSSB's template unless the notifications seam exports `notificationEmailHtml`
+  (`NotificationEmailHtml`, `@sssb/kit/core/notifications`), which then makes the HTML part of every notification
+  email, SSSB's kinds included, on the server and in the static demo alike; SSSB keeps the plain-text part, and
+  invitations and the digest keep SSSB's templates. It is handed the kind, the locale and the copy already translated and
+  HTML-escaped, with the link (when there is one) an absolute `http:` or `https:` URL, escaped the same way: interpolate
+  them as they are, never escape them again, and never build markup from anything else a person typed. Keep it pure (no
+  React, no DOM, no I/O, not `async`), since the seam is bundled for the browser too. A template that throws, or returns
+  anything but a non-empty string, sends SSSB's template instead, with a warning in the server's log. A kind's link is
+  the absolute `http:` or `https:` URL its caller passes as `actionUrl` (`notifyMember` and `notifyAdmins` take one, and
+  the static demo's `world.notifyMemberOf` and `world.notifyAdminsOf` take it as a last `{ actionUrl }`); a relative
+  one, or one with a user name or password in it, is dropped, with a warning naming the kind.
 - Under `pnpm dev` a notification's email and SMS are written in the recipient's own locale, and name their days in
   their own display zone, because the fake auth port can read both for anyone. A deployment's port reads them only from
   a person's own session, so there they are in the app's default locale and name days in the team's zone, else the
