@@ -2,7 +2,12 @@
     "shell": {
         "demoBadge": "demo",
         "staticDemoBadge": "demo estática",
-        "waking": "Es posible que la base de datos se esté activando. Puede tardar hasta un minuto."
+        "waking": "Es posible que la base de datos se esté activando. Puede tardar hasta un minuto.",
+        "demoFillAuthenticatorCode": "Demo: rellenar el código actual",
+        "demoFillBackupCode": "Demo: rellenar un código de respaldo",
+        "demoFillSetupCode": "Demo: rellenar el código que muestra la aplicación",
+        "demoFillPassword": "Demo: rellenar la contraseña",
+        "demoFillNothing": "La demo no tiene nada que rellenar aquí ahora."
     },
     "auth": {
         "signInTitle": "Iniciar sesión",

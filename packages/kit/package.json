@@ -89,6 +89,7 @@
         "./components/simulator/snapshots-app": "./src/components/simulator/snapshots-app.tsx",
         "./components/demo-badge": "./src/components/demo-badge.tsx",
         "./components/demo-banner": "./src/components/demo-banner.tsx",
+        "./components/demo-fill": "./src/components/demo-fill/demo-fill.tsx",
         "./components/gates/gate-interstitial": "./src/components/gates/gate-interstitial.tsx",
         "./components/job-timeline": "./src/components/job-timeline.tsx",
         "./components/notifications/notification-bell": "./src/components/notifications/notification-bell.tsx",

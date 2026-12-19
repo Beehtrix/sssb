@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl'
 import { useEffect, useId, useRef, useState, type SubmitEvent } from 'react'
 import { normalizeBackupCode } from '../../core/second-factor'
 import type { ProofNeeded, SecondFactorProof } from '../../ports/second-factor'
+import { DemoFill } from '../demo-fill/demo-fill'
 
 /** Why a proof was not taken, in the words of `SecondFactorOutcome`'s refusals. */
 export type ConfirmIdentityError = 'invalid-code' | 'too-many-attempts' | 'failed'
@@ -39,6 +40,9 @@ const CODE_CHOICE = {
  *
  * What was typed is kept only until it has been submitted: after every submission the fields are emptied, so a wrong
  * proof is typed again and never lingers in the page. Opening the step moves focus to its first field.
+ *
+ * In a simulated world each field but a texted code has the demo fill beside it (`DemoFill`), which types the session's
+ * own person's secret; everywhere else it renders nothing.
  */
 export function ConfirmIdentityStep({
     needs,
@@ -127,6 +131,15 @@ export function ConfirmIdentityStep({
                         data-testid="confirm-identity-password"
                     />
                 ) : null}
+                {wantsPassword ? (
+                    <DemoFill
+                        secret={{ kind: 'password' }}
+                        onFill={(value) => {
+                            setPassword(value)
+                            passwordField.current?.focus()
+                        }}
+                    />
+                ) : null}
                 {wantsCode ? (
                     <TextInput
                         key={kind}
@@ -144,6 +157,16 @@ export function ConfirmIdentityStep({
                         autoCapitalize="none"
                         spellCheck={false}
                         data-testid="confirm-identity-code"
+                    />
+                ) : null}
+                {wantsCode && kind !== 'phone' ? (
+                    <DemoFill
+                        key={kind}
+                        secret={{ kind: kind === 'backup' ? 'backup-code' : 'authenticator-code' }}
+                        onFill={(value) => {
+                            setCode(value)
+                            codeField.current?.focus()
+                        }}
                     />
                 ) : null}
                 {error ? (

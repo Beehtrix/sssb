@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl'
 import { QRCodeSVG } from 'qrcode.react'
 import { useEffect, useId, useRef, useState, type SubmitEvent } from 'react'
 import type { AuthenticatorKey } from '../../ports/second-factor'
+import { DemoFill } from '../demo-fill/demo-fill'
 import { CopyButton } from './copy-button'
 
 /** Why a code was not taken, as `SecondFactorOutcome`'s refusals say it. */
@@ -34,7 +35,8 @@ function GroupedSecret({ secret }: { secret: string }) {
  * Adding an authenticator app: a QR code of the key's URI, the secret as text with a copy button for a person who
  * cannot scan, and a six-digit code field that proves the app holds the secret. It knows no provider: `onConfirm`
  * tries the code and answers when it has, and a refusal comes back as `error`, leaving the person on the step with the
- * key still shown. Focus moves to the code field when the step opens.
+ * key still shown. Focus moves to the code field when the step opens. In a simulated world the code field has the demo
+ * fill beside it (`DemoFill`), which types the code the app shows for this secret; everywhere else it renders nothing.
  */
 export function AuthenticatorSetup({
     secretKey,
@@ -98,6 +100,13 @@ export function AuthenticatorSetup({
                     inputMode="numeric"
                     spellCheck={false}
                     data-testid="security-code"
+                />
+                <DemoFill
+                    secret={{ kind: 'setup-code' }}
+                    onFill={(value) => {
+                        setCode(value)
+                        field.current?.focus()
+                    }}
                 />
                 {error ? (
                     <Text c="red.8" role="alert" data-testid="security-setup-error">

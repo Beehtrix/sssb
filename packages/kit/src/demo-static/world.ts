@@ -17,6 +17,8 @@ import { useLocale, useTranslations } from 'next-intl'
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import type { PickerChallenge, PickerVerifyResult } from '../components/auth/people-picker'
 import type { SecondFactorKind } from '../components/auth/second-factor-step'
+import type { DemoFillSources } from '../components/demo-fill/control'
+import type { DemoSecret } from '../components/demo-fill/demo-fill'
 import { useDisplayTimeZone } from '../components/time-zone'
 import { NO_SECOND_FACTOR } from '../core/second-factor'
 import { demoRequiresSecondFactor } from './second-factor-requirement'
@@ -363,6 +365,26 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         [secondFactors],
     )
     const secondFactorClient = useMemo(() => secondFactors.client(() => signedInPerson.current), [secondFactors])
+    // The demo fill's sources: the person a field names (a sign-in's code step, before anyone is signed in), else the
+    // person signed in when the button is pressed. A set-up is only ever the signed-in person's own.
+    const demoFillSources = useMemo<DemoFillSources>(() => {
+        const whose = (secret: DemoSecret) =>
+            ('person' in secret ? secret.person : undefined) ?? signedInPerson.current?.id
+        return {
+            'authenticator-code': async (secret) => {
+                const id = whose(secret)
+                return id === undefined ? null : secondFactors.currentCode(id)
+            },
+            'backup-code': async (secret) => {
+                const id = whose(secret)
+                return id === undefined ? null : secondFactors.backupCode(id)
+            },
+            'setup-code': async () => {
+                const id = signedInPerson.current?.id
+                return id === undefined ? null : secondFactors.setupCode(id)
+            },
+        }
+    }, [secondFactors])
     const [inviteError, setInviteError] = useState<string | null>(null)
     const [activeOrgSlug, setActiveOrgSlug] = useState(DEFAULT_ACTIVE_ORG)
     // The names people saved on their profile, by person id: one person's is never another's.
@@ -2425,6 +2447,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         },
         secondFactorClient,
         authenticatorCode,
+        demoFillSources,
         signOut,
         saveProfile,
 

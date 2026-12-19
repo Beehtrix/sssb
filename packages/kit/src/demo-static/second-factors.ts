@@ -6,7 +6,7 @@ import {
     type SecondFactorState,
     secondFactorState,
 } from '../core/second-factor'
-import { base32Decode, generateTotpSecret, hotp, otpauthUri, totpStep, verifyTotp } from '../core/totp'
+import { base32Decode, generateTotpSecret, hotp, otpauthUri, totpCode, totpStep, verifyTotp } from '../core/totp'
 import type {
     AuthenticatorKey,
     SecondFactorChallenge,
@@ -30,8 +30,9 @@ import type {
  *
  * EVERY PERSON'S STATE IS KEPT UNDER THEIR OWN ID and no function here reads another's. `client(who)` is the port
  * (`../ports/second-factor.ts`) acting ONLY on the person `who()` names at the moment of each call, and takes no id.
- * `signInChallenge`, `verifySignIn`, `currentCode` and `state` are the host's own: the demo's sign-in step and the
- * Simulator's People-tab readout, as `devSignIn` and `currentAuthenticatorCode` are the fake's.
+ * `signInChallenge`, `verifySignIn`, `currentCode`, `backupCode`, `setupCode` and `state` are the host's own: the demo's
+ * sign-in step, the Simulator's People-tab readout and the demo fill, as `devSignIn`, `currentAuthenticatorCode`,
+ * `writtenBackupCode` and `pendingAuthenticatorCode` are the fake's.
  *
  * Time is `options.now` (the wall clock by default), never a world clock: an authenticator app does not follow one.
  */
@@ -68,6 +69,14 @@ export interface DemoSecondFactors {
         code: string,
     ): 'ok' | 'invalid-code' | 'too-many-attempts'
     currentCode(personId: string): string | null
+    /**
+     * What `personId` would type into a backup-code field: one of their unused backup codes, or null when none is left
+     * (or they have no factor). The demo fill's, as the server's backup-code notebook is
+     * (`../adapters/fake/second-factor-store.ts`, `writtenBackupCode`).
+     */
+    backupCode(personId: string): string | null
+    /** The code `personId`'s app shows now for the secret they are setting up, or null with none pending: the demo fill's. */
+    setupCode(personId: string): string | null
     /**
      * When the demo's session of `personId` last passed a second factor (epoch milliseconds), or null: its sign-in's
      * second step (`verifySignIn`), a step-up (`client(...).verify`) and the Simulator's `standIn` set it; `endSession`
@@ -351,11 +360,25 @@ export function createDemoSecondFactors(
         return { status: 'done', value: undefined }
     }
 
+    function backupCode(personId: string): string | null {
+        const entry = entries.get(personId)
+        if (!entry?.secret) return null
+        const [first] = entry.codes
+        return first ?? null
+    }
+
+    function setupCode(personId: string): string | null {
+        const pending = entries.get(personId)?.pendingSecret
+        return pending && base32Decode(pending) ? totpCode(pending, now()) : null
+    }
+
     return {
         state,
         signInChallenge,
         verifySignIn,
         currentCode,
+        backupCode,
+        setupCode,
         passedAt: (personId) => passed.get(personId) ?? null,
         standIn(personId) {
             if (!entries.get(personId)?.secret) return

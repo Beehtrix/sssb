@@ -2,7 +2,12 @@
     "shell": {
         "demoBadge": "demo",
         "staticDemoBadge": "static demo",
-        "waking": "The database may be waking up. This can take up to a minute."
+        "waking": "The database may be waking up. This can take up to a minute.",
+        "demoFillAuthenticatorCode": "Demo: fill in the current code",
+        "demoFillBackupCode": "Demo: fill in a backup code",
+        "demoFillSetupCode": "Demo: fill in the code the app shows",
+        "demoFillPassword": "Demo: fill in the password",
+        "demoFillNothing": "The demo has nothing to fill in here right now."
     },
     "auth": {
         "signInTitle": "Sign in",
