@@ -1462,7 +1462,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             setJobs(erase.jobs)
             setInbound(erase.inbound)
             setInvites(erase.invites)
-            setDirectory((rows) => rows.filter((row) => row.personId !== erased.personId))
+            setDirectory(erase.directory)
+            setDeliveries(erase.deliveries)
             commitTokens(erase.tokens(tokensRef.current))
             requests = erase.requests(requests, request.id)
             appendAudit(

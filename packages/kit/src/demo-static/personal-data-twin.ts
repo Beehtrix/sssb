@@ -19,7 +19,7 @@ import {
 } from '../core/personal-data-view'
 import { canManageOrg, hasStanding, isRestricted } from '../core/roles'
 import { type DemoToken, demoTokenExportRows, eraseDemoTokens } from './token-twin'
-import type { DemoAcceptance, DemoAgreement, DemoInvite, DemoJob, DemoNotification } from './rows'
+import type { DemoAcceptance, DemoAgreement, DemoDelivery, DemoInvite, DemoJob, DemoNotification } from './rows'
 
 /**
  * The static demo's twin of personal-data erasure and export (safeinsights/sssb#101, ADR-0016): the same rules the
@@ -565,6 +565,8 @@ function heldRequestId(payload: unknown): unknown {
  * - audit rows naming them are kept, with the pseudonym;
  * - jobs they started, and mail they sent in, keep the unlinked token (mail they sent loses its subject);
  * - invitations to their address are revoked;
+ * - their directory rows are deleted, and another account's row holding one of their addresses loses the address;
+ * - webhook deliveries whose payload names them keep the unlinked token;
  * - their requests forget them: a copy is deleted, and the person's other finished erasures lose their subject.
  */
 export function erasureOf(erased: DemoErasedPerson) {
@@ -605,6 +607,18 @@ export function erasureOf(erased: DemoErasedPerson) {
                 }
             }),
         invites: (rows: DemoInvite[]): DemoInvite[] => rows.filter((row) => !names(erased, row.email)),
+        // Their own directory rows go; another account's row holding one of their addresses keeps the row, its address
+        // cleared.
+        directory: (rows: readonly DemoSighting[]): DemoSighting[] =>
+            rows
+                .filter((row) => row.personId !== personId)
+                .map((row) => (row.email !== null && names(erased, row.email) ? { ...row, email: null } : row)),
+        // A delivery's payload naming them keeps the unlinked token, as `sssb_jsonb_replace_strings` writes it.
+        deliveries: (rows: readonly DemoDelivery[]): DemoDelivery[] =>
+            rows.map((row) => ({
+                ...row,
+                payload: replaceNaming(erased, row.payload, unlinked) as DemoDelivery['payload'],
+            })),
         requests: (rows: DemoPersonalDataRequest[], finishing: string): DemoPersonalDataRequest[] =>
             rows.map((row) => {
                 if (row.id === finishing) return finished(row)

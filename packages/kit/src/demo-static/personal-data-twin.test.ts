@@ -210,6 +210,53 @@ describe('what an erasure does to the tables', () => {
         ...over,
     })
 
+    it("deletes their directory rows, and clears their address from another account's row, as the function does", () => {
+        const sighting = (personId: string, email: string | null) => ({
+            personId,
+            orgSlug: 'depot',
+            name: personId,
+            email,
+            firstSeenAt: 'first',
+            lastSeenAt: 'last',
+        })
+        expect(
+            erase.directory([
+                sighting('gone', 'gone@example.test'),
+                sighting('earlier-account', 'GONE@example.test'),
+                sighting('someone', 'someone@example.test'),
+            ]),
+        ).toEqual([sighting('earlier-account', null), sighting('someone', 'someone@example.test')])
+    })
+
+    it("unlinks them in a webhook delivery's payload, as sssb_jsonb_replace_strings does, and leaves the rest", () => {
+        const delivery = (payload: Record<string, unknown>) => ({
+            id: 'd',
+            endpointId: 'e',
+            tenantSlug: 'harbor',
+            orgSlug: 'depot',
+            eventKind: 'ticket.assigned',
+            payload: payload as never,
+            status: 'pending',
+            attemptCount: 0,
+            nextAttemptAtMs: 0,
+            lastError: null,
+            createdAtMs: 0,
+            deliveredAtMs: null,
+            signature: null,
+            body: null,
+        })
+        const [named, other] = erase.deliveries([
+            delivery({ assignee: 'gone', by: { email: 'Gone@Example.test' }, note: 'gone' }),
+            delivery({ assignee: 'someone' }),
+        ])
+        expect(named!.payload).toEqual({
+            assignee: erased.unlinked,
+            by: { email: erased.unlinked },
+            note: erased.unlinked,
+        })
+        expect(other!.payload).toEqual({ assignee: 'someone' })
+    })
+
     it("deletes the person's personal API tokens, and no one else's", () => {
         const token = (id: string, personId: string) => ({
             id,
