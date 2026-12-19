@@ -35,5 +35,5 @@ its invitee the team's tenant, which is why nothing showed it.
   handler's `ctx.auth`, refuses it in both modes. The bare fake still invites without a session, because a demo
   preset's replay does; that is documented in the auth contract suite's world, not hidden.
 - **The fake's accept-invite asks an existing account for its second factor**, as Clerk's ticket sign-in does
-  (safeinsights/sssb#194), and changes nothing until the code is taken. The static demo's twin is not changed here: it
-  is the static-demo slices' to bring in line.
+  (safeinsights/sssb#194), and changes nothing until the code is taken. The static demo's twin is not changed here
+  (safeinsights/sssb#1066).
