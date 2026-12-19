@@ -527,7 +527,7 @@ describe('the docs-only fast path', () => {
 
 // The integration fast path (.github/scripts/int-pr.sh; docs/decisions/2026-12-19-int-pr-fast-path.md). A pull request
 // into an integration branch skips the two whole-workspace jobs, which still RUN and report under their own names (both
-// are required checks), and every push to an integration branch runs everything, so the merged tree is proved after the
+// are required checks), and every push to an integration branch runs them in full, so the merged tree is proved after the
 // merge. The ways of getting it wrong: a job that skips more than these two, a gate that skips on a push or into
 // `main`, a push to an integration branch that does not trigger the workflow, or one push run cancelling another.
 describe('the integration fast path', () => {

@@ -9,7 +9,7 @@
 # `main` runs everything before anything reaches `main`.
 #
 # The answer is false, and every job does its whole work, unless the event is `pull_request` and its base is an
-# integration branch. A push (to `main`, `integration` or an `int-*` branch) always runs everything.
+# integration branch. A push (to `main`, `integration` or an `int-*` branch) never takes it.
 #
 # Inputs, all environment: EVENT_NAME (github.event_name) and BASE_REF (github.base_ref), passed as environment, never
 # interpolated into the script, so a value cannot become shell. Writes `int-pr=true|false` to $GITHUB_OUTPUT when it is

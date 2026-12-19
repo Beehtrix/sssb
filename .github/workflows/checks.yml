@@ -1,7 +1,7 @@
 # Hermetic checks — no cloud credentials, everything runs on fakes.
 #
 # pull_request validates every PR (against the merge commit, and for forks); push covers
-# post-merge validation on main and on the integration branches (`integration`, `int-*`), where it runs everything, so
+# post-merge validation on main and on the integration branches (`integration`, `int-*`), where no job takes a fast path, so
 # the tree two pull requests make together is proved after each merge. Feature branches without a PR rely on the local
 # `pnpm verify` gate (see /sssb:pre-pr) — this avoids running the whole suite twice on same-repo PRs.
 name: checks
@@ -27,10 +27,10 @@ permissions: {}
 #
 # A pull request into an integration branch (`integration`, `int-*`; `.github/scripts/int-pr.sh` decides) takes a
 # second, narrower fast path (docs/decisions/2026-12-19-int-pr-fast-path.md): the two whole-workspace jobs,
-# adoption-probe and pack-and-consume, the longest of the run, run only a step that says they skipped, again under their
+# adoption-probe (the longest of the run) and pack-and-consume, run only a step that says they skipped, again under their
 # own names. Everything a slice usually breaks still runs before the merge: lint, typecheck, the unit shards, the
 # contract tests, the e2e shards, the static demos, synth, knip, jscpd and the cheap gates. The push of the merge then
-# runs every job in full on the merged tree, so what only the two skipped jobs catch shows up there, after the merge and
+# runs both of them, and every other check, in full on the merged tree, so what only the two skipped jobs catch shows up there, after the merge and
 # before the pull request from that branch into `main`, which runs everything again. A push to an integration branch
 # rehearses no release (the `changes` job says why).
 
@@ -69,7 +69,7 @@ jobs:
             # The unit tests are the longest job by far (Vitest was 8 to 13 of its 11 to 17 minutes, December 2026), so
             # they run in two shards, and lint, typecheck and the checks in a job beside them. Two is enough while a pull
             # request into `main` still waits on adoption-probe (8 to 12 minutes). Into an integration branch, which skips
-            # adoption-probe, the first shard is the longest job (7 to 10 minutes, December 2026; safeinsights/sssb#1091).
+            # adoption-probe, the first shard is the longest job (6.7 to 9.7 minutes on three such runs of 2026-12-19; safeinsights/sssb#1091).
             unit-shards: 2
             # Coverage only on a push to `main`, where its totals land on the run's page: nothing gates on it (no
             # thresholds, which tests/tooling/app-checks-workflow.test.ts holds to this), and a pull request's unit run,

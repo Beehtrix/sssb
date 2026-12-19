@@ -12,7 +12,7 @@ only documentation, the expensive jobs skip their work (`.github/scripts/docs-on
 workflow's `docs-only` input passes the answer on); lint, typecheck, the unit tests and the cheap checks still run. On a
 pull request into an integration branch (`integration`, `int-*`; `.github/scripts/int-pr.sh` decides), `adoption-probe`
 and `pack-and-consume` skip their work the same way, and every other job runs in full; each push to an integration
-branch then runs every job in full on the merged tree (`docs/decisions/2026-12-19-int-pr-fast-path.md`).
+branch then runs both, and every other check, in full on the merged tree (`docs/decisions/2026-12-19-int-pr-fast-path.md`).
 
 **E2E differs.** `pnpm verify` runs each app's e2e against `next dev`; CI's `sssb / e2e` jobs set `E2E_BUILD=1` and
 run them against a production build (`next build`, then `next start`), so a local e2e green does not cover the build.
