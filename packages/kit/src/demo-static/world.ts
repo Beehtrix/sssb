@@ -20,6 +20,7 @@ import type { SecondFactorKind } from '../components/auth/second-factor-step'
 import type { DemoFillSources } from '../components/demo-fill/control'
 import type { DemoSecret } from '../components/demo-fill'
 import { useDisplayTimeZone } from '../components/time-zone'
+import { SCHEDULER_AUDIT_ACTOR, WEBHOOKS_AUDIT_ACTOR } from '../core/audit'
 import { NO_SECOND_FACTOR } from '../core/second-factor'
 import { demoRequiresSecondFactor } from './second-factor-requirement'
 import { createDemoSecondFactors } from './second-factors'
@@ -916,7 +917,21 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             }
             const endpoint = endpoints.find((e) => e.id === delivery.endpointId)
             const attempt = delivery.attemptCount + 1
+            /** The server's rows for a delivery's end, by the webhooks writer: which event to which endpoint. */
+            const recordEnd = (action: 'webhook.delivered' | 'webhook.dead', detail: Record<string, unknown>) =>
+                appendAudit(
+                    {
+                        action,
+                        subjectType: 'WebhookDelivery',
+                        subjectId: delivery.id,
+                        actorUserId: WEBHOOKS_AUDIT_ACTOR,
+                        detail: { eventKind: delivery.eventKind, endpointId: delivery.endpointId, ...detail },
+                    },
+                    delivery.tenantSlug,
+                    delivery.orgSlug,
+                )
             if (!endpoint || !endpoint.enabled) {
+                recordEnd('webhook.dead', { reason: 'endpoint-disabled' })
                 return { ...delivery, status: 'dead', attemptCount: attempt, lastError: 'endpoint disabled' }
             }
             const body = JSON.stringify({
@@ -928,6 +943,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             const signature = webhookSignatureHeader(endpoint.secret, body, Math.floor(worldNowMs / 1000))
             if (!failingEndpoints.has(endpoint.id)) {
                 delivered += 1
+                recordEnd('webhook.delivered', { attempts: attempt })
                 return {
                     ...delivery,
                     status: 'delivered',
@@ -939,6 +955,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                 }
             }
             const dead = attempt >= MAX_DELIVERY_ATTEMPTS
+            if (dead) recordEnd('webhook.dead', { attempts: attempt, reason: 'retries-exhausted' })
             return {
                 ...delivery,
                 status: dead ? 'dead' : 'failed',
@@ -1078,6 +1095,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             requestedBy: person?.id ?? null,
             timeline: [{ status: 'queued', at: new Date(now).toISOString() }],
         }
+        // As the route records it with the job: by the person, which kind (never the payload).
+        logAudit('job.submitted', 'Job', job.id, { jobKind: kind })
         // Held jobs stay queued (no terminal transition), so they emit later — from the Run-pending
         // step below, or from an actor completing them.
         if (held) {
@@ -1156,6 +1175,19 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         const newJobs: DemoJob[] = []
         const newEmails: MailItem[] = []
         const held = flags['jobs-held'] ?? false
+        /** The server's `schedule.fired` row: by the scheduler, which kind ran and the job it spawned. */
+        const recordFired = (schedule: ScheduleRowLike, jobId: string) =>
+            appendAudit(
+                {
+                    action: 'schedule.fired',
+                    subjectType: 'JobSchedule',
+                    subjectId: schedule.id,
+                    actorUserId: SCHEDULER_AUDIT_ACTOR,
+                    detail: { jobKind: schedule.kind, jobId },
+                },
+                schedule.tenantSlug,
+                schedule.orgSlug,
+            )
         for (const schedule of fired) {
             // Any kind but the framework's digest is a job of its own kind, queued and run as the server's tick
             // starts it (runAttempt: `jobOutcome`, `jobRetry` and `jobNotify` apply), or left queued while jobs are held.
@@ -1171,6 +1203,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                     requestedBy: null,
                     timeline: [{ status: 'queued', at: iso, message: 'scheduled' }],
                 }
+                recordFired(schedule, job.id)
                 if (held) {
                     newJobs.push(job)
                     continue
@@ -1180,6 +1213,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                 continue
             }
             const jobId = crypto.randomUUID()
+            recordFired(schedule, jobId)
             // The digest's two hops, each emitted as the server's recordJobStatus emits them.
             const digestJob = {
                 id: jobId,

@@ -1,3 +1,4 @@
+import { WEBHOOKS_AUDIT_ACTOR } from '../core/audit'
 import {
     type WebhookEnvelope,
     type WebhookEventKind,
@@ -240,7 +241,7 @@ async function deliverOne(
                 .execute()
             await recordAuditEventIn(db, trx, {
                 orgId: row.org_id,
-                actorUserId: 'system:webhooks',
+                actorUserId: WEBHOOKS_AUDIT_ACTOR,
                 action: 'webhook.dead',
                 subjectType: 'WebhookDelivery',
                 subjectId: delivery.id,
@@ -312,7 +313,7 @@ async function deliverOne(
     // attempts (safeinsights/sssb#455): deleting an endpoint deletes its deliveries, so the subject id alone stops
     // saying what happened. Never the URL, which may carry a credential in its query.
     const which = { eventKind: claim.kind, endpointId: claim.endpointId, attempts: claim.attempt }
-    const record = { orgId: claim.orgId, actorUserId: 'system:webhooks', subjectId: delivery.id } as const
+    const record = { orgId: claim.orgId, actorUserId: WEBHOOKS_AUDIT_ACTOR, subjectId: delivery.id } as const
     return db.withTenant(delivery.tenant_id, async (trx): Promise<'delivered' | 'failed' | 'dead'> => {
         if (dispatchResult.delivered) {
             await trx
