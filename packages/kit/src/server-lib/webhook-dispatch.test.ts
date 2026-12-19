@@ -263,7 +263,12 @@ describe('checkWebhookTarget (registration)', () => {
         h.resolve.mockResolvedValue({ ok: false, reason: 'private-address' })
         expect(await checkWebhookTarget('https://hooks.example.test/x')).toBeNull()
         expect(h.resolve).not.toHaveBeenCalled()
+        // A private literal is refused from the URL alone (`@sssb/kit/core/webhook-url`, the static demo's rule too), with
+        // no lookup; a public one is still judged by the resolver, which answers a literal with itself.
         expect(await checkWebhookTarget('http://10.0.0.1/x')).toBe('no-public-address')
-        expect(h.resolve).toHaveBeenCalledWith('10.0.0.1')
+        expect(h.resolve).not.toHaveBeenCalled()
+        h.resolve.mockResolvedValue({ ok: true, addresses: [{ address: '8.8.8.8', family: 4 }] })
+        expect(await checkWebhookTarget('http://8.8.8.8/x')).toBeNull()
+        expect(h.resolve).toHaveBeenCalledWith('8.8.8.8')
     })
 })

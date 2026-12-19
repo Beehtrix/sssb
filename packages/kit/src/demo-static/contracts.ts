@@ -390,6 +390,7 @@ export interface DemoWorld {
     endpoints: DemoEndpoint[]
     newWebhookSecret: string | null
     dismissNewWebhookSecret: () => void
+    /** Throws `DemoWebhookEndpointRefused` (./world.ts) where the server's route answers 400. */
     createEndpoint: (input: { url: string; eventKinds: string[] }) => void
     toggleEndpoint: (id: string, enabled: boolean) => void
     deleteEndpoint: (id: string) => void

@@ -78,7 +78,9 @@ import {
     type WebhookEventKind,
     type WebhookEventPayload,
 } from '../core/webhook-events'
+import { isWebhookEventKind } from '../core/webhook-events'
 import { webhookSignatureHeader } from '../core/webhook-signing'
+import { webhookUrlRefusal } from '../core/webhook-url'
 import { createDemoBuilderDriver, createDemoServiceDriver, type DemoServiceScope } from './actor-drivers'
 import type {
     DemoPersonalData,
@@ -324,6 +326,19 @@ function seededMail(initial: DemoWorldOptions['initialMail']): MailItem[] {
         html: mail.html,
         at: new Date().toISOString(),
     }))
+}
+
+/**
+ * A webhook endpoint the demo will not register, with the code the server's route answers its 400 with: `invalid-url`,
+ * `no-public-address` or `invalid-event-kinds`. The card says the endpoint was not created, as it does for a 400.
+ */
+export class DemoWebhookEndpointRefused extends Error {
+    readonly code: 'invalid-url' | 'no-public-address' | 'invalid-event-kinds'
+    constructor(code: 'invalid-url' | 'no-public-address' | 'invalid-event-kinds') {
+        super(`the webhook endpoint was refused: ${code}`)
+        this.name = 'DemoWebhookEndpointRefused'
+        this.code = code
+    }
 }
 
 export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
@@ -2522,6 +2537,14 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         newWebhookSecret,
         dismissNewWebhookSecret: () => setNewWebhookSecret(null),
         createEndpoint: ({ url, eventKinds }) => {
+            // Refused where the server's route answers 400, with the same codes: the URL as the server judges it before
+            // DNS (`@sssb/kit/core/webhook-url`; the demo has no resolver, so a name is accepted, as a simulated server
+            // accepts it), then the kinds, a non-empty set of registered ones.
+            const refused = webhookUrlRefusal(url)
+            if (refused) throw new DemoWebhookEndpointRefused(refused)
+            if (eventKinds.length === 0 || !eventKinds.every(isWebhookEventKind)) {
+                throw new DemoWebhookEndpointRefused('invalid-event-kinds')
+            }
             const id = crypto.randomUUID()
             const secret = makeWebhookSecret()
             setEndpoints((prev) => [
