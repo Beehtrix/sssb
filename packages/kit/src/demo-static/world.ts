@@ -532,10 +532,11 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     // active org (orgs never span tenants, so this always agrees with the active org's own site).
     const tenant = findTenant(person ? person.tenantSlug : org.tenantSlug) ?? tenants[0]!
     const name = person ? (displayNames[person.id] ?? person.name) : ''
-    // The demo's session fact: a sign-in's code, a step-up or the Simulator's stand-in, forgotten with the factor.
+    // The demo's session fact, as the configured auth port reads it: passed only by a session that passed a second factor
+    // (a sign-in's code, a step-up, a removal's or a renewal's code, the Simulator's stand-in) of a person who has one.
     const pendingSecondFactor =
         person !== null &&
-        secondFactors.passedAt(person.id) === null &&
+        (secondFactors.passedAt(person.id) === null || secondFactors.state(person.id).factors.length === 0) &&
         demoRequiresSecondFactor(requiredSecondFactor, person, staffOrgSlug)
 
     // Twin of the auth port's sighting: whoever is signed in, and not still owing a second factor, is seen in the team

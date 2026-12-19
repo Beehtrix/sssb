@@ -133,6 +133,33 @@ describe('the static demo with a required second factor', () => {
         expect(window.location.hash).toBe('#/security')
     })
 
+    it('makes a person who removes their only factor pending again, as the server does, whatever the session passed', async () => {
+        const { world } = await mount({ secondFactor: 'all' })
+        await run(() => world.current.signIn(PERSON))
+        let secret = ''
+        let backupCode = ''
+        await run(async () => {
+            const started = await world.current.secondFactorClient.startAuthenticator()
+            if (started.status !== 'done') throw new Error('could not start')
+            secret = started.value.secret
+            const confirmed = await world.current.secondFactorClient.confirmAuthenticator(totpCode(secret, Date.now()))
+            if (confirmed.status !== 'done') throw new Error('could not confirm')
+            backupCode = confirmed.value.backupCodes[0]!
+        })
+        await run(async () => {
+            const step = await world.current.secondFactorClient.verify()
+            if (step.status === 'confirm') await step.confirm({ code: totpCode(secret, Date.now() + 30_000) })
+        })
+        expect(world.current.pendingSecondFactor).toBe(false)
+        // The removal's code (a backup code: each app code is good once) refreshes what the session passed.
+        await run(async () => {
+            const step = await world.current.secondFactorClient.removeAuthenticator()
+            if (step.status === 'confirm') await step.confirm({ code: backupCode, kind: 'backup' })
+        })
+        expect((await world.current.secondFactorClient.read()).factors).toEqual([])
+        expect(world.current.pendingSecondFactor).toBe(true)
+    })
+
     it('still sends them back when the hash moves again before the first move is heard', async () => {
         const { world } = await mount({ secondFactor: 'all' })
         await run(() => world.current.signIn(PERSON))
