@@ -83,7 +83,7 @@ export async function personalTokensGET(request: Request): Promise<Response> {
  * `src/app/api/personal-tokens/route.ts`): body `{ label, expiresInDays }`, `expiresInDays` a whole number from 1 to
  * 366, or null for never. Answers 201 `{ token, row }`: the token's text, which is shown once and never again. 400
  * `invalid-label` or `invalid-expiry`; 404 for a person in no team; 409 `too-many` (25 live tokens in the team) or
- * `erasing` (an erasure of theirs is running); 403 `second-factor-step-up` where the deployment requires a second
+ * `erasing` (an erasure of theirs is running); 503 `late` (the mint ran past its deadline: ask again); 403 `second-factor-step-up` where the deployment requires a second
  * factor of them and theirs is older than ten minutes.
  */
 export async function mintPersonalTokenPOST(request: Request): Promise<Response> {
@@ -115,7 +115,12 @@ export async function mintPersonalTokenPOST(request: Request): Promise<Response>
             return Response.json(issued, { status: 201, headers: { 'cache-control': 'no-store' } })
         } catch (error) {
             if (!(error instanceof PersonalTokenRefusedError)) throw error
-            const status = error.code === 'invalid-label' || error.code === 'invalid-expiry' ? 400 : 409
+            const status =
+                error.code === 'invalid-label' || error.code === 'invalid-expiry'
+                    ? 400
+                    : error.code === 'late'
+                      ? 503
+                      : 409
             return Response.json({ error: error.code }, { status })
         }
     })

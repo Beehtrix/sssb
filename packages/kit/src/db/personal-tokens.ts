@@ -74,8 +74,8 @@ function rowOf(row: {
     }
 }
 
-/** The most rows a person's list holds. */
-const PERSONAL_TOKENS_LISTED = 200
+/** The most revoked or expired tokens a person's list holds, newest first: their live ones are always listed. */
+const PERSONAL_TOKENS_LISTED = 100
 
 const LISTED = [
     'id',
@@ -110,36 +110,27 @@ export const PERSONAL_TOKENS_MAX_LIVE = 25
 /**
  * Stores a minted token and its `personal-token.created` audit row, in one transaction, and returns the row as its
  * owner's list shows it. It stores nothing, and returns:
- * - `'erasing'` while an erasure of the person in the tenant is running or settling, or once two minutes have passed
- *   by the database's clock since the mint began: a mint racing the erasure's start must not put back what it
- *   deletes. The same guard as the people directory's sightings (./people-directory.ts): the check and the insert
- *   are one statement, which also sets `idle_in_transaction_session_timeout` for its transaction, so a server frozen
- *   before its commit is cut off within seconds, long before the erasure's settle pass runs the eraser again;
- * - `'too-many'` when the person already holds {@link PERSONAL_TOKENS_MAX_LIVE} live tokens in the team. The count
- *   runs after the person's live tokens in the team are locked, so two mints at once cannot both pass it.
+ * - `'erasing'` while an erasure of the person in the tenant is running or settling: a mint racing the erasure's
+ *   start must not put back what it deletes;
+ * - `'too-many'` when the person already holds {@link PERSONAL_TOKENS_MAX_LIVE} live tokens in the team (a soft
+ *   bound: two mints at the same instant may each pass it by one);
+ * - `'late'` once two minutes have passed since the mint began, by the database's clock (or the server's clock is
+ *   more than a minute ahead of it).
+ *
+ * The same guard as the people directory's sightings (./people-directory.ts): the transaction's first statement is
+ * the insert, whose source checks all three and sets `idle_in_transaction_session_timeout`, so a server frozen before
+ * its commit is cut off within seconds, long before an erasure's settle pass runs the eraser again, and it locks
+ * nothing another request waits on before then.
  *
  * A team of another tenant is refused by the foreign key (0038's pair), so `orgId` must be the tenant's.
  */
 export async function insertPersonalToken(
     db: DbPort,
     token: NewPersonalToken,
-): Promise<PersonalTokenRow | 'erasing' | 'too-many'> {
+): Promise<PersonalTokenRow | 'erasing' | 'too-many' | 'late'> {
     const { tenantId, orgId, userId } = token
     const deadline = new Date(Date.now() + MINT_DEADLINE_MS)
     return db.withTenant(tenantId, async (trx) => {
-        // Serialize mints of one person in one team on their live rows (none yet: nothing to race over a cap of 25).
-        await trx
-            .selectFrom('personal_tokens')
-            .select('id')
-            .where('tenant_id', '=', tenantId)
-            .where('org_id', '=', orgId)
-            .where('user_id', '=', userId)
-            .where('revoked_at', 'is', null)
-            .$call((query) => family.lockRow(query))
-            .execute()
-        // A statement of its own, after the lock: under READ COMMITTED it sees a mint that committed while this waited.
-        const live = await liveCount(trx, tenantId, orgId, userId)
-        if (live >= PERSONAL_TOKENS_MAX_LIVE) return 'too-many'
         const source = trx
             .selectNoFrom((eb) => [
                 eb.cast<string>(eb.val(tenantId), 'uuid').as('tenant_id'),
@@ -174,6 +165,22 @@ export async function insertPersonalToken(
             )
             .where((eb) =>
                 eb(
+                    eb
+                        .selectFrom('personal_tokens')
+                        .select((count) => count.fn.countAll().as('n'))
+                        .where('tenant_id', '=', tenantId)
+                        .where('org_id', '=', orgId)
+                        .where('user_id', '=', userId)
+                        .where('revoked_at', 'is', null)
+                        .where((live) =>
+                            live.or([live('expires_at', 'is', null), live('expires_at', '>', family.currentTime())]),
+                        ),
+                    '<',
+                    PERSONAL_TOKENS_MAX_LIVE,
+                ),
+            )
+            .where((eb) =>
+                eb(
                     eb.fn('set_config', [eb.val('idle_in_transaction_session_timeout'), eb.val('10s'), eb.lit(true)]),
                     'is not',
                     null,
@@ -185,7 +192,7 @@ export async function insertPersonalToken(
             .expression(source)
             .returning(LISTED)
             .executeTakeFirst()
-        if (!row) return 'erasing'
+        if (!row) return whyNotStored(trx, tenantId, orgId, userId)
         await recordAuditEventIn(db, trx, {
             orgId,
             actorUserId: token.audit.actorUserId,
@@ -197,6 +204,25 @@ export async function insertPersonalToken(
         })
         return rowOf(row)
     })
+}
+
+/** Why the guarded insert stored nothing: an erasure, the cap, or else its deadline. */
+async function whyNotStored(
+    trx: Transaction<DB>,
+    tenantId: string,
+    orgId: string,
+    userId: string,
+): Promise<'erasing' | 'too-many' | 'late'> {
+    const erasing = await trx
+        .selectFrom('personal_data_requests')
+        .select('id')
+        .where('tenant_id', '=', tenantId)
+        .where('kind', '=', 'erase')
+        .where('state', 'in', ['running', 'settling'])
+        .where('subject_user_id', '=', userId)
+        .executeTakeFirst()
+    if (erasing) return 'erasing'
+    return (await liveCount(trx, tenantId, orgId, userId)) >= PERSONAL_TOKENS_MAX_LIVE ? 'too-many' : 'late'
 }
 
 async function liveCount(trx: Transaction<DB>, tenantId: string, orgId: string, userId: string): Promise<number> {
@@ -251,12 +277,13 @@ export async function findAndTouchLivePersonalToken(
 }
 
 /**
- * Every token of `userId` in the tenant, every team's, newest first, revoked ones included, each with its team's name.
- * At most {@link PERSONAL_TOKENS_LISTED}: a person who has minted more sees their newest.
+ * Every token of `userId` in the tenant, every team's, each with its team's name: every live one (at most
+ * {@link PERSONAL_TOKENS_MAX_LIVE} a team), then the newest {@link PERSONAL_TOKENS_LISTED} revoked or expired ones, so a
+ * live token never drops out of its owner's list. Newest first within each.
  */
 export async function listPersonalTokens(db: DbPort, tenantId: string, userId: string): Promise<PersonalTokenRow[]> {
     return db.withTenant(tenantId, async (trx) => {
-        const rows = await trx
+        const base = trx
             .selectFrom('personal_tokens as t')
             .innerJoin('organizations as o', (join) =>
                 join.onRef('o.tenant_id', '=', 't.tenant_id').onRef('o.id', '=', 't.org_id'),
@@ -276,9 +303,15 @@ export async function listPersonalTokens(db: DbPort, tenantId: string, userId: s
             .where('t.user_id', '=', userId)
             .orderBy('t.created_at', 'desc')
             .orderBy('t.id', 'desc')
+        const live = await base
+            .where('t.revoked_at', 'is', null)
+            .where((eb) => eb.or([eb('t.expires_at', 'is', null), eb('t.expires_at', '>', family.currentTime())]))
+            .execute()
+        const ended = await base
+            .where((eb) => eb.or([eb('t.revoked_at', 'is not', null), eb('t.expires_at', '<=', family.currentTime())]))
             .limit(PERSONAL_TOKENS_LISTED)
             .execute()
-        return rows.map(rowOf)
+        return [...live, ...ended].map(rowOf)
     })
 }
 

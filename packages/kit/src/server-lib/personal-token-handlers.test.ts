@@ -167,6 +167,13 @@ describe('mintPersonalTokenPOST', () => {
         }
     })
 
+    test('a mint past its deadline is a 503 to ask again', async () => {
+        h.issue.mockRejectedValueOnce(new PersonalTokenRefusedError('late'))
+        const response = await mint({ label: 'laptop', expiresInDays: 30 })
+        expect(response.status).toBe(503)
+        expect(await response.json()).toEqual({ error: 'late' })
+    })
+
     test('a person in no team is a 404, and nothing is minted', async () => {
         h.requireUser.mockResolvedValue(person({ orgSlug: '' }))
         expect((await mint({ label: 'laptop', expiresInDays: 30 })).status).toBe(404)

@@ -167,7 +167,11 @@ async function tokenCaller(token: string, verifier: PersonCredentialVerifier): P
     const actor = await abilityActorFromCredential(auth, { userId, org, credential })
     if (!actor) {
         // No longer a member of the token's org: the verifier may revoke it. Its failure changes nothing here.
-        await verifier.standingLost?.(verified).catch(() => undefined)
+        try {
+            await verifier.standingLost?.(verified)
+        } catch {
+            // Thrown or rejected alike.
+        }
         throw new AuthRequiredError()
     }
     return { actor, tenantId, org, user: null }

@@ -64,8 +64,22 @@ const UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u
 /** Who a revocation is recorded under when SSSB itself revokes a token on its use. */
 const TOKENS_ACTOR = 'system:personal-tokens'
 
-/** Why {@link issuePersonalToken} refused: a 400 for the first two, a 409 for the others. */
-export type PersonalTokenRefusal = 'invalid-label' | 'invalid-expiry' | 'too-many' | 'erasing'
+/**
+ * How long a token whose person the member read refused, but whose team's list still names them (a ban, say), is not
+ * asked about again: each ask is a page of the team's members from the identity provider. In this process only.
+ */
+const KEPT_RECHECK_MS = 5 * 60 * 1_000
+/** The most tokens {@link keptUntil} remembers; past it, it forgets them all. */
+const KEPT_MAX = 1_000
+/** Token row id → until when `standingLost` leaves it alone. */
+const keptUntil = new Map<string, number>()
+
+/**
+ * Why {@link issuePersonalToken} refused: a 400 for the first two, a 409 for `too-many` and `erasing`, and a 503 for
+ * `late` (the mint took more than two minutes by the database's clock, or the server's clock runs ahead of it): ask
+ * again.
+ */
+export type PersonalTokenRefusal = 'invalid-label' | 'invalid-expiry' | 'too-many' | 'erasing' | 'late'
 
 /** {@link issuePersonalToken} refused; `code` says why. Nothing was stored. */
 export class PersonalTokenRefusedError extends Error {
@@ -144,8 +158,8 @@ export interface IssuedPersonalToken {
  * that its caller did.
  *
  * @throws PersonalTokenRefusedError `invalid-label`, `invalid-expiry` (in the past, or more than a year away),
- *   `too-many` (the person already holds `PERSONAL_TOKENS_MAX_LIVE` live tokens in the team), or `erasing` (an
- *   erasure of the person is running).
+ *   `too-many` (the person already holds `PERSONAL_TOKENS_MAX_LIVE` live tokens in the team), `erasing` (an
+ *   erasure of the person is running), or `late` (the mint ran past its deadline: ask again).
  * @throws Error (a programming error) for a tenant or org id that is not a uuid, or an empty or machine user id.
  */
 export async function issuePersonalToken(input: IssuePersonalTokenInput): Promise<IssuedPersonalToken> {
@@ -175,7 +189,7 @@ export async function issuePersonalToken(input: IssuePersonalTokenInput): Promis
         expiresAt,
         audit: { actorUserId: userId, credential: input.credential ?? null },
     })
-    if (stored === 'erasing' || stored === 'too-many') throw new PersonalTokenRefusedError(stored)
+    if (typeof stored === 'string') throw new PersonalTokenRefusedError(stored)
     return { token, row: stored }
 }
 
@@ -194,11 +208,12 @@ export function revokeOwnPersonalToken(input: {
     id: string
     credential?: Credential | null
 }): Promise<boolean> {
-    if (!UUID.test(input.id)) return Promise.resolve(false)
+    const id = input.id.toLowerCase()
+    if (!UUID.test(id)) return Promise.resolve(false)
     return revokePersonalToken(db, {
         tenantId: input.tenantId,
         userId: input.userId,
-        id: input.id,
+        id,
         reason: 'owner',
         by: { actorUserId: input.userId, credential: input.credential ?? null },
     })
@@ -247,6 +262,8 @@ export const personalTokens: PersonCredentialVerifier = {
         }
     },
     async standingLost(verified: VerifiedPersonCredential): Promise<void> {
+        const now = Date.now()
+        if ((keptUntil.get(verified.credential.id) ?? 0) > now) return
         // The member read answers null for states that end without the person leaving: a team row not yet bound to
         // its provider organization (a cutover), a ban lifted later, a provider that briefly cannot find the
         // organization. A revocation cannot be undone, so it waits for the team's own member list, read without
@@ -255,7 +272,11 @@ export const personalTokens: PersonCredentialVerifier = {
         const org = await orgIdentityForId(db, verified.tenantId, verified.orgId)
         if (!org) return
         const members = await auth.listMembers(org.slug, { tenantId: verified.tenantId })
-        if (members.length === 0 || members.some((m) => m.status === 'active' && m.id === verified.userId)) return
+        if (members.length === 0 || members.some((m) => m.status === 'active' && m.id === verified.userId)) {
+            if (keptUntil.size >= KEPT_MAX) keptUntil.clear()
+            keptUntil.set(verified.credential.id, now + KEPT_RECHECK_MS)
+            return
+        }
         await revokePersonalTokensInTeam(db, {
             tenantId: verified.tenantId,
             orgId: verified.orgId,
