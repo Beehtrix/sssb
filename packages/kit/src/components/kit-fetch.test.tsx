@@ -7,9 +7,10 @@ import enFramework from '../i18n/messages/en.json'
 import { kitFetch, WakingNotice } from './kit-fetch'
 
 /**
- * `kitFetch` (safeinsights/sssb#947, #449): a 503 `database-unavailable` is asked again after `Retry-After` (a back-off
- * without one) for up to 70 s, a GET by itself and a write only when the caller says it is repeatable, with a notice
- * after 3 s; a 401 sends the person to the security page or to sign in, with `returnTo`, except from those pages.
+ * `kitFetch` (safeinsights/sssb#947, #449, #989): a read (a GET or HEAD, or a write the caller says is repeatable) that
+ * answers a 503 `database-unavailable`, a 502, 504 or 408, whose connection drops, or whose attempt takes over 20 s, is
+ * asked again after `Retry-After` (a back-off without one) for up to 70 s in all, with a notice once it has taken 3 s;
+ * a 401 sends the person to the security page or to sign in, with `returnTo`, except from those pages.
  */
 
 const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
@@ -133,6 +134,120 @@ describe('a 503 database-unavailable', () => {
     })
 })
 
+/** A fetch that never answers until its signal aborts, and records the signals it was given. */
+function hanging() {
+    const signals: (AbortSignal | undefined)[] = []
+    const fetchMock = vi.fn(
+        (_input: string, init?: RequestInit) =>
+            new Promise<Response>((_resolve, reject) => {
+                signals.push(init?.signal ?? undefined)
+                init?.signal?.addEventListener('abort', () => reject(init.signal!.reason as Error), { once: true })
+            }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    return { fetchMock, signals }
+}
+
+describe('a gateway error, a timeout or a dropped connection (#989)', () => {
+    test.each([502, 504, 408])('a GET that answers %i is asked again', async (status) => {
+        const fetchMock = answering(json(status, { error: 'gateway' }), json(200, { items: [] }))
+        expect((await kitFetch('/api/items', undefined, options)).status).toBe(200)
+        expect(fetchMock).toHaveBeenCalledTimes(2)
+        expect(waits).toEqual([1_000])
+    })
+
+    test('a 502 with Retry-After waits what it says', async () => {
+        answering(json(502, {}, { 'retry-after': '3' }), json(200, {}))
+        expect((await kitFetch('/api/items', undefined, options)).status).toBe(200)
+        expect(waits).toEqual([3_000])
+    })
+
+    test('a write that answers 502, or whose connection drops, is not asked again unless repeatable', async () => {
+        const post = { method: 'POST', body: '{}' }
+        let fetchMock = answering(json(502, {}), json(201, {}))
+        expect((await kitFetch('/api/items', post, options)).status).toBe(502)
+        expect(fetchMock).toHaveBeenCalledTimes(1)
+
+        fetchMock = vi.fn(async () => {
+            throw new TypeError('network')
+        })
+        vi.stubGlobal('fetch', fetchMock)
+        await expect(kitFetch('/api/items', post, options)).rejects.toThrow('network')
+        expect(fetchMock).toHaveBeenCalledTimes(1)
+
+        fetchMock = answering(json(504, {}), json(201, {}))
+        expect((await kitFetch('/api/items', post, { ...options, repeatable: true })).status).toBe(201)
+        expect(fetchMock).toHaveBeenCalledTimes(2)
+    })
+
+    test('a GET whose connection drops is asked again, and the last failure is thrown once the cap is reached', async () => {
+        let calls = 0
+        const fetchMock = vi.fn(async () => {
+            calls++
+            if (calls < 3) throw new TypeError('network')
+            return json(200, {})
+        })
+        vi.stubGlobal('fetch', fetchMock)
+        expect((await kitFetch('/api/items', undefined, options)).status).toBe(200)
+        expect(fetchMock).toHaveBeenCalledTimes(3)
+
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async () => {
+                throw new TypeError('still down')
+            }),
+        )
+        await expect(kitFetch('/api/items', undefined, { ...options, maxWaitMs: 3_000 })).rejects.toThrow('still down')
+    })
+
+    test('an attempt that takes too long is aborted and asked again', async () => {
+        vi.useFakeTimers()
+        const { fetchMock, signals } = hanging()
+        const timerSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+        const done = kitFetch('/api/items', undefined, { locale: 'en', sleep: timerSleep, navigate })
+        await act(async () => vi.advanceTimersByTimeAsync(19_900))
+        expect(fetchMock).toHaveBeenCalledTimes(1)
+        await act(async () => vi.advanceTimersByTimeAsync(200))
+        expect(signals[0]?.aborted).toBe(true)
+        expect((signals[0]?.reason as DOMException).name).toBe('TimeoutError')
+        // asked again after the back-off
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async () => json(200, {})),
+        )
+        await act(async () => vi.advanceTimersByTimeAsync(1_100))
+        expect((await done).status).toBe(200)
+    })
+
+    test('no attempt runs past the cap: the last gets what is left', async () => {
+        vi.useFakeTimers()
+        const { fetchMock } = hanging()
+        const done = kitFetch('/api/items', undefined, { locale: 'en', navigate, maxWaitMs: 5_000 }).catch(
+            (error: unknown) => error,
+        )
+        await act(async () => vi.advanceTimersByTimeAsync(5_100))
+        expect(((await done) as DOMException).name).toBe('TimeoutError')
+        expect(fetchMock).toHaveBeenCalledTimes(1)
+    })
+
+    test('the caller’s abort ends an attempt at once, with no retry', async () => {
+        const { fetchMock } = hanging()
+        const controller = new AbortController()
+        const done = kitFetch('/api/items', { signal: controller.signal }, { locale: 'en', navigate })
+        await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+        controller.abort(new Error('left the page'))
+        await expect(done).rejects.toThrow('left the page')
+        expect(fetchMock).toHaveBeenCalledTimes(1)
+    })
+
+    test('a write that is not repeatable is sent as it is: no cut, no signal of the kit’s', async () => {
+        const fetchMock = answering(json(201, {}))
+        const init = { method: 'POST', body: '{}' }
+        await kitFetch('/api/items', init, options)
+        expect(fetchMock).toHaveBeenCalledWith('/api/items', init)
+    })
+})
+
 describe('a 401', () => {
     test('second-factor-required sends the person to the security page, returning them to where they were', async () => {
         answering(json(401, { error: 'second-factor-required' }))
@@ -218,7 +333,7 @@ describe('WakingNotice', () => {
         unmount()
     })
 
-    test('goes when the request fails while it shows, and is one notice for two waiting requests', async () => {
+    test('goes when the request ends with an error while it shows, and is one notice for two waiting requests', async () => {
         vi.useFakeTimers()
         const { container, unmount } = await mountNotice()
         const timerSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
@@ -227,26 +342,57 @@ describe('WakingNotice', () => {
             'fetch',
             vi.fn(async () => {
                 calls++
-                // The first request's third try fails outright (the network); the second's third is answered.
-                if (calls === 5) throw new TypeError('network')
+                // The first request's third try ends with a 500, which is not asked again; the second's third is answered.
+                if (calls === 5) return json(500, { error: 'internal' })
                 return calls >= 8 ? json(200, {}) : unavailable('2')
             }),
         )
         const notices = () => container.querySelectorAll('[data-testid="waking-notice"]').length
-        const first = kitFetch('/api/items', undefined, { locale: 'en', sleep: timerSleep, navigate }).catch(
-            (error: unknown) => error,
-        )
+        const first = kitFetch('/api/items', undefined, { locale: 'en', sleep: timerSleep, navigate })
         const second = kitFetch('/api/personal-data', undefined, { locale: 'en', sleep: timerSleep, navigate })
         await act(async () => vi.advanceTimersByTimeAsync(3_100))
         expect(notices()).toBe(1)
         await act(async () => vi.advanceTimersByTimeAsync(1_000))
-        expect(await first).toBeInstanceOf(TypeError)
+        expect((await first).status).toBe(500)
         // The second still waits: the notice stays for it.
         expect(notices()).toBe(1)
         await act(async () => vi.advanceTimersByTimeAsync(4_000))
         expect((await second).status).toBe(200)
         await act(async () => undefined)
         expect(notices()).toBe(0)
+        unmount()
+    })
+
+    test('shows for a read that is simply slow, with no 503, and goes when it is answered (#989)', async () => {
+        vi.useFakeTimers()
+        const { container, unmount } = await mountNotice()
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(() => new Promise<Response>((resolve) => setTimeout(() => resolve(json(200, {})), 15_000))),
+        )
+        const done = kitFetch('/api/items', undefined, { locale: 'en', navigate })
+        const notice = () => container.querySelector('[data-testid="waking-notice"]')
+        await act(async () => vi.advanceTimersByTimeAsync(3_100))
+        expect(notice()).not.toBeNull()
+        await act(async () => vi.advanceTimersByTimeAsync(12_000))
+        expect((await done).status).toBe(200)
+        await act(async () => undefined)
+        expect(notice()).toBeNull()
+        unmount()
+    })
+
+    test('shows nothing for a write that is not repeatable, however long it takes', async () => {
+        vi.useFakeTimers()
+        const { container, unmount } = await mountNotice()
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(() => new Promise<Response>((resolve) => setTimeout(() => resolve(json(201, {})), 10_000))),
+        )
+        const done = kitFetch('/api/items', { method: 'POST', body: '{}' }, { locale: 'en', navigate })
+        await act(async () => vi.advanceTimersByTimeAsync(5_000))
+        expect(container.querySelector('[data-testid="waking-notice"]')).toBeNull()
+        await act(async () => vi.advanceTimersByTimeAsync(5_100))
+        expect((await done).status).toBe(201)
         unmount()
     })
 
