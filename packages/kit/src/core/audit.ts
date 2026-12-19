@@ -63,6 +63,11 @@ export const FRAMEWORK_AUDIT_ACTIONS = [
     // `PersonalToken`, no id (the token does not exist until the CLI trades the code); detail `owner`. The trade itself
     // is the `personal-token.created` row it writes, whose detail says `via: 'cli-login'`.
     'cli-login.approved',
+    // A person approved, or denied, a device login (safeinsights/sssb#108 phase 3, ../server-lib/device-login.ts):
+    // subject `PersonalToken`, no id (the token does not exist until the CLI collects it); detail `owner`. The CLI's
+    // collection is the `personal-token.created` row it writes, whose detail says `via: 'device-login'`.
+    'device-login.approved',
+    'device-login.denied',
     // A person's browser session, first seen acting in a team (safeinsights/sssb#959, ../adapters/sign-in-audit.ts):
     // once per session per team, by the person, with the subject `User` and their id; detail `session`, the first 16
     // hex digits of the SHA-256 of the identity provider's session id (never the id itself), and `startedAt`, when the
