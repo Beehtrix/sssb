@@ -205,6 +205,37 @@ describe('materialize', () => {
         })
     })
 
+    it("keeps a package found in another package's own node_modules where it resolves what lies above it", () => {
+        const scratch = realpathSync(makeTestTmpDir('sssb-server-package-'))
+        const root = path.join(scratch, 'standalone')
+        // `p` depends on `s@2` (its pnpm sibling) and bundles `q`, which uses `s` too; the top holds `s@1`.
+        storePackage(root, 's', '1.0.0', "module.exports = { id: 's1' }\n")
+        storePackage(root, 's', '2.0.0', "module.exports = { id: 's2' }\n")
+        const p = storePackage(root, 'p', '1.0.0', "module.exports = { id: 'p1', q: require('q') }\n", { s: '2.0.0' })
+        write(path.join(p, 'node_modules/q/package.json'), JSON.stringify({ name: 'q', main: 'index.js' }))
+        write(path.join(p, 'node_modules/q/index.js'), "module.exports = { id: 'q1', s: require('s') }\n")
+        link(path.join(root, 'node_modules/s'), path.join(root, 'node_modules/.pnpm/s@1.0.0/node_modules/s'))
+        const app = path.join(root, 'apps/web')
+        link(path.join(app, 'node_modules/p'), p)
+        // An app's own real (npm-style) entry `foo`, holding `bar`, which uses the app's `z@2`; the top holds `z@1`.
+        storePackage(root, 'z', '1.0.0', "module.exports = { id: 'z1' }\n")
+        storePackage(root, 'z', '2.0.0', "module.exports = { id: 'z2' }\n")
+        link(path.join(root, 'node_modules/z'), path.join(root, 'node_modules/.pnpm/z@1.0.0/node_modules/z'))
+        link(path.join(app, 'node_modules/z'), path.join(root, 'node_modules/.pnpm/z@2.0.0/node_modules/z'))
+        write(path.join(app, 'node_modules/foo/package.json'), JSON.stringify({ name: 'foo', main: 'index.js' }))
+        write(path.join(app, 'node_modules/foo/index.js'), "module.exports = require('bar')\n")
+        write(path.join(app, 'node_modules/foo/node_modules/bar/package.json'), '{"name":"bar","main":"index.js"}')
+        write(path.join(app, 'node_modules/foo/node_modules/bar/index.js'), "module.exports = { z: require('z').id }\n")
+        write(
+            path.join(app, 'report.js'),
+            "console.log(JSON.stringify({ qs: require('p').q.s.id, barZ: require('foo').z }))\n",
+        )
+        const before = report(app)
+        expect(before).toEqual({ qs: 's2', barZ: 'z2' })
+        materialize(root, path.join(scratch, 'out'))
+        expect(report(path.join(scratch, 'out/apps/web'))).toEqual(before)
+    })
+
     it("finds the app's own server.js before any other the build holds", () => {
         const scratch = realpathSync(makeTestTmpDir('sssb-server-package-'))
         write(path.join(scratch, 'aaa/server.js'), '')
@@ -414,6 +445,7 @@ describe('sssb package-server --out', () => {
             ['notes', 'did not write'],
             ['notes/keep.txt', 'is a file'],
             ['alias/standalone/x', 'overlaps'],
+            ['PUBLIC', 'overlaps'],
         ]) {
             const result = sssb(app, 'package-server', '--out', out)
             expect(result.status, out).toBe(1)

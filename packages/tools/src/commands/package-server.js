@@ -82,7 +82,9 @@ const MARKER = '.sssb-package-server'
 export function outProblem(appDir, out, inputs) {
     /** @param {string} parent @param {string} child */
     const within = (parent, child) => {
-        const rel = path.relative(canonical(parent), canonical(child))
+        // Letter case ignored, whatever the file system: a part of either path that does not exist yet keeps the case
+        // it was typed in, and on a file system that ignores case `PUBLIC` would become the app's `public/`.
+        const rel = path.relative(canonical(parent).toLowerCase(), canonical(child).toLowerCase())
         return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
     }
     if (within(out, appDir)) return 'it holds the app itself, which would be deleted'
@@ -116,6 +118,8 @@ export function packageServer(appDir, out) {
     const staticDir = path.join(appDir, '.next', 'static')
     if (!existsSync(staticDir)) throw new UsageError(`sssb package-server: no ${staticDir}: the build looks incomplete`)
     const publicDir = path.join(appDir, 'public')
+    // Decided before `out` is made: on a file system that ignores case, an `out` named `PUBLIC` would be it.
+    const hasPublic = existsSync(publicDir)
 
     const refused = outProblem(appDir, out, [standalone, staticDir, publicDir])
     if (refused) throw new UsageError(`sssb package-server: --out ${out}: ${refused}`)
@@ -131,14 +135,14 @@ export function packageServer(appDir, out) {
     }
     const beside = path.join(bundle, serverRel)
     cpSync(staticDir, path.join(beside, '.next', 'static'), { recursive: true, dereference: true })
-    if (existsSync(publicDir)) cpSync(publicDir, path.join(beside, 'public'), { recursive: true, dereference: true })
+    if (hasPublic) cpSync(publicDir, path.join(beside, 'public'), { recursive: true, dereference: true })
     const run = path.join(bundle, 'run.sh')
     writeFileSync(run, runScript([...serverRel.split(path.sep).filter(Boolean), 'server.js'].join('/')))
     chmodSync(run, 0o755)
 
     const assets = path.join(out, 'static')
     cpSync(staticDir, path.join(assets, '_next', 'static'), { recursive: true, dereference: true })
-    if (existsSync(publicDir)) cpSync(publicDir, assets, { recursive: true, dereference: true })
+    if (hasPublic) cpSync(publicDir, assets, { recursive: true, dereference: true })
 
     const zipFile = path.join(out, 'server.zip')
     const { entries, bytes } = writeZip(bundle, zipFile)

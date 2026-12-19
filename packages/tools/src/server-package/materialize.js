@@ -165,6 +165,29 @@ export function materialize(source, dest) {
         }
     }
 
+    /**
+     * The node_modules directory a package's directory is an entry of (a scope's member: the one above the scope).
+     * @param {string} target
+     */
+    const storeOf = (target) => {
+        const parent = path.dirname(target)
+        return path.basename(parent) === 'node_modules' ? parent : path.dirname(parent)
+    }
+    const virtualStore = path.join(root, 'node_modules', '.pnpm')
+    /**
+     * Whether a package may move to the top: what it resolves from where it was is all in the copy's top, or among the
+     * needs placed for it. True of a package in pnpm's store (`.pnpm/<id>/node_modules/<name>`: its siblings are its
+     * needs, and above them lie only pnpm's hoisting directory and the tree's top) and of an entry of the tree's top
+     * node_modules. Not of one inside another package's node_modules, or an app's, which also resolves what lies
+     * between it and the top: it stays beside the package or app that holds it, under the same directories.
+     * @param {string} target
+     */
+    const movable = (target) => {
+        const store = storeOf(target)
+        if (store === path.join(root, 'node_modules')) return true
+        return path.basename(store) === 'node_modules' && path.dirname(path.dirname(store)) === virtualStore
+    }
+
     copyDir(root, dest, [])
     // pnpm's hoisting directory, under the tree's own top-level entries: what a package uses without declaring it.
     const hoisted = path.join(root, 'node_modules', '.pnpm', 'node_modules')
@@ -186,11 +209,11 @@ export function materialize(source, dest) {
             if (decided.has(key)) continue
             decided.add(key)
             if (resolve(owner, name) === target) continue
-            // At the top, where every user of it finds it, while no other package holds that name there; else beside
-            // its user. Nothing decided earlier changes: a directory decided earlier is no deeper than `owner`, and
-            // found the name nearer than the top, or nowhere.
+            // At the top, where every user of it finds it, while no other package holds that name there and the
+            // package resolves nothing the top does not hold for it; else beside its user. A top placement changes no
+            // earlier decision: the name was placed nowhere, so whoever looked for it before found nothing.
             const top = path.join(dest, 'node_modules', name)
-            const slot = placements.has(top) ? path.join(owner, 'node_modules', name) : top
+            const slot = !placements.has(top) && movable(target) ? top : path.join(owner, 'node_modules', name)
             if (depthOf(slot) > MAX_DEPTH) {
                 throw new MaterializeError(
                     `${name} would be nested deeper than ${MAX_DEPTH} directories under ${path.relative(dest, owner)}: ` +
@@ -200,8 +223,7 @@ export function materialize(source, dest) {
             placements.set(slot, target)
             // A package's pnpm siblings are its dependencies; what its own node_modules holds comes first (copyDir).
             copyDir(target, slot, [target])
-            const parent = path.dirname(target)
-            const store = path.basename(parent) === 'node_modules' ? parent : path.dirname(parent)
+            const store = storeOf(target)
             if (path.basename(store) === 'node_modules' && store !== path.join(root, 'node_modules')) {
                 for (const [sibling, entry] of packagesIn(store)) {
                     const real = realOf(entry)
