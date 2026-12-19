@@ -13,6 +13,7 @@ import { deviceLoginsProofs } from './device-logins-proofs'
 import { personalDataReplayProofs } from './personal-data-replay-proofs'
 import { personalDataProofs } from './personal-data-proofs'
 import { auditRetentionProofs } from './audit-retention-proofs'
+import { loginSweepProofs } from './login-sweep-proofs'
 import { signInsProofs } from './sign-ins-proofs'
 import { webhookReplayProofs } from './webhook-replay-proofs'
 import type { DB } from './schema'
@@ -1679,6 +1680,13 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
     // the tenant named, the cut-off and its limit, and the tick's run that records its audit rows. In its own module
     // (./audit-retention-proofs.ts).
     await auditRetentionProofs(context)
+
+    // ---- the login sweep: `sssb_sweep_logins` (0044, safeinsights/sssb#1003) ----
+    //
+    // How the command-line logins' dead rows leave their tables: a definer function only its owner may call, never
+    // app_user, that keeps to the tenant named, the grace past an expiry and its limit, and the tick's run. In its own
+    // module (./login-sweep-proofs.ts).
+    await loginSweepProofs(context)
 
     // ---- sign-in rows: `sign-in.succeeded` and `sign-in.failed` (0041, safeinsights/sssb#959, #108) ----
     //

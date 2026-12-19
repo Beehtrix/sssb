@@ -93,6 +93,21 @@ export interface DbFamily {
         batch: AuditPurgeBatch,
         then: (trx: Transaction<DB>, deletedByOrg: ReadonlyMap<string, AuditPurgeCount>) => Promise<void>,
     ): Promise<ReadonlyMap<string, AuditPurgeCount>>
+    /**
+     * Deletes, in one transaction, at most `limit` of the tenant's command-line login codes, device requests and device
+     * rate windows that are past their use and its grace, the longest dead first, skipping rows another transaction
+     * holds, and returns how many of each went (`LoginSweepCount`; safeinsights/sssb#1003). In Postgres it is the
+     * `SECURITY DEFINER` function `sssb_sweep_logins` (migration 0044), which only its owner may execute, so `db` is
+     * the raw handle, the owner's connection, as for `purgeAuditEvents`.
+     */
+    sweepLogins(db: Kysely<DB>, tenantId: string, limit: number): Promise<LoginSweepCount>
+}
+
+/** What one call of the login sweep deleted in one tenant, by table. */
+export interface LoginSweepCount {
+    readonly cliLoginCodes: number
+    readonly deviceLogins: number
+    readonly deviceLoginRates: number
 }
 
 /** What one call of the audit purge deleted in one org: every row, and those that were not `audit.purged` rows. */
@@ -184,6 +199,36 @@ const postgresFamily: DbFamily = {
             await then(trx, deleted)
             return deleted
         }),
+    sweepLogins: (db, tenantId, limit) =>
+        transactionKeepingWorkError(db, async (trx) => {
+            // As the purge: the tenant alone, transaction-locally, with no role; the function's EXECUTE is its owner's.
+            await sql`SELECT set_config('app.current_tenant', ${tenantId}, true)`.execute(trx)
+            const { rows } = await sql<{ counts: unknown }>`
+                SELECT public.sssb_sweep_logins(${limit}::integer) AS counts
+            `.execute(trx)
+            return loginSweepCountOf(rows[0]?.counts)
+        }),
+}
+
+/** The sweep's counts, as the function returns them: one whole number per table (the Data API's text too). */
+function loginSweepCountOf(raw: unknown): LoginSweepCount {
+    const value: unknown = typeof raw === 'string' ? JSON.parse(raw) : raw
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+        throw new Error('SSSB db: sssb_sweep_logins returned no object of counts')
+    }
+    const countOf = (table: string): number => {
+        const field = (value as Record<string, unknown>)[table]
+        const n = typeof field === 'string' ? Number(field) : field
+        if (typeof n !== 'number' || !Number.isInteger(n) || n < 0) {
+            throw new Error(`SSSB db: sssb_sweep_logins returned no count for ${table}`)
+        }
+        return n
+    }
+    return {
+        cliLoginCodes: countOf('cli_login_codes'),
+        deviceLogins: countOf('device_logins'),
+        deviceLoginRates: countOf('device_login_rates'),
+    }
 }
 
 /** The purge's counts by org, as the function returns them: org ids to `{ deleted, others }` (the Data API's text too). */

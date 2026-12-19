@@ -5,6 +5,7 @@ import {
     decideDeviceLogin,
     findWaitingDeviceLogin,
     hitDeviceLoginRate,
+    RATE_WINDOW_MAX_MS,
     insertDeviceLogin,
     pollDeviceLoginRow,
 } from './device-logins'
@@ -374,10 +375,16 @@ async function proveStore(
     expect(goneExpired.length).toBe(0)
 
     // a rate window: within the cap, then past it
+    // The longest window there may be, so three hits in a row fall in one; a longer one is refused before it counts.
     const bucket = `poll:${hashOf(`bucket-${stamp}`)}`
-    expect(await hitDeviceLoginRate(dbPort, alphaTenantId, bucket, 86_400_000, 2)).toBe(true)
-    expect(await hitDeviceLoginRate(dbPort, alphaTenantId, bucket, 86_400_000, 2)).toBe(true)
-    expect(await hitDeviceLoginRate(dbPort, alphaTenantId, bucket, 86_400_000, 2)).toBe(false)
+    expect(await hitDeviceLoginRate(dbPort, alphaTenantId, bucket, RATE_WINDOW_MAX_MS, 2)).toBe(true)
+    expect(await hitDeviceLoginRate(dbPort, alphaTenantId, bucket, RATE_WINDOW_MAX_MS, 2)).toBe(true)
+    expect(await hitDeviceLoginRate(dbPort, alphaTenantId, bucket, RATE_WINDOW_MAX_MS, 2)).toBe(false)
+    expect(
+        /rate window must be/.test(
+            await thrown(() => hitDeviceLoginRate(dbPort, alphaTenantId, bucket, RATE_WINDOW_MAX_MS + 1, 2)),
+        ),
+    ).toBe(true)
 }
 
 async function thrown(work: () => Promise<unknown>): Promise<string> {

@@ -765,6 +765,104 @@ describe('SSSB fixture seam on real Postgres, through the real adapter (contract
         await runRlsProofs(realDb.getDb(), expect)
     })
 
+    // safeinsights/sssb#1003: the tick's login sweep never waits on an erasure. The eraser deletes its person's codes
+    // and holds them until its pass commits; the sweep, on another connection meanwhile, skips them (`SKIP LOCKED`) and
+    // takes everyone else's, and a later sweep takes what the erasure left when it rolled back. Here, not in the shared
+    // proofs: it takes two transactions at once, which pglite cannot hold.
+    test('the login sweep skips the rows a running erasure holds, and never waits on it', async () => {
+        await realDb.migrateToLatest()
+        const admin = realDb.getDb()
+        const { family } = await import('../../db/family')
+        const suffix = randomUUID().slice(0, 8)
+        const tenant = await admin
+            .insertInto('tenants')
+            .values({ slug: `sweep-${suffix}`, name: 'Sweep' })
+            .returning('id')
+            .executeTakeFirstOrThrow()
+        const org = await admin
+            .insertInto('organizations')
+            .values({ tenant_id: tenant.id, slug: `sweep-${suffix}`, name: 'Sweep' })
+            .returning('id')
+            .executeTakeFirstOrThrow()
+        const erased = `sweep-erased-${suffix}`
+        const other = `sweep-other-${suffix}`
+        const hourAgo = Date.now() - 60 * 60_000
+        const deadCode = (userId: string) => ({
+            tenant_id: tenant.id,
+            org_id: org.id,
+            user_id: userId,
+            code_hash: randomUUID().replace(/-/g, '').repeat(2),
+            code_challenge: 'S'.repeat(43),
+            redirect_uri: 'http://127.0.0.1:53682/callback',
+            label: 'cli',
+            created_at: new Date(hourAgo - 5 * 60_000),
+            expires_at: new Date(hourAgo),
+        })
+        await admin
+            .insertInto('cli_login_codes')
+            .values([deadCode(erased), deadCode(other)])
+            .execute()
+        const pseudonym = `erased:${randomUUID()}`
+        const unlinked = `erased:${randomUUID()}`
+        const email = `${erased}@example.test`
+        await admin
+            .insertInto('personal_data_requests')
+            .values({
+                tenant_id: tenant.id,
+                kind: 'erase',
+                state: 'running',
+                subject_user_id: erased,
+                subject_emails: [email],
+                pseudonym,
+                unlinked,
+                requested_by: erased,
+            })
+            .execute()
+        const codesOf = async (userId: string) =>
+            (await admin.selectFrom('cli_login_codes').select('id').where('user_id', '=', userId).execute()).length
+
+        // The erasure's pass: its eraser deletes the person's codes, then the pass stays open until released, and rolls
+        // back, so the row it held is still there for a later sweep.
+        let erasedRows!: () => void
+        const hasErased = new Promise<void>((resolve) => (erasedRows = resolve))
+        let release!: () => void
+        const released = new Promise<void>((resolve) => (release = resolve))
+        const erasure = realDb
+            .withTenant(tenant.id, async (trx) => {
+                await family.callPersonEraser(trx, 'sssb_erase_person', {
+                    userId: erased,
+                    emails: [email],
+                    pseudonym,
+                    unlinked,
+                })
+                erasedRows()
+                await released
+                throw new Error('rolled back')
+            })
+            .catch((error: unknown) => (error instanceof Error ? error.message : String(error)))
+        try {
+            await hasErased
+            // Were it to wait on the erasure, it would not answer before the erasure is released.
+            let timer: ReturnType<typeof setTimeout> | undefined
+            const waited = new Promise<'waited'>((resolve) => (timer = setTimeout(() => resolve('waited'), 10_000)))
+            const swept = await Promise.race([family.sweepLogins(admin, tenant.id, 100), waited])
+            clearTimeout(timer)
+            expect(swept).toEqual({ cliLoginCodes: 1, deviceLogins: 0, deviceLoginRates: 0 })
+            expect(await codesOf(other)).toBe(0)
+        } finally {
+            release()
+        }
+        expect(await erasure).toBe('rolled back')
+        expect(await codesOf(erased)).toBe(1)
+        expect(await family.sweepLogins(admin, tenant.id, 100)).toEqual({
+            cliLoginCodes: 1,
+            deviceLogins: 0,
+            deviceLoginRates: 0,
+        })
+        expect(await codesOf(erased)).toBe(0)
+        await admin.deleteFrom('personal_data_requests').where('tenant_id', '=', tenant.id).execute()
+    })
+
     // safeinsights/sssb#97: the tick's drains list each tenant's due rows under FORCE RLS (inside withTenant, as
     // app_user) with an ORDER BY and a LIMIT, then take the tenants in turn. Proven here on real Postgres, where RLS
     // is not pglite's superuser default.
