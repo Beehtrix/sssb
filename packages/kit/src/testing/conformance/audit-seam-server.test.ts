@@ -103,6 +103,30 @@ describe("the audit-seam check, on the server-only seam's auditListSubject", () 
             }
         })
 
+        it('fails on an export * and on a destructured export, which may carry it', async () => {
+            for (const source of [
+                "export * from './elsewhere'",
+                'export const { auditListSubject } = registry',
+                'export const { other, ...rest } = registry',
+                'export const [first] = registry',
+            ]) {
+                const appDir = appWithServerSeam(source)
+                await expect(run({ appDir })).rejects.toThrow(/exports auditListSubject/)
+                vi.resetModules()
+            }
+        })
+
+        it('reads a seam in any extension the module resolves to', async () => {
+            const appDir = appWithServerSeam('export const note = 1')
+            writeFileSync(path.join(appDir, 'src/app-config/server.mjs'), 'export const auditListSubject = () => ({})')
+            await expect(run({ appDir })).rejects.toThrow(/exports auditListSubject/)
+        })
+
+        it('does not fail on an export * as a namespace, which exports no such name', async () => {
+            const appDir = appWithServerSeam("export * as registry from './elsewhere'\nexport const note = 1")
+            expect(await found({ appDir })).toEqual([])
+        })
+
         it('judges the audit seam alone when its source does not name it', async () => {
             const appDir = appWithServerSeam(
                 '// auditListSubject is not exported here\nconst auditListSubject = 1\nexport const note = "auditListSubject"\n',

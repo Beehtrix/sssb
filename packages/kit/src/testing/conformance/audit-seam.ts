@@ -115,44 +115,49 @@ async function listSubjectSeams(context: CheckContext): Promise<AuditListSubject
     return { audit, server }
 }
 
-/** Where an app keeps its server-only seam, or the fixture's, as a module or a directory's index. */
-const SERVER_SEAM_FILES = [
-    'src/app-config/server.ts',
-    'src/app-config/server.tsx',
-    'src/app-config/server/index.ts',
-    'app-config/server.ts',
-    'app-config/server.tsx',
-    'app-config/server/index.ts',
-]
+/**
+ * Where an app keeps its server-only seam, or the fixture's: every file `@sssb/app-config/server` can resolve to, as a
+ * module or a directory's index, in each extension Vite resolves by default (the alias points at `src/app-config`, or at
+ * the fixture's `app-config`).
+ */
+const SERVER_SEAM_FILES = ['src/app-config', 'app-config'].flatMap((root) =>
+    ['server', 'server/index'].flatMap((name) =>
+        ['.mjs', '.js', '.mts', '.ts', '.jsx', '.tsx'].map((extension) => `${root}/${name}${extension}`),
+    ),
+)
 
 /**
- * Whether the server seam's source, parsed with TypeScript, declares `auditListSubject` at its top level with
- * `export`, or lists it in an `export { … }` clause (a re-export from another module included). A comment or a string
- * that mentions the name does not count.
+ * Whether the server seam's source, parsed with TypeScript, may export `auditListSubject`, judged conservatively so a
+ * subject cannot go unjudged: a top-level `export` declaring it, an `export { … }` clause naming it (a re-export from
+ * another module included), an `export * from '…'` (which may carry it; `export * as ns` does not), and a destructured
+ * binding in an exported variable statement (its names are not read). A comment or a string that mentions the name does
+ * not count. Every file the module can resolve to is read.
  */
 function serverSeamExportsAuditListSubject(appDir: string): boolean {
-    const relative = SERVER_SEAM_FILES.find((file) => existsSync(path.join(appDir, file)))
-    if (relative === undefined) return false
-    const file = path.join(appDir, relative)
-    const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
     const NAME = 'auditListSubject'
-    return source.statements.some((statement) => {
-        if (ts.isExportDeclaration(statement)) {
-            const clause = statement.exportClause
+    return SERVER_SEAM_FILES.filter((relative) => existsSync(path.join(appDir, relative))).some((relative) => {
+        const file = path.join(appDir, relative)
+        const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
+        return source.statements.some((statement) => {
+            if (ts.isExportDeclaration(statement)) {
+                const clause = statement.exportClause
+                if (clause === undefined) return true
+                return ts.isNamedExports(clause) && clause.elements.some((e) => e.name.text === NAME)
+            }
+            const exported =
+                ts.canHaveModifiers(statement) &&
+                ts.getModifiers(statement)?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)
+            if (!exported) return false
+            if (ts.isVariableStatement(statement)) {
+                return statement.declarationList.declarations.some(
+                    (d) => !ts.isIdentifier(d.name) || d.name.text === NAME,
+                )
+            }
             return (
-                clause !== undefined && ts.isNamedExports(clause) && clause.elements.some((e) => e.name.text === NAME)
+                (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) &&
+                statement.name?.text === NAME
             )
-        }
-        const exported =
-            ts.canHaveModifiers(statement) &&
-            ts.getModifiers(statement)?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)
-        if (!exported) return false
-        if (ts.isVariableStatement(statement)) {
-            return statement.declarationList.declarations.some((d) => ts.isIdentifier(d.name) && d.name.text === NAME)
-        }
-        return (
-            (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) && statement.name?.text === NAME
-        )
+        })
     })
 }
 
