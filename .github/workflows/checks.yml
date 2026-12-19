@@ -472,34 +472,8 @@ jobs:
                   done
                   echo "A merge of this commit to main would publish v$version: $(jq -r '[.[].name] | join(", ")' <<<"$todo")" >> "$GITHUB_STEP_SUMMARY"
 
-    # A PR that changes what SSSB hands an adopter (every `@sssb/*` package's shipped files, today the kit, and the starter) adds a changeset: its
-    # release-note entry, which ADR-0014 P7's notes are assembled from. Path-based, because what ships includes the
-    # starter and the plugin, which no package's `changeset status` sees (and, until P14, every package was private,
-    # which `status` ignores). The script, its exemptions and its tests:
-    # .github/scripts/require-changeset.sh, tests/tooling/changesets.test.ts. A newer push to the PR re-runs it, so
-    # adding the file turns it green. A PR that changes a release snapshot (packages/*/release-snapshots/, ADR-0014
-    # part 10) needs a changeset that files `minor`.
-    changeset-required:
-        if: github.event_name == 'pull_request'
-        runs-on: ubuntu-latest
-        timeout-minutes: 10
-        permissions:
-            contents: read
-        steps:
-            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-              with:
-                  # The gate diffs from the merge-base and reads when the gate reached the base branch.
-                  fetch-depth: 0
-                  persist-credentials: false
-            - name: Require a changeset
-              env:
-                  BASE_REF: ${{ github.base_ref }}
-                  HEAD_REF: ${{ github.head_ref }}
-                  CREATED_AT: ${{ github.event.pull_request.created_at }}
-                  ACTOR: ${{ github.event.pull_request.user.login }}
-                  HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-                  REPO: ${{ github.repository }}
-              run: bash .github/scripts/require-changeset.sh
+    # The changeset gate, `changeset-required`, is a workflow of its own (changeset.yml), started by pull requests
+    # alone, so no push leaves a skipped check of its name beside a pull request's real one.
 
     # ADR-0014 P12: a new adopter's workspace, as `pnpm create @sssb` makes it. Packs every @sssb package, runs the
     # PACKED @sssb/create (extracted from its tarball, under plain Node) into a scratch directory with the tarballs as

@@ -1,0 +1,48 @@
+# The changeset gate, on pull requests only. A PR that changes what SSSB hands an adopter (every `@sssb/*` package's
+# shipped files, the starter and the plugin) adds a changeset: its release-note entry, which ADR-0014 P7's notes are
+# assembled from. Path-based, because what ships includes the starter and the plugin, which no package's
+# `changeset status` sees. The script, its exemptions and its tests: .github/scripts/require-changeset.sh,
+# tests/tooling/changesets.test.ts. A newer push to the PR re-runs it, so adding the file turns it green. A PR that
+# changes a release snapshot (packages/*/release-snapshots/, ADR-0014 part 10) needs a changeset that files `minor`.
+#
+# A workflow of its own, triggered by `pull_request` alone (docs/decisions/2026-12-19-wave4-review-code-fixes.md): in
+# checks.yml, which pushes to `main` and the integration branches also start, a job condition left a SKIPPED check of
+# the same name on every pushed commit, beside the pull request's real one, and GitHub can count a skipped required
+# check as satisfied. Here no push creates the check at all. The rulesets require it by its name, `changeset-required`
+# (the job's id: GitHub names a check after the job, never the workflow), and
+# tests/tooling/app-checks-workflow.test.ts pins that and that no workflow a push starts reports it. release.yml waits
+# on checks.yml alone, which never ran this job on a push, so the release gate is unchanged.
+name: changeset
+
+on:
+    pull_request:
+
+# Least privilege: the job reads the repository, and nothing else.
+permissions: {}
+
+concurrency:
+    # A PR's newer push cancels its older run.
+    group: changeset-${{ github.ref }}
+    cancel-in-progress: true
+
+jobs:
+    changeset-required:
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        permissions:
+            contents: read
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  # The gate diffs from the merge-base and reads when the gate reached the base branch.
+                  fetch-depth: 0
+                  persist-credentials: false
+            - name: Require a changeset
+              env:
+                  BASE_REF: ${{ github.base_ref }}
+                  HEAD_REF: ${{ github.head_ref }}
+                  CREATED_AT: ${{ github.event.pull_request.created_at }}
+                  ACTOR: ${{ github.event.pull_request.user.login }}
+                  HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+                  REPO: ${{ github.repository }}
+              run: bash .github/scripts/require-changeset.sh

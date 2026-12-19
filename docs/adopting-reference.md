@@ -1338,8 +1338,9 @@ not the gate a `service/` route needs (safeinsights/sssb#942).
       proxy, where Next takes 10 MB of a body, so a larger ceiling also needs `experimental.proxyClientMaxBodySize` in
       `next.config.ts`.
     - A machine upload's download under `pnpm dev` is a link from `getSignedDownloadUrl`, which is signed and expires as
-      S3's does; the route that serves it, which the generated app does not have either, calls `refuseUnsignedDownload`
-      (`@sssb/kit/adapters/fake/storage`), as the showcase's `apps/showcase/src/app/api/storage/[...key]/route.ts` does.
+      S3's does; the route that serves it, which the generated app does not have either, is SSSB's handler re-exported
+      (`simulatedDownloadGET`, `@sssb/kit/server-lib/simulated-storage-handlers`), as the showcase's
+      `apps/showcase/src/app/api/storage/[...key]/route.ts` is.
     - An upload nobody confirmed is expired after 2 days by a rule `SssbApp` puts on its bucket. A bucket of your own
       needs the same rule on `machine-uploads-staged/`.
     - A caller you cannot change, and that posts more than 1 MB, cannot be served behind the distribution. An API Gateway
