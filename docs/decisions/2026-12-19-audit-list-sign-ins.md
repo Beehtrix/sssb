@@ -67,8 +67,11 @@ it.
 - **Recorded where the people directory is told of a session.** The configured auth port hands both the same session,
   at once, from `getCurrentUser` and `requireUser` only, after the second-factor check: a pending session, a refused one
   and a credential never reach either. Under the provider's organizations a person with standing in a bound team is
-  recorded; under a fixed org source everyone the port places in the home org, since a sign-in record names only an id
-  and is a security record, not a directory of names (the directory there still waits for the app's rule).
+  recorded; under a fixed org source only a person the app's `peopleDirectoryRecords` admits, and nobody without one,
+  by the directory's own admission code (`admittedTeam`). A security review found the first cut, which recorded
+  everyone the port placed in the home org, role `none` included, wrote a row naming the user id of every person of
+  another product sharing the identity instance into the home org's trail: a fixed org source places them all there.
+  The rule that already decides who the app names is the one that decides whose sign-ins are its to record.
 - **Once, by an index, not by a lock.** Migration 0041's partial unique index on `(tenant_id, org_id,
 (detail->>'session'))` for the verb, and an insert with `ON CONFLICT DO NOTHING`, which needs only the INSERT
   `app_user` holds. The conflict has no target: Kysely's builder cannot name an expression column, and the only other
@@ -81,7 +84,8 @@ it.
   could not take holds the process off for 30 seconds, as the directory does. A write still on its way when its second
   runs out is let go, so a hung connection is not joined by every later request. Under the provider's organizations a
   session with no standing in a bound team is not remembered either (the next request may have gained it; deciding
-  costs no database call); under a fixed org source, a home org that cannot be found is.
+  costs no database call); under a fixed org source, a session the rule declined (or threw for), or whose home org
+  cannot be found, is left alone for five minutes, then asked about again, as the directory asks again.
 - **Clock skew pauses the writes.** A write that comes back `late` within its one-second budget was not held up, so the
   database's clock differs from the server's by more than the window, and every later write would meet the same: the
   process logs it once and tries nothing for 30 seconds, then tries again.

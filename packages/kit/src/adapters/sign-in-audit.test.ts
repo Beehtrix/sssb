@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { orgIdForSlug } from '../db/org-lookup'
 import { tenantIdForSlug } from '../db/tenant-lookup'
+import type { PeopleDirectoryRule } from '../core/people-directory'
 import type { AuthUser } from '../ports/auth'
 import type { DbPort } from '../ports/db'
 import { makeTestTmpDir } from '../testing/tmp-dir'
-import type { SeenSession } from './people-directory'
+import { DECLINED_TTL_MS, type SeenSession } from './people-directory'
 import { FAILED_PROCESS_MS, forgetSignIns, REMEMBERED, sessionHash, signInAudit } from './sign-in-audit'
 
 // The audit trail's sign-in recorder (safeinsights/sssb#959): who it records, once per session per team, what the row
@@ -141,11 +142,74 @@ describe('the sign-in recorder', () => {
         expect(await rows()).toEqual([])
     })
 
-    it('under a fixed org source, records everyone the port placed, in the home org it looks up', async () => {
-        const recorder = signInAudit(counted(), { fixed: true })
-        await recorder.seen({ user: { ...CY, role: 'none' }, org: null })
-        const written = await rows()
-        expect(written.map((row) => row.org_id)).toEqual([ids.depot])
+    describe('under a fixed org source', () => {
+        /** A rule admitting `admitted`, counting what it is asked. */
+        const asked: string[] = []
+        const admitting =
+            (...admitted: string[]): PeopleDirectoryRule =>
+            (person) => {
+                asked.push(person.userId)
+                return admitted.includes(person.userId)
+            }
+        beforeEach(() => {
+            asked.length = 0
+        })
+
+        it("records a person the app's rule admits, in the home org it looks up", async () => {
+            const recorder = signInAudit(counted(), { fixed: true, rule: admitting('fixture-crew') })
+            await recorder.seen({ user: { ...CY, role: 'none' }, org: null })
+            const written = await rows()
+            expect(written.map((row) => row.org_id)).toEqual([ids.depot])
+            expect(asked).toEqual(['fixture-crew'])
+        })
+
+        it('records nobody the rule does not admit, and asks again only after a while', async () => {
+            let clock = 0
+            const recorder = signInAudit(counted(), { fixed: true, rule: admitting(), now: () => clock })
+            await recorder.seen({ user: { ...CY, role: 'none' }, org: null })
+            await recorder.seen({ user: { ...CY, role: 'none' }, org: null })
+            expect(await rows()).toEqual([])
+            expect(asked).toEqual(['fixture-crew'])
+            // The rule may come to admit the person (a row of the app's own written on their first action).
+            clock += DECLINED_TTL_MS
+            await recorder.seen({ user: { ...CY, role: 'none' }, org: null })
+            expect(asked).toEqual(['fixture-crew', 'fixture-crew'])
+            expect(writes).toBe(0)
+        })
+
+        it('records nobody when the app exports no rule', async () => {
+            const recorder = signInAudit(counted(), { fixed: true })
+            await recorder.seen({ user: { ...CY, role: 'none' }, org: null })
+            await recorder.seen({ user: { ...CY, role: 'restricted', restricted: true }, org: null })
+            expect(await rows()).toEqual([])
+            expect(writes).toBe(0)
+            // A rule that answers nothing records nobody either.
+            const silent = signInAudit(counted(), { fixed: true, rule: () => undefined })
+            await silent.seen({ user: { ...CY, role: 'none' }, org: null })
+            expect(await rows()).toEqual([])
+        })
+
+        it('records nobody whose rule threw, logs no message of the rule, and holds off only that session', async () => {
+            const logged: string[] = []
+            const recorder = signInAudit(counted(), {
+                fixed: true,
+                rule: (person) => {
+                    if (person.userId === 'fixture-crew') throw new Error(`no ${person.userId}`)
+                    return true
+                },
+                log: (line) => logged.push(line),
+            })
+            await recorder.seen({ user: { ...CY, role: 'none' }, org: null })
+            expect(logged).toEqual(['[sign-in-audit] peopleDirectoryRecords threw: Error'])
+            await recorder.seen({ user: { ...CY, role: 'none' }, org: null })
+            expect(logged).toHaveLength(1)
+            // Another person's sign-in is not held off by it.
+            await recorder.seen({
+                user: { ...CY, id: 'fixture-lead', role: 'none', session: { id: 'sess_fixture_lead' } },
+                org: null,
+            })
+            expect((await rows()).map((row) => row.actor_user_id)).toEqual(['fixture-lead'])
+        })
     })
 
     it('a new session of the same person in the same team is a row of its own', async () => {

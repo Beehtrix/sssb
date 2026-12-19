@@ -142,6 +142,7 @@ Read this before adding a table, a column that names a person, storage objects, 
   `config/params.ts` and so name admins the deployment configures at their first sighting, or the abilities seam,
   which the browser bundles too, so its rule imports the type with `import type` and reads only your own data
   (`ctx.db`). With both, either one's `true` records. A person no rule admitted is asked again five minutes later.
+  The same admission decides whose sign-ins the audit trail records (`sign-in.succeeded`, the teams-and-audit topic).
   A row stays while
   its team exists, until the person is erased: say so in your privacy notice. Their erasure
   deletes their rows, their copy lists them (`peopleDirectory`), and an account an erasure kept (`AUTH_ACCOUNT_ERASURE=keep`) may be recorded again when a later session of theirs acts in a team the rules admit them to. `params.auth.peopleDirectory: 'off'` records

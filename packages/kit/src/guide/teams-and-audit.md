@@ -96,7 +96,9 @@ Read this before touching team management, member roles, or anything that shows 
   every catalog you ship, and list `auditGroups` (and `auditActions`, for your verbs' labels) in `APP_NAMESPACES` in
   `src/app-config/messages.ts`.
 - SSSB records sign-ins on the trail, which the list groups as `sign-ins`: `sign-in.succeeded`, a browser session's
-  first request in a team, once per session per team, written by the auth port where it resolves the session; and
+  first request in a team, once per session per team, written by the auth port where it resolves the session, for the
+  people the people directory records (under a fixed org source, only those your `peopleDirectoryRecords` admits, and
+  nobody without one: the personal-data topic); and
   `sign-in.failed`, a personal API token refused against its own stored token (the callers-and-tokens topic). The list
   leaves failed sign-ins out unless the query asks (`failed=1`, `AuditListQuery.failed`, the screen's "Show failed
   sign-ins"), in every group and search, the `sign-ins` group included: a glue that rebuilds its URL with

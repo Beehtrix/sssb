@@ -833,9 +833,11 @@ The trail records sign-ins, which the list groups under "Sign-ins" (`sign-ins`, 
   the moment the auth port first resolves it (`auth.getCurrentUser()` or `auth.requireUser()`), never for a session
   still owing a required second factor or for a credential. Its detail is `session`, the first 16 hex digits of the
   SHA-256 of the identity provider's session id (`AuthUser.session`), and `startedAt` where the provider says (the
-  simulated world does; Clerk's session token does not). Under the provider's organizations it is written for a person
-  with standing in a team bound to its provider organization; under a fixed org source, for everyone the port places
-  in the home org. Migration 0041's partial unique index keeps it to one row however many servers see the session at
+  simulated world does; Clerk's session token does not). It is written for the people the people directory records:
+  under the provider's organizations, a person with standing in a team bound to its provider organization; under a
+  fixed org source, only a person your `peopleDirectoryRecords` admits, and nobody without one, since a fixed org source
+  places everyone the provider signs in in the home org, another product's people included on a shared instance.
+  Migration 0041's partial unique index keeps it to one row however many servers see the session at
   once, and a process asks the database once per session per team (again only after a write that failed or came too
   late); the write holds a request at most a second and never fails one.
 - **`sign-in.failed`**, a personal API token refused against its own stored token ("People who call with a personal
@@ -1551,7 +1553,8 @@ sets `AUTH_PEOPLE_DIRECTORY` from it.
 - **`'sign-in'`** (the default): the auth port records each signed-in person in `people_directory` from their own
   session, per team they act in: their name and, only while the provider says it is verified, their primary address.
   Under the provider's organizations it records a person with standing in a bound team; under a fixed org source,
-  only those a `peopleDirectoryRecords` admits, and nobody without one: export it from
+  only those a `peopleDirectoryRecords` admits, and nobody without one (the same rule decides whose sign-ins the audit
+  trail records): export it from
   `apps/<app>/src/app-config/server.ts`, the server-only seam, where it may read your deployment's parameters (admins
   the deployment configures), or from the abilities seam, which the browser bundles too (safeinsights/sssb#558).
   `loadPeopleNames` and
