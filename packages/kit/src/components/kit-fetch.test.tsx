@@ -512,3 +512,188 @@ describe('WakingNotice', () => {
         unmount()
     })
 })
+
+describe('an offline read, a slow read and the abort listeners (#1014)', () => {
+    afterEach(() => {
+        vi.restoreAllMocks()
+    })
+
+    const networkDown = () =>
+        vi.fn(async () => {
+            throw new TypeError('Failed to fetch')
+        })
+
+    test('while the browser says it is offline, a network failure is thrown at once, with no wait', async () => {
+        vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+        const fetchMock = networkDown()
+        vi.stubGlobal('fetch', fetchMock)
+        await expect(kitFetch('/api/items', undefined, options)).rejects.toThrow('Failed to fetch')
+        expect(fetchMock).toHaveBeenCalledTimes(1)
+        expect(waits).toEqual([])
+    })
+
+    test('online, a network failure is asked again twice in a row at most, after 1 and 2 seconds, then thrown', async () => {
+        vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
+        const fetchMock = networkDown()
+        vi.stubGlobal('fetch', fetchMock)
+        await expect(kitFetch('/api/items', undefined, options)).rejects.toThrow('Failed to fetch')
+        expect(fetchMock).toHaveBeenCalledTimes(3)
+        expect(waits).toEqual([1_000, 2_000])
+    })
+
+    test('an answer between network failures starts the count again: a waking database is still ridden out', async () => {
+        const outcomes: (Response | Error)[] = [
+            new TypeError('Failed to fetch'),
+            new TypeError('Failed to fetch'),
+            unavailable('1'),
+            new TypeError('Failed to fetch'),
+            new TypeError('Failed to fetch'),
+            json(200, { items: [] }),
+        ]
+        const fetchMock = vi.fn(async () => {
+            const next = outcomes.shift()!
+            if (next instanceof Error) throw next
+            return next
+        })
+        vi.stubGlobal('fetch', fetchMock)
+        expect((await kitFetch('/api/items', undefined, options)).status).toBe(200)
+        expect(fetchMock).toHaveBeenCalledTimes(6)
+    })
+
+    test('a cut between network failures starts their count again too', async () => {
+        vi.useFakeTimers()
+        vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
+        const outcomes = ['fail', 'fail', 'hang', 'fail', 'fail', 'answer']
+        const fetchMock = vi.fn(
+            (_input: string, init?: RequestInit) =>
+                new Promise<Response>((resolve, reject) => {
+                    const next = outcomes.shift()
+                    if (next === 'fail') return reject(new TypeError('Failed to fetch'))
+                    if (next === 'answer') return resolve(json(200, { ok: true }))
+                    init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason as Error), { once: true })
+                }),
+        )
+        vi.stubGlobal('fetch', fetchMock)
+        const timerSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+        const done = kitFetch('/api/items', undefined, { ...options, sleep: timerSleep, attemptTimeoutMs: 5_000 })
+        await act(async () => vi.advanceTimersByTimeAsync(40_000))
+        expect((await done).status).toBe(200)
+        expect(fetchMock).toHaveBeenCalledTimes(6)
+    })
+
+    test('a cut attempt is asked again with twice the time, so a slow read the server answers is cut only once', async () => {
+        vi.useFakeTimers()
+        const signals: AbortSignal[] = []
+        const fetchMock = vi.fn(
+            (_input: string, init?: RequestInit) =>
+                new Promise<Response>((resolve, reject) => {
+                    signals.push(init!.signal!)
+                    init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason as Error), { once: true })
+                    // Every attempt would be answered after 30 seconds: past the first cut, inside the second.
+                    setTimeout(() => resolve(json(200, { slow: true })), 30_000)
+                }),
+        )
+        vi.stubGlobal('fetch', fetchMock)
+        const timerSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+        const done = kitFetch('/api/items', undefined, { ...options, sleep: timerSleep, attemptTimeoutMs: 20_000 })
+        await act(async () => vi.advanceTimersByTimeAsync(20_100))
+        expect((signals[0]?.reason as DOMException).name).toBe('TimeoutError')
+        // The back-off's second, then an attempt let run 40 seconds, answered at 30.
+        await act(async () => vi.advanceTimersByTimeAsync(31_000))
+        expect(await (await done).json()).toEqual({ slow: true })
+        expect(fetchMock).toHaveBeenCalledTimes(2)
+        expect(signals[1]?.aborted).toBe(false)
+    })
+
+    test('the doubled cut is still held to what is left of the 70 seconds', async () => {
+        vi.useFakeTimers()
+        const { signals } = hanging()
+        const timerSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+        const done = kitFetch('/api/items', undefined, { ...options, sleep: timerSleep }).catch(
+            (error: unknown) => error,
+        )
+        // Cut at 32, a second's wait, then 37 left of the cap, less than the 64 the doubling allows.
+        await act(async () => vi.advanceTimersByTimeAsync(69_900))
+        expect(signals).toHaveLength(2)
+        expect(signals[1]?.aborted).toBe(false)
+        await act(async () => vi.advanceTimersByTimeAsync(200))
+        expect(((await done) as DOMException).name).toBe('TimeoutError')
+        expect(signals[1]?.aborted).toBe(true)
+    })
+
+    describe.each([
+        ['with AbortSignal.any', true],
+        ['without it, through a listener', false],
+    ])('%s', (_name, withAny) => {
+        const original = AbortSignal.any
+        beforeEach(() => {
+            if (!withAny) (AbortSignal as { any?: unknown }).any = undefined
+        })
+        afterEach(() => {
+            ;(AbortSignal as { any?: unknown }).any = original
+        })
+
+        test("the caller's abort still ends the answered response's download, and no attempt asked again keeps a listener", async () => {
+            const signals: AbortSignal[] = []
+            const answers = [unavailable('1'), json(502, {}), json(200, { ok: true })]
+            vi.stubGlobal(
+                'fetch',
+                vi.fn(async (_input: string, init?: RequestInit) => {
+                    signals.push(init!.signal!)
+                    return answers.shift()!
+                }),
+            )
+            const controller = new AbortController()
+            const added = vi.spyOn(controller.signal, 'addEventListener')
+            const removed = vi.spyOn(controller.signal, 'removeEventListener')
+            const response = await kitFetch('/api/items', { signal: controller.signal }, options)
+            expect(response.status).toBe(200)
+            if (!withAny) {
+                // One listener an attempt, each let go when a newer attempt replaced it; the answer's stays.
+                expect(added).toHaveBeenCalledTimes(3)
+                expect(removed).toHaveBeenCalledTimes(2)
+            }
+            controller.abort(new DOMException('left the page', 'AbortError'))
+            expect(signals[2]?.aborted).toBe(true)
+            expect((signals[2]?.reason as DOMException).message).toBe('left the page')
+            expect(signals[0]?.aborted, 'an attempt asked again is no longer tied to the caller').toBe(withAny)
+        })
+
+        test('a call whose wait ends in an error of its own keeps no listener for the response it held', async () => {
+            // An abort during the wait fires the listener, which then goes by itself (`once`); a wait that fails another
+            // way, with the caller's signal still live, leaves it to the call.
+            answering(unavailable('1'))
+            const controller = new AbortController()
+            const added = vi.spyOn(controller.signal, 'addEventListener')
+            const removed = vi.spyOn(controller.signal, 'removeEventListener')
+            const failingSleep = async () => {
+                throw new Error('the wait broke')
+            }
+            await expect(
+                kitFetch('/api/items', { signal: controller.signal }, { ...options, sleep: failingSleep }),
+            ).rejects.toThrow('the wait broke')
+            if (!withAny) {
+                expect(added).toHaveBeenCalledTimes(1)
+                expect(removed).toHaveBeenCalledTimes(1)
+            }
+        })
+
+        test('a call that throws keeps no listener on the caller’s signal', async () => {
+            vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
+            vi.stubGlobal(
+                'fetch',
+                vi.fn(async () => {
+                    throw new TypeError('Failed to fetch')
+                }),
+            )
+            const controller = new AbortController()
+            const added = vi.spyOn(controller.signal, 'addEventListener')
+            const removed = vi.spyOn(controller.signal, 'removeEventListener')
+            await expect(kitFetch('/api/items', { signal: controller.signal }, options)).rejects.toThrow()
+            if (!withAny) {
+                expect(added).toHaveBeenCalledTimes(3)
+                expect(removed).toHaveBeenCalledTimes(3)
+            }
+        })
+    })
+})

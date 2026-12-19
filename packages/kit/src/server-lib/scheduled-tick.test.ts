@@ -438,6 +438,74 @@ describe('runScheduledTick', () => {
         expect(state.sweeps).toEqual([])
     })
 
+    test.each([
+        // Under a longer limit the last start moves later (the limit less 12 seconds), and the wake with it, up to 30 s.
+        [40_000, 28_000],
+        [42_000, 30_000],
+        [60_000, 30_000],
+        [180_000, 30_000],
+    ])(
+        'under a %i ms server limit, gives up on a silent wake after %i ms, never more than 30 s (#1016)',
+        async (serverTimeoutMs, givesUpAt) => {
+            const { runScheduledTick, WAKE_GIVE_UP_CEILING_MS } = await import('./scheduled-tick')
+            const { fakeDb } = await import('../adapters/fake/db')
+            expect(WAKE_GIVE_UP_CEILING_MS).toBe(30_000)
+            state.db = { ...fakeDb, ready: () => new Promise<void>(() => undefined) }
+            vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+
+            let settled: unknown
+            const tick = runScheduledTick({ serverTimeoutMs }).then(
+                () => (settled = 'resolved'),
+                (error: unknown) => (settled = error),
+            )
+            await vi.advanceTimersByTimeAsync(givesUpAt - 1)
+            expect(settled, `still waiting at ${givesUpAt - 1} ms`).toBeUndefined()
+            await vi.advanceTimersByTimeAsync(1)
+            await tick
+            expect(settled).toMatchObject({
+                name: 'DatabaseUnavailableError',
+                reason: 'timed-out',
+                message: `SSSB tick: the database did not answer the tick's wake within ${givesUpAt} ms`,
+            })
+            expect(state.sweeps).toEqual([])
+        },
+    )
+
+    test('the ceiling gives way to a resume wait the deployment raised, and never to the last start (#1016)', async () => {
+        const { wakeGiveUpMs } = await import('./scheduled-tick')
+        expect(wakeGiveUpMs(18_000)).toBe(18_000)
+        expect(wakeGiveUpMs(168_000)).toBe(30_000)
+        // The Data API transport's default wait, or any under 25 s, leaves the ceiling where it is.
+        expect(wakeGiveUpMs(168_000, 18_000)).toBe(30_000)
+        expect(wakeGiveUpMs(168_000, 60_000)).toBe(65_000)
+        expect(wakeGiveUpMs(40_000, 60_000)).toBe(40_000)
+        expect(wakeGiveUpMs(Number.POSITIVE_INFINITY, 60_000)).toBe(Number.POSITIVE_INFINITY)
+    })
+
+    test("in real mode, on the RDS Data API transport, the deployment's DATABASE_RESUME_BUDGET_MS raises the ceiling (#1016)", async () => {
+        const { runScheduledTick } = await import('./scheduled-tick')
+        const { fakeDb } = await import('../adapters/fake/db')
+        state.simulated = false
+        state.db = { ...fakeDb, ready: () => new Promise<void>(() => undefined) }
+        vi.stubEnv('DATABASE_TRANSPORT', 'data-api')
+        vi.stubEnv('DATABASE_RESUME_BUDGET_MS', '60000')
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+        try {
+            let settled: unknown
+            const tick = runScheduledTick({ serverTimeoutMs: 120_000 }).then(
+                () => (settled = 'resolved'),
+                (error: unknown) => (settled = error),
+            )
+            await vi.advanceTimersByTimeAsync(64_999)
+            expect(settled, 'still waiting at 64.999 s').toBeUndefined()
+            await vi.advanceTimersByTimeAsync(1)
+            await tick
+            expect(settled).toMatchObject({ name: 'DatabaseUnavailableError', reason: 'timed-out' })
+        } finally {
+            vi.unstubAllEnvs()
+        }
+    })
+
     test('a wake that leaves a drain no time runs what it can, then answers 503 naming the drain (#361)', async () => {
         const { ScheduledTickIncompleteError, runScheduledTick, scheduledTickResponse } =
             await import('./scheduled-tick')

@@ -177,6 +177,45 @@ export class ScheduledTickIncompleteError extends Error {
  */
 const COLD_WAKE_MS = 1_000
 
+/**
+ * The longest the tick waits for its wake, whatever the server's limit (safeinsights/sssb#1016). The wake is given up
+ * on at the tick's last start, 18 seconds under the default 30-second limit, which a paused cluster's resume (12 to 14
+ * seconds measured) fits in. A longer limit moves the last start later with the windows, but a database that has not
+ * answered in 30 seconds is not resuming: waiting on to 168 seconds under a 180-second limit would spend the whole
+ * invocation on a silent database. Past this the tick answers 503, nothing having run, and the scheduler tries again.
+ * A deployment that raised its transport's resume wait past it moves it later (`wakeGiveUpMs`).
+ */
+export const WAKE_GIVE_UP_CEILING_MS = 30_000
+
+/**
+ * The room the wake leaves after a resume wait the deployment raised (`DATABASE_RESUME_BUDGET_MS`, on the RDS Data API
+ * transport): the budget counts from the transport's first wait, after a call the paused cluster refused.
+ */
+const WAKE_RESUME_MARGIN_MS = 5_000
+
+/**
+ * When the tick gives up on its wake: at its last start (`untilLastStartMs` from the tick's start; `Infinity` unbounds
+ * it, as it unbounds the deliveries' drain), and never after {@link WAKE_GIVE_UP_CEILING_MS}, unless the deployment
+ * raised its transport's resume wait past that (`resumeBudgetMs`): then the ceiling is that wait and a margin, so a
+ * slow resume the deployer allowed for is still waited out.
+ */
+export function wakeGiveUpMs(untilLastStartMs: number, resumeBudgetMs?: number): number {
+    if (!Number.isFinite(untilLastStartMs)) return untilLastStartMs
+    const ceiling = Math.max(WAKE_GIVE_UP_CEILING_MS, (resumeBudgetMs ?? 0) + WAKE_RESUME_MARGIN_MS)
+    return Math.min(untilLastStartMs, ceiling)
+}
+
+/**
+ * The resume wait a real deployment's database transport makes, when it says one (the RDS Data API transport, with
+ * `DATABASE_RESUME_BUDGET_MS` set); undefined in simulated mode, on `pg`, and when unset. Loaded only in real mode, from
+ * the adapters that read the deployment's environment.
+ */
+async function deploymentResumeBudgetMs(): Promise<number | undefined> {
+    if (isSimulated) return undefined
+    const { databaseTransport, databaseResumeBudgetMs } = await import('../adapters/real/database-transport')
+    return databaseTransport() === 'data-api' ? databaseResumeBudgetMs() : undefined
+}
+
 /** The erasures' window after deliveries that stopped on time, with the defaults: 16 to 18 seconds. */
 const PERSONAL_DATA_ERASURES_KEPT_MS = PERSONAL_DATA_WINDOW_MS - DELIVERIES_WINDOW_MS
 
@@ -349,9 +388,10 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
     }
 
     // No sweep, spawn or retry starts after this (the deliveries' own window ends earlier): what follows the last start
-    // still fits in the server's limit. The wake is given up on there too, since nothing could run after it.
+    // still fits in the server's limit. The wake is given up on there too, since nothing could run after it, or at its
+    // ceiling, whichever comes first (`wakeGiveUpMs`).
     const lastStart = startedAt + budget.deliveriesWindowMs + START_LEEWAY_MS
-    await wakeDatabase(db, lastStart - startedAt)
+    await wakeDatabase(db, wakeGiveUpMs(lastStart - startedAt, await deploymentResumeBudgetMs()))
     const woke = clock()
     const wakeMs = woke - startedAt
     // A window counts from the wake's end, but closes no earlier than it would from the tick's start (so a tick on a
