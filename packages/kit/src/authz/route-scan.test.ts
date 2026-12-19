@@ -6717,6 +6717,7 @@ describe("a framework calls gate is the kit's function, by the file its import l
             'cli-login/device/token/route.ts',
             'cli-login/token/route.ts',
             'profile/route.ts',
+            'storage/[...key]/route.ts',
         ])
         for (const { rel, callee } of pinned) expect(typeof callee, rel).toBe('object')
     })
@@ -6762,7 +6763,13 @@ describe("a framework calls gate is the kit's function, by the file its import l
         'cli-login/device/token/route.ts': {
             'route.ts': "export { deviceLoginTokenPOST as POST } from '@sssb/kit/server-lib/device-login-handlers'\n",
         },
+        'storage/[...key]/route.ts': {
+            'route.ts':
+                "export { simulatedDownloadGET as GET } from '@sssb/kit/server-lib/simulated-storage-handlers'\n",
+        },
     }
+    /** The verb each case's route exports: a mutation's POST, but for the download route's read. */
+    const verbOf = (rel: string) => (rel === 'storage/[...key]/route.ts' ? 'GET' : 'POST')
 
     /** The same call, to a function of the app's own module exported under the pinned name. */
     function lookAlike(callee: KitCallee, namespace = false): Record<string, string> {
@@ -6782,7 +6789,7 @@ describe("a framework calls gate is the kit's function, by the file its import l
     it.each(pinned.map(({ rel, callee }) => [rel, callee] as const))('%s passes for the kit’s own callee', (rel) => {
         const files = reaching[rel]
         if (!files) throw new Error(`no case reaches the gate of ${rel}: add one`)
-        expect(verdictAt(rel, files)).toBeUndefined()
+        expect(verdictAt(rel, files, verbOf(rel))).toBeUndefined()
     })
 
     it.each(pinned.map(({ rel, callee }) => [rel, callee] as const))(
@@ -6805,6 +6812,16 @@ describe("a framework calls gate is the kit's function, by the file its import l
             '    return object ? new Response(null, { status: 200 }) : new Response(null, { status: 404 })\n' +
             '}\n'
         expect(verdictAt('storage/[...key]/route.ts', { 'route.ts': route }, 'GET')).toMatch(GATE_FAILS)
+        // Nor does a copy that checks the link itself: the gate is the kit's serving function, reached only by the
+        // kit's handler re-exported, so no copy can drop the check, the 404 or the attachment headers.
+        const checking =
+            "import { refuseUnsignedDownload } from '@sssb/kit/adapters/fake/storage'\n" +
+            "import { isSimulated } from '@sssb/kit/adapters/index'\n" +
+            'export async function GET(request: Request) {\n' +
+            "    if (!isSimulated) return Response.json({ error: 'not found' }, { status: 404 })\n" +
+            "    return refuseUnsignedDownload(request, 'k') ?? new Response(null)\n" +
+            '}\n'
+        expect(verdictAt('storage/[...key]/route.ts', { 'route.ts': checking }, 'GET')).toMatch(GATE_FAILS)
     })
 
     it('names the pinned file in the failure, and how a route reaches it', () => {
@@ -6944,15 +6961,15 @@ describe("a framework calls gate is the kit's function, by the file its import l
             })
             let caseIn = 0
             /** The framework's verdict on the POST of `files`' `route.ts`, written in an app beside the installed kit. */
-            function verdictIn(rel: string, files: Record<string, string>): string | undefined {
+            function verdictIn(rel: string, files: Record<string, string>, verb = 'POST'): string | undefined {
                 const dir = path.join(base, `app-${++caseIn}`)
                 for (const [file, src] of Object.entries(files)) {
                     mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
                     writeFileSync(path.join(dir, file), src)
                 }
                 const route = scanRoutes([{ label: 'case', dir, exemptDir: dir }]).find((r) => r.rel === 'route.ts')
-                const handler = route?.handlers.find((h) => h.verb === 'POST')
-                if (!route || !handler) throw new Error('no POST in the case')
+                const handler = route?.handlers.find((h) => h.verb === verb)
+                if (!route || !handler) throw new Error(`no ${verb} in the case`)
                 return judge({ ...route, rel }, handler, FRAMEWORK_POLICY)
             }
 
@@ -6961,7 +6978,7 @@ describe("a framework calls gate is the kit's function, by the file its import l
                 (rel, callee) => {
                     const files = reaching[rel]
                     if (!files) throw new Error(`no case reaches the gate of ${rel}: add one`)
-                    expect(verdictIn(rel, files)).toBeUndefined()
+                    expect(verdictIn(rel, files, verbOf(rel))).toBeUndefined()
                     expect(verdictIn(rel, lookAlike(callee as KitCallee))).toMatch(GATE_FAILS)
                     expect(verdictIn(rel, lookAlike(callee as KitCallee, true))).toMatch(GATE_FAILS)
                 },
