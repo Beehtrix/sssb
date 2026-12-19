@@ -430,6 +430,16 @@ describe('behind the distribution, where each request has an address', () => {
             expect(await rateRows(addresses.map((address) => `start:${deviceNetworkKey(address)}`))).toBe(120)
         })
 
+        // The /48 counts only the starts a /64 let through, so one /64 can use its own 30 of the /48's 120 and no more.
+        test('one /64 at its own limit leaves its neighbours in the /48 their starts', async () => {
+            const site = (0x3000 + n).toString(16)
+            const [busy, neighbour] = addressesIn(site, 2)
+            const statuses: number[] = []
+            for (let i = 0; i < 121; i++) statuses.push((await startFrom(busy!)).status)
+            expect(statuses.filter((status) => status === 200)).toHaveLength(30)
+            expect((await startFrom(neighbour!)).status).toBe(200)
+        })
+
         test('misses are capped per /48, and leave no row per /64', async () => {
             const addresses = addressesIn((0x2000 + n).toString(16), 200)
             const junk = `sssb_dvc_${harbor.replaceAll('-', '')}_${'0'.repeat(64)}`
