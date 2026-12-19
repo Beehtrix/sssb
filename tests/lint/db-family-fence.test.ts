@@ -63,6 +63,7 @@ const MIGRATIONS = [
     '0034_personal_data_replay_progress',
     '0035_webhook_replay_claims',
     '0036_second_factor_sweep',
+    '0037_drop_second_factor_sweep',
     '0038_audit_retention',
     '0039_personal_tokens',
 ]
@@ -86,8 +87,6 @@ const POSTGRES_FAMILY: Readonly<Record<string, string>> = {
         "the framework's half of the family's isolation proofs: the replay's progress after a backup restore",
     'db/webhook-replay-proofs.ts':
         "the framework's half of the family's isolation proofs: the webhook replay store's grants and claims",
-    'db/second-factor-sweep-proofs.ts':
-        "the framework's half of the family's isolation proofs: the second-factor sweep's grants and progress",
     'db/audit-retention-proofs.ts':
         "the framework's half of the family's isolation proofs: the audit purge's grants, scope and bound",
     'db/person-eraser.ts':

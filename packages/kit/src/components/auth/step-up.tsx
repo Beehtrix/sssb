@@ -28,25 +28,6 @@ export function useStepUp({ simulated, locale }: { simulated: boolean; locale: s
     const onClient = useCallback((client: SecondFactorClient | null) => {
         real.current = client
     }, [])
-    const realSignOut = useRef<((redirectUrl: string) => Promise<boolean>) | null>(null)
-    const onSignOut = useCallback((signOut: ((redirectUrl: string) => Promise<boolean>) | null) => {
-        realSignOut.current = signOut
-    }, [])
-    // "Sign out and sign in again" (safeinsights/sssb#956): to the sign-in page, which returns the person here.
-    const signInAgain = useCallback(async (): Promise<boolean> => {
-        const here = `${window.location.pathname}${window.location.search}`
-        const signIn = `/${locale}/signin?returnTo=${encodeURIComponent(here)}`
-        // Real mode signs out through the provider's client, once its half has loaded; until then, and in simulated mode,
-        // through the app's sign-out route, which revokes this session alone.
-        if (!simulated && realSignOut.current) return realSignOut.current(signIn)
-        const response = await fetch('/api/auth/signout', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-        })
-        if (!response.ok) return false
-        window.location.assign(signIn)
-        return true
-    }, [simulated, locale])
     const client = useMemo<Pick<SecondFactorClient, 'verify'>>(
         () =>
             simulated
@@ -56,7 +37,7 @@ export function useStepUp({ simulated, locale }: { simulated: boolean; locale: s
                   },
         [simulated],
     )
-    const { run, dialog } = useSecondFactorStepUp(client, { securityHref: `/${locale}/security`, signInAgain })
+    const { run, dialog } = useSecondFactorStepUp(client, { securityHref: `/${locale}/security` })
     return {
         run,
         dialog: (
@@ -64,7 +45,7 @@ export function useStepUp({ simulated, locale }: { simulated: boolean; locale: s
                 {dialog}
                 {simulated ? null : (
                     <Suspense fallback={null}>
-                        <RealClient onClient={onClient} onSignOut={onSignOut} />
+                        <RealClient onClient={onClient} />
                     </Suspense>
                 )}
             </>

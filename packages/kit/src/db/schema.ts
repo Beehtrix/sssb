@@ -305,14 +305,6 @@ interface WebhookReplayClaimsTable {
     expires_at: ColumnType<Date | string, Date | string, Date | string>
 }
 
-/** The one-time second-factor sweep's progress (0036): a singleton row, written through the raw handle. */
-interface SecondFactorSweepTable {
-    id: ColumnType<boolean, boolean | undefined, never>
-    next_offset: number
-    done_at: ColumnType<Date | null, Date | string | null, Date | string | null>
-    updated_at: ColumnType<Date, Date | string | undefined, Date | string>
-}
-
 /** A stale entry of the erasure log that the replay has read and verified (0034), and what its scan matched, sealed. */
 interface PersonalDataReplayTargetsTable {
     id: Generated<string>
@@ -399,5 +391,4 @@ export interface DB extends AppTables {
     personal_data_replay_scans: PersonalDataReplayScansTable
     personal_data_replay_targets: PersonalDataReplayTargetsTable
     webhook_replay_claims: WebhookReplayClaimsTable
-    second_factor_sweep: SecondFactorSweepTable
 }
