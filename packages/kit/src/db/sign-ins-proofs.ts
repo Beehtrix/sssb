@@ -1,6 +1,12 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { RlsProofSuite } from './rls-proofs'
-import { FAILED_SIGN_IN_TEAM_CAP, FAILED_SIGN_IN_WINDOW_MS, recordFailedSignIn, recordSessionSignIn } from './sign-ins'
+import {
+    FAILED_SIGN_IN_OWNER_CAP,
+    FAILED_SIGN_IN_TEAM_CAP,
+    FAILED_SIGN_IN_WINDOW_MS,
+    recordFailedSignIn,
+    recordSessionSignIn,
+} from './sign-ins'
 import { runWithTenant } from './with-tenant'
 
 /**
@@ -11,8 +17,10 @@ import { runWithTenant } from './with-tenant'
  *   and none is written past its deadline, or while an erasure of the person runs or settles;
  * - a token's `sign-in.failed` is written once in its window: a second refusal inside it writes nothing, another token's
  *   writes its own, and one whose last row is older than the window writes again; and none is written past its
- *   deadline, or while an erasure of its owner runs or settles; and none once the team holds `FAILED_SIGN_IN_TEAM_CAP`
- *   such rows in the window (`capped`), until they are older than it, while another team's is written;
+ *   deadline, or while an erasure of its owner runs or settles; and none once its owner holds `FAILED_SIGN_IN_OWNER_CAP`
+ *   such rows in the team in the window, while another person's is written, nor once the team holds
+ *   `FAILED_SIGN_IN_TEAM_CAP`, while another team's is written, until they are older than it (`capped`); a `standing`
+ *   row is written past both;
  * - `app_user` still may not UPDATE or DELETE a row of the trail, these rows included: the insert's `ON CONFLICT DO
  *   NOTHING` asks no more than the INSERT it holds.
  *
@@ -167,34 +175,57 @@ export const signInsProofs: RlsProofSuite = async (context) => {
         }
         expect((await rows()).length).toBe(7)
 
-        // ---- sign-in.failed: at most the cap's rows per team in the window ----
+        // ---- sign-in.failed: about the owner's cap per person per team, and the team's, in the window ----
         const filler = `${person}-filler`
-        await db
-            .insertInto('audit_events')
-            .values(
-                Array.from({ length: FAILED_SIGN_IN_TEAM_CAP }, () => ({
-                    tenant_id: alphaTenantId,
-                    org_id: otherOrg!.id,
-                    actor_user_id: filler,
-                    action: 'sign-in.failed',
-                    subject_type: 'PersonalToken',
-                    credential_kind: 'api-token',
-                    credential_id: randomUUID(),
-                })),
-            )
-            .execute()
-        const inFullTeam = { ...refused, orgId: otherOrg!.id, credentialId: randomUUID() }
-        expect(await recordFailedSignIn(dbPort, inFullTeam, deadline())).toBe('capped')
+        // In batches: the Data API takes at most 64 KiB of SQL in one statement.
+        const fill = async (actor: string, count: number) => {
+            for (let done = 0; done < count; done += 100) {
+                await db
+                    .insertInto('audit_events')
+                    .values(
+                        Array.from({ length: Math.min(100, count - done) }, () => ({
+                            tenant_id: alphaTenantId,
+                            org_id: otherOrg!.id,
+                            actor_user_id: actor,
+                            action: 'sign-in.failed',
+                            subject_type: 'PersonalToken',
+                            credential_kind: 'api-token',
+                            credential_id: randomUUID(),
+                        })),
+                    )
+                    .execute()
+            }
+        }
+        const ageAll = () =>
+            db
+                .updateTable('audit_events')
+                .set({ at: new Date(Date.now() - FAILED_SIGN_IN_WINDOW_MS - 60_000).toISOString() })
+                .where('org_id', '=', otherOrg!.id)
+                .where('action', '=', 'sign-in.failed')
+                .execute()
+        const inOtherTeam = (userId: string) => ({
+            ...refused,
+            userId,
+            orgId: otherOrg!.id,
+            credentialId: randomUUID(),
+        })
+        // One person at their cap in the team: theirs is capped, another person's is written.
+        await fill(filler, FAILED_SIGN_IN_OWNER_CAP)
+        expect(await recordFailedSignIn(dbPort, inOtherTeam(filler), deadline())).toBe('capped')
+        expect(await recordFailedSignIn(dbPort, inOtherTeam(`${filler}-2`), deadline())).toBe('written')
+        // The team at its cap: everyone's is capped but a standing row; another team's is written.
+        await fill(filler, FAILED_SIGN_IN_TEAM_CAP)
+        expect(await recordFailedSignIn(dbPort, inOtherTeam(`${filler}-3`), deadline())).toBe('capped')
+        expect(
+            await recordFailedSignIn(dbPort, { ...inOtherTeam(`${filler}-3`), reason: 'standing' }, deadline()),
+        ).toBe('written')
         expect(await recordFailedSignIn(dbPort, { ...refused, credentialId: randomUUID() }, deadline())).toBe('written')
-        await db
-            .updateTable('audit_events')
-            .set({ at: new Date(Date.now() - FAILED_SIGN_IN_WINDOW_MS - 60_000).toISOString() })
-            .where('actor_user_id', '=', filler)
-            .execute()
-        expect(await recordFailedSignIn(dbPort, inFullTeam, deadline())).toBe('written')
+        // Once the rows are older than the window, the same refusal is written.
+        await ageAll()
+        expect(await recordFailedSignIn(dbPort, inOtherTeam(filler), deadline())).toBe('written')
     } finally {
         await db.deleteFrom('audit_events').where('actor_user_id', '=', person).execute()
-        await db.deleteFrom('audit_events').where('actor_user_id', '=', `${person}-filler`).execute()
+        await db.deleteFrom('audit_events').where('actor_user_id', 'like', `${person}-filler%`).execute()
     }
 }
 
