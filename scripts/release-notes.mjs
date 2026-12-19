@@ -126,8 +126,10 @@ export function upgradeSection({ version, sha, repo = RELEASE_REPOSITORY }) {
     return [
         `## ${UPGRADE_HEADING}`,
         '',
-        'Every release asks these of a workspace, whatever its entries say. Make them on a branch, in order, then read the',
-        'entries below.',
+        'Every release asks these of a workspace, whatever its entries say. Read the entries below marked "Action: required"',
+        'first: one may ask for a change made and deployed while you are still on the release before this one (a name a new',
+        'framework migration would collide with, say), which no step here can make up for once the packages have moved. Make',
+        'those changes, then these steps on a branch, in order, then the rest of the entries.',
         '',
         ...move,
         '',

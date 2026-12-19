@@ -58,8 +58,12 @@ Read this before accepting a personal API token, a service key, a machine upload
   re-read by org, never which tenant their account names. The cross-site guard still runs first, so a token caller sends a JSON
   body on a POST, PUT or PATCH. Never resolve a token in a helper of your own: one that reads the header through
   `headers()` inside itself passes the check unseen, which is the shape this rule replaces. A login trade (a route that
-  turns a one-time code a signed-in person approved into a token) acts as nobody: name it in `authz-exemptions.mjs`
-  with a `calls` gate on the function that redeems the code.
+  turns a one-time code a signed-in person approved into a token) acts as nobody. A command-line login's is the kit's
+  `cliLoginTokenPOST`, mounted at `cli-login/token/route.ts` (above), which SSSB's own exemption covers: an entry of
+  yours for that path, or a prefix over it, overlaps SSSB's and fails the check, and a route of your own there is
+  judged by SSSB's entry, not yours, so mount the kit's handler there and nothing else. A trade for a login of your own
+  (a device login) lives at another path, named in `authz-exemptions.mjs` with a `calls` gate on the function that
+  redeems its code.
 - SSSB's own verifier, `personalTokens`, records a token it refuses against its stored token (revoked, expired, or its
   owner no longer a member of its team) on that team's audit trail as `sign-in.failed`, as the owner, at most once per
   token, about 20 per person per team and about 500 per team in 15 minutes, never for a token stopped over 7 days ago

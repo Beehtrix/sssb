@@ -1234,7 +1234,10 @@ export async function POST(request: Request): Promise<Response> {
   `Sec-Fetch-Site`, and sends a JSON body on a POST, PUT or PATCH; a file goes through a storage upload target, as a
   browser's does.
 - **A login trade** (a route that turns a one-time code a signed-in person approved in the browser into a token) acts
-  as nobody yet: the approval, made with the session, is where `authorize` runs. Name the trade in your
+  as nobody yet: the approval, made with the session, is where `authorize` runs. A command-line login's trade is
+  SSSB's, `cliLoginTokenPOST` mounted at `cli-login/token/route.ts`, which SSSB's own exemption covers: an entry of
+  yours for that path, or a prefix over it, overlaps SSSB's and fails the check, and a route of your own there is
+  judged by SSSB's entry. A trade for a login of your own (a device login) lives at another path: name it in your
   `authz-exemptions.mjs`, its reason the possession of the approved code, with a `calls` gate on the function that
   redeems it (`{ kind: 'calls', callees: ['redeemLoginCode'] }`), as SSSB exempts its invite acceptance. A handler whose
   exemption's gate holds passes whatever it does or does not authorize.
@@ -1899,6 +1902,8 @@ in them. The steps say why each is there:
 1. **Read the notes of every release after yours, in order.** Every entry sits in one of four sections, which are always there ("Seam changes", "Framework migrations", "Operator
    actions", "Scaffold changes to apply by hand"), or under "Other changes", and says whether its action is required,
    optional or none, what changed, what to do ("To adopt") and the local code it makes deletable ("Now deletable").
+   An entry whose action is required may ask for a change made and deployed on the release you are leaving (a rename
+   a new framework migration would otherwise collide with): make it before step 2.
 2. **Move every `@sssb/*` package to the new version, together.** Each package of the workspace that uses one
    declares it: the root `package.json` (`@sssb/tools`), `apps/<app>/package.json` (`@sssb/kit`, `@sssb/tools`,
    `@sssb/eslint-plugin`) and `apps/<app>/infra/package.json` (`@sssb/cdk`, `@sssb/tools`), plus any package of your

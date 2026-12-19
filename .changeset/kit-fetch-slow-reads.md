@@ -4,7 +4,7 @@
 
 ### `kitFetch` rides out a slow or failing read, not only a 503
 
-**Kind.** scaffold
+**Kind.** seam
 
 **Action.** optional
 
