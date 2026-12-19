@@ -109,8 +109,8 @@ export const EXEMPT_FILES: Readonly<Record<string, Exemption>> = {
     },
     'auth/accept-invite/route.ts': {
         reason: 'invite acceptance is authorized by possession of the invite token, before any membership exists',
-        // The simulated identity provider's acceptance (`@sssb/kit/adapters/fake/auth`), which the kit's
-        // `acceptInvitePOST` calls: the route re-exports that handler.
+        // The simulated identity provider's acceptance (`@sssb/kit/adapters/fake/auth`, published), which the kit's
+        // `acceptInvitePOST` calls: the apps and the fixture re-export that handler.
         mustMatch: { kind: 'calls', callees: [{ kitFile: 'src/adapters/fake/auth.ts', name: 'acceptInvite' }] },
     },
     'cli-login/token/route.ts': {

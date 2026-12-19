@@ -1466,8 +1466,9 @@ module nothing.
 
 ## Addendum (2026-12-19): a framework `calls` gate is the kit's function, by its file
 
-safeinsights/sssb#1001, safeinsights/sssb#1013. The addendum of 2026-11-17 said every name in a gate counts as a value
-import kept under its exported name, from any module. For the framework's own `calls` gates that is no longer so: each
+safeinsights/sssb#1001, safeinsights/sssb#1013. The addendum of 2026-11-17 said every name in a gate must be a value
+import kept under the name it is exported by, and the scan took it from whatever module exported it (`gateName`). For
+the framework's own `calls` gates that is no longer so: each
 callee is pinned to the kit's file and the name it exports there (`KitCallee`, `packages/kit/src/authz/route-scan.ts`),
 by the rule "a module is its file" (2026-12-11) already applies to `authorize`, so a function of an app's own under the
 gate's name does not pass at the exempt path. A callee in a module the kit does not publish (the command-line login's

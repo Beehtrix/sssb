@@ -376,7 +376,8 @@ export type Gate =
  *
  * `kitFile` is the module's source file, relative to the kit's package directory (`src/adapters/index.ts`), not a
  * published subpath, so a function of a module the kit does not publish (`src/server-lib/cli-login.ts`) can be pinned:
- * an app cannot import that module at all, so the only route that reaches its function is the kit's own handler,
+ * no import of that module an app writes counts (a bare one does not resolve through the `exports` map, and a relative
+ * one counts only from the kit's own files), so the only route that reaches its function is the kit's own handler,
  * re-exported, whose body imports it relatively. A framework pin only: an app's own entry names its callees by name.
  */
 export interface KitCallee {
