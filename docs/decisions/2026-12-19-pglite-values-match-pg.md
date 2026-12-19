@@ -11,6 +11,6 @@ round: `pg` is the standard, since it is what a deployment runs and the Data API
 `int8` as a number in the real adapter, was rejected: it loses digits past 2^53 and changes what production has always
 returned. A new proof, `packages/kit/src/db/value-type-proofs.ts`, called from `frameworkRlsProofs`, reads one row of
 every value type the kit uses on pglite, `pg` and the Data API and fails on any other JavaScript type, so a driver that
-drifts again fails a test. The kit's count types are now `string`. `interval` and `timestamp` without a zone still
-differ between the engines and are left, since no kit table uses them. This extends the `date` override the dialect
+drifts again fails a test. The kit's count types are now `string`. `interval` still
+differs between the engines and is left, since no kit table has one. This extends the `date` override the dialect
 already had.

@@ -14,8 +14,8 @@ import type { RlsProofSuite } from './rls-proofs'
  * this suite because it is the one that runs on every engine.
  *
  * The cases are what `pg` returns (`pg` is the standard: it is what production runs, and the Data API's codec copies it).
- * Types the kit's tables never use and the engines still differ on (`interval`, `timestamp` without a zone) are not here:
- * the dialect's header names them.
+ * `interval`, which the engines still differ on and no table of the kit's uses, is not here: the dialect's header
+ * names it.
  */
 const CASES: readonly { column: string; expression: string; expected: string }[] = [
     // int8: a string, so a count never passes `=== 0` in dev and fails in production. Past 2^53 it stays exact.

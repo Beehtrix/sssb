@@ -28,13 +28,13 @@ import {
  * - `int8` (OID 20), so `count(*)`, `sum(int)` and every `bigint` column: the digits as a string, as `pg` returns
  *   them (it cannot hold 2^53 in a number). pglite's default is a number, or a BigInt past 2^53, which also makes
  *   `JSON.stringify` throw. `int8[]` follows. `numeric` is a string in both, and needs no override.
- * - `numeric[]` (OID 1231): an array of numbers, which is what `pg` does (`numeric[]` is the one numeric type it parses
- *   as floats). pglite builds an array type's parser itself from the element's, so the constructor cannot override it:
+ * - `numeric[]` (OID 1231): an array of numbers, which is what `pg` does (its `numeric` is a string, its
+ *   `numeric[]` an array of floats, measured with pg 8.23 and pg-types 2.2). pglite builds an array type's parser itself from the element's, so the constructor cannot override it:
  *   it is passed with every query (`ARRAY_PARSERS`).
  * - `bytea` (OID 17): a `Buffer`, as `pg` returns; pglite's default is a plain `Uint8Array` with no `toString('hex')`.
  *
- * Known differences left as they are: `interval` (`pg` builds a `PostgresInterval` object, pglite the text) and
- * `timestamp` without a zone (`pg` reads it as local time, pglite as UTC). The kit's tables use neither.
+ * Known difference left as it is: `interval` (`pg` builds a `PostgresInterval` object, pglite returns the text). No
+ * table of the kit's has an `interval` column.
  *
  * `loadDataDir` opens a copy of a database another pglite dumped (`dumpDataDir`), roles and all: the conformance
  * suite's `personal-data` check erases each seed person on a fresh copy of one seeded database.

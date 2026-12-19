@@ -1631,7 +1631,7 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
     // In its own module (./audit-list-proofs.ts).
     await auditListProofs(context)
 
-    // ---- the value types every engine returns: int8, numeric, timestamptz, bool, jsonb, arrays ----
+    // ---- the value types every engine returns: int8, numeric, timestamptz, date, bool, jsonb, arrays, bytea ----
     //
     // Not an isolation proof: one query read on pglite, `pg` and the Data API, whose JavaScript values must agree, so
     // the fake never passes what a deployment breaks. In its own module (./value-type-proofs.ts).
