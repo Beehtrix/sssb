@@ -25,8 +25,9 @@ import { requireRecentSecondFactor } from './second-factor'
  *
  * The approval page (`CliLoginApproval`, `@sssb/kit/components/cli-login/cli-login-approval`) posts to the first and
  * sends the browser where it answers. The second acts as nobody, so it passes the authorization scan only by SSSB's
- * exemption for `cli-login/token/route.ts`, whose gate is its call to `redeemCliLoginCode`; mounted anywhere else it
- * fails. Both open with `withPortErrors(request, …)`, the cross-site guard: a CLI sends no `Sec-Fetch-Site` and a JSON
+ * exemption for `cli-login/token/route.ts`, whose gate is its call to `redeemCliLoginCode`, known by this kit's file
+ * (./cli-login.ts, unpublished: safeinsights/sssb#1013), so the route is this handler re-exported; mounted anywhere
+ * else it fails. Both open with `withPortErrors(request, …)`, the cross-site guard: a CLI sends no `Sec-Fetch-Site` and a JSON
  * body, so it passes.
  */
 

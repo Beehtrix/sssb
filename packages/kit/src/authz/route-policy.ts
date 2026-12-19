@@ -1,4 +1,4 @@
-import type { Exemption, Gate, MutationGuard, ScanPolicy } from './route-scan'
+import type { Exemption, Gate, KitCallee, MutationGuard, ScanPolicy } from './route-scan'
 
 /**
  * THE FRAMEWORK'S AUTHORIZATION POLICY: the exemptions and gates the authorization scan applies to every route
@@ -33,7 +33,11 @@ import type { Exemption, Gate, MutationGuard, ScanPolicy } from './route-scan'
  *
  * - `wrapped-by`: the guard WRAPS the handler, so the handler must BE the call (`export const POST =
  *   withWebhookSecret(…)`). Reaching the guard somewhere inside is not enough.
- * - `calls`: the reason rests on a port call the handler makes, so the handler must reach that call.
+ * - `calls`: the reason rests on a port call the handler makes, so the handler must reach that call. Every framework
+ *   callee is pinned to the kit (`KitCallee`: the kit's file the import lands on, and the name it exports there), as
+ *   `authorize` and `withServiceCaller` are known by their file (safeinsights/sssb#1001, #1013): matched by name, an
+ *   app's route at `cli-login/token/route.ts` calling a `redeemCliLoginCode` of its own would be exempt from
+ *   authorize(...). The fixture route behind each entry (`packages/kit/test-fixture/api`) reaches the kit's own.
  * - `opens-with-simulated-404`: the handler's FIRST statement is `if (!isSimulated) return …`.
  *
  * What a gate does NOT promise: it proves the exempted route is the KIND of route the reason describes, not that
@@ -47,6 +51,21 @@ const WEBHOOK_WRAPPERS: Gate = {
     callees: ['withWebhookSecret', 'withMailgunSignature', 'withStandardWebhookSignature'],
 }
 const SERVICE_CALLER: Gate = { kind: 'wrapped-by', callees: ['withServiceCaller'] }
+
+/** SSSB's ports, as an app imports them (`@sssb/kit/adapters/index`): `auth` and `analytics`. */
+const ADAPTERS = 'src/adapters/index.ts'
+/** A call to the member `member` of the port `port`, exported by the kit's adapter registry (ADAPTERS). */
+const portCall = (port: string, member: string): Gate => ({
+    kind: 'calls',
+    callees: [
+        {
+            kitFile: ADAPTERS,
+            name: port,
+            member,
+            reach: `import \`${port}\` from @sssb/kit/adapters/index itself, not through a module of the app's own`,
+        } satisfies KitCallee,
+    ],
+})
 
 // No `service/` entry, deliberately. A service caller used to be exempt here as "org-scoped by
 // construction"; it is now a MACHINE actor (@sssb/kit/core/abilities `MachineActor`) and its mutations call
@@ -72,7 +91,7 @@ export const EXEMPT_FILES: Readonly<Record<string, Exemption>> = {
         reason: 'self-service: the subject is the caller (User.update is self-only), no cross-actor authorization',
         // The port call that MAKES it self-only: updateProfile takes no user id, so a route that
         // updates another user by id cannot be written through it and cannot inherit this exemption.
-        mustMatch: { kind: 'calls', callees: ['auth.updateProfile'] },
+        mustMatch: portCall('auth', 'updateProfile'),
     },
     // No `assistant/route.ts` entry, deliberately (safeinsights/sssb#362). It exempted a route that calls the LLM
     // port as "stateless", but a model-calling route that reads the org's rows (as its tools, or as its prompt) is an
@@ -81,15 +100,15 @@ export const EXEMPT_FILES: Readonly<Record<string, Exemption>> = {
     // assistant/route.ts now authorizes, as the showcase's does.
     'analytics/page-view/route.ts': {
         reason: 'telemetry beacon — records a page view, mutates no product resource',
-        mustMatch: { kind: 'calls', callees: ['analytics.capture'] },
+        mustMatch: portCall('analytics', 'capture'),
     },
     'auth/org/route.ts': {
         reason: 'setActiveOrg enforces membership at the auth port (ForbiddenError for non-members)',
-        mustMatch: { kind: 'calls', callees: ['auth.setActiveOrg'] },
+        mustMatch: portCall('auth', 'setActiveOrg'),
     },
     'auth/signout/route.ts': {
         reason: 'session lifecycle (sign-out) — no product resource, runs post-authz',
-        mustMatch: { kind: 'calls', callees: ['auth.signOut'] },
+        mustMatch: portCall('auth', 'signOut'),
     },
     'auth/dev-signin/route.ts': {
         reason: 'session lifecycle (dev sign-in) — pre-authz by definition, simulated-mode only',
@@ -97,7 +116,20 @@ export const EXEMPT_FILES: Readonly<Record<string, Exemption>> = {
     },
     'auth/accept-invite/route.ts': {
         reason: 'invite acceptance is authorized by possession of the invite token, before any membership exists',
-        mustMatch: { kind: 'calls', callees: ['acceptInvite'] },
+        // The simulated identity provider's acceptance (`@sssb/kit/adapters/fake/auth`, published), which the kit's
+        // `acceptInvitePOST` calls: the apps and the fixture re-export that handler.
+        mustMatch: {
+            kind: 'calls',
+            callees: [
+                {
+                    kitFile: 'src/adapters/fake/auth.ts',
+                    name: 'acceptInvite',
+                    reach:
+                        'export { acceptInvitePOST as POST } from @sssb/kit/server-lib/simulated-session-handlers, ' +
+                        'or import `acceptInvite` from @sssb/kit/adapters/fake/auth',
+                },
+            ],
+        },
     },
     'cli-login/token/route.ts': {
         reason:
@@ -105,21 +137,51 @@ export const EXEMPT_FILES: Readonly<Record<string, Exemption>> = {
             'person approved from their own session, and its PKCE verifier, into a personal API token for that person; ' +
             'possession of the code and verifier authorizes it, as an invitation id authorizes its acceptance, and the ' +
             'approval is where authorize(...) and the step-up ran',
-        mustMatch: { kind: 'calls', callees: ['redeemCliLoginCode'] },
+        // The kit's redeeming function, in a module the kit does not publish (safeinsights/sssb#1013): only the kit's
+        // own `cliLoginTokenPOST`, which imports it relatively, reaches it, so the route re-exports that handler.
+        mustMatch: {
+            kind: 'calls',
+            callees: [
+                {
+                    kitFile: 'src/server-lib/cli-login.ts',
+                    name: 'redeemCliLoginCode',
+                    reach: 'export { cliLoginTokenPOST as POST } from @sssb/kit/server-lib/cli-login-handlers',
+                },
+            ],
+        },
     },
     'cli-login/device/route.ts': {
         reason:
             "a device login's request (safeinsights/sssb#108, RFC 8628): a CLI that is nobody yet asks for a device code " +
             'and a user code, which grant nothing until a person types the user code in from their own session and ' +
             'approves, where authorize(...) and the step-up run; capped per network',
-        mustMatch: { kind: 'calls', callees: ['startDeviceLogin'] },
+        // Pinned as the trade's is: the module is not published, so the route re-exports the kit's handler.
+        mustMatch: {
+            kind: 'calls',
+            callees: [
+                {
+                    kitFile: 'src/server-lib/device-login.ts',
+                    name: 'startDeviceLogin',
+                    reach: 'export { startDeviceLoginPOST as POST } from @sssb/kit/server-lib/device-login-handlers',
+                },
+            ],
+        },
     },
     'cli-login/device/token/route.ts': {
         reason:
             "a device login's poll (safeinsights/sssb#108, RFC 8628): a CLI that is nobody yet collects the token a " +
             'person approved from their own session; possession of the device code authorizes it, as a command-line ' +
             "login's code and verifier do",
-        mustMatch: { kind: 'calls', callees: ['pollDeviceLogin'] },
+        mustMatch: {
+            kind: 'calls',
+            callees: [
+                {
+                    kitFile: 'src/server-lib/device-login.ts',
+                    name: 'pollDeviceLogin',
+                    reach: 'export { deviceLoginTokenPOST as POST } from @sssb/kit/server-lib/device-login-handlers',
+                },
+            ],
+        },
     },
     'storage-upload/route.ts': {
         reason:
@@ -247,14 +309,47 @@ export function isGate(gate: unknown): gate is Gate {
         // this used to be fails too: an array's keys are its indexes, never identifiers.
         if (!('names' in gate) || typeof gate.names !== 'object' || gate.names === null) return false
         const entries = Object.entries(gate.names)
-        return entries.length > 0 && entries.every(([name, module]) => /^[A-Za-z_$][\w$]*$/.test(name) && isPin(module))
+        return entries.length > 0 && entries.every(([name, module]) => IDENTIFIER.test(name) && isPin(module))
     }
     if (gate.kind !== 'wrapped-by' && gate.kind !== 'calls') return false
+    const kind = gate.kind
     return (
         'callees' in gate &&
         Array.isArray(gate.callees) &&
         gate.callees.length > 0 &&
-        gate.callees.every((callee) => typeof callee === 'string' && callee.length > 0)
+        gate.callees.every(
+            (callee: unknown) =>
+                (typeof callee === 'string' && callee.length > 0) || (kind === 'calls' && isKitCallee(callee)),
+        )
+    )
+}
+
+/** A JavaScript identifier, as an export's or a member's name is written. */
+const IDENTIFIER = /^[A-Za-z_$][\w$]*$/
+
+/** The fields a pinned callee may have. */
+const KIT_CALLEE_KEYS: readonly string[] = ['kitFile', 'name', 'member', 'reach']
+
+/** A source file's path in the kit's package directory: no package name, no `#`, and a source extension. */
+const KIT_SOURCE_FILE = /^[^@#]+\.[cm]?[jt]sx?$/
+
+/**
+ * A `calls` gate's pinned callee (./route-scan.ts `KitCallee`): `kitFile` a source file's path in the kit's package
+ * directory as `isPin` allows one (`src/adapters/index.ts`, never a subpath such as `@sssb/kit/adapters/index`, which
+ * no call's key can match), `name` an identifier, `member`, when present, one too, `reach` a non-empty string, and no
+ * other field.
+ */
+function isKitCallee(callee: unknown): callee is KitCallee {
+    if (typeof callee !== 'object' || callee === null || Array.isArray(callee)) return false
+    const { kitFile, name, member, reach } = callee as Record<string, unknown>
+    return (
+        Object.keys(callee).every((key) => KIT_CALLEE_KEYS.includes(key)) &&
+        isPin(kitFile) &&
+        KIT_SOURCE_FILE.test(kitFile) &&
+        typeof name === 'string' &&
+        IDENTIFIER.test(name) &&
+        (member === undefined || (typeof member === 'string' && IDENTIFIER.test(member))) &&
+        (reach === undefined || (typeof reach === 'string' && reach.trim() !== ''))
     )
 }
 

@@ -10,6 +10,7 @@ const rows: AuditListItem[] = [
         action: 'job.submitted',
         which: 'digest-email',
         actor: { kind: 'person', label: 'Ada Keeper' },
+        credentialKind: null,
     },
     {
         id: 'b',
@@ -17,6 +18,7 @@ const rows: AuditListItem[] = [
         action: 'schedule.fired',
         which: 'digest-email',
         actor: { kind: 'system', name: 'scheduler' },
+        credentialKind: null,
     },
     {
         id: 'c',
@@ -24,6 +26,7 @@ const rows: AuditListItem[] = [
         action: 'membership.invited',
         which: 'member',
         actor: { kind: 'erased' },
+        credentialKind: null,
     },
     {
         id: 'd',
@@ -31,6 +34,7 @@ const rows: AuditListItem[] = [
         action: 'webhook-endpoint.created',
         which: null,
         actor: { kind: 'person', label: null },
+        credentialKind: null,
         detail: 'A line an app’s hook gave',
         href: '#',
     },
