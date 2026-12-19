@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { secondFactorState } from '../../core/second-factor'
 import enFramework from '../../i18n/messages/en.json'
 import type { SecondFactorOutcome, SecondFactorProof } from '../../ports/second-factor'
+import { REVERIFICATION_SCENARIOS, SESSION_AGE_MINUTES, scenarioName, walk } from '../reverification.test.table'
 
 /**
  * The real security screen's client with Clerk replaced: a fake user (`createTOTP`, `verifyTOTP`, `disableTOTP`,
@@ -54,9 +55,26 @@ class NeedsCheck extends Error {
         this.level = level
     }
 }
+/**
+ * SSSB's model of Clerk's reverification window, for the table shared with the fake (`../reverification.test.table.ts`):
+ * when set, a call that changes a second factor throws Clerk's error, which arrives with no level, once the age of the
+ * person's strongest factor's last check (a code's for a person with an app, the password's otherwise) is past the
+ * window; a verification completed at a level makes that check fresh. Off (null) for every other test.
+ */
+let windowModel: { minutes: number; firstFactorAge: number; secondFactorAge: number } | null = null
 function wantsCheck(call: keyof typeof asks): void {
     const level = asks[call]?.shift()
     if (level) throw new NeedsCheck(level)
+    if (windowModel && call !== 'verifyTOTP') {
+        const age = user.totpEnabled === true ? windowModel.secondFactorAge : windowModel.firstFactorAge
+        if (age > windowModel.minutes) throw new NeedsCheck(undefined)
+    }
+}
+/** A verification the session completed makes the check at its level fresh, in the window model. */
+function checkedNow(status: Status, factor: 'first' | 'second'): void {
+    if (!windowModel || status !== 'complete') return
+    if (factor === 'first') windowModel.firstFactorAge = 0
+    else windowModel.secondFactorAge = 0
 }
 
 const user = {
@@ -111,6 +129,7 @@ const session = {
     attemptFirstFactorVerification: vi.fn(async ({ password }: { strategy: string; password: string }) => {
         if (password !== GOOD_PASSWORD) throw apiError('form_password_incorrect')
         session.current!.status = session.current!.level === 'multi_factor' ? 'needs_second_factor' : 'complete'
+        checkedNow(session.current!.status, 'first')
         return verification()
     }),
     /** Texts a code to the phone (Clerk's `prepareSecondFactorVerification`): the verification, unchanged. */
@@ -121,6 +140,7 @@ const session = {
         const good = strategy === 'backup_code' ? GOOD_BACKUP : strategy === 'phone_code' ? GOOD_TEXT : GOOD_CODE
         if (code !== good) throw apiError('form_code_incorrect')
         session.current!.status = 'complete'
+        checkedNow('complete', 'second')
         return verification()
     }),
     // A fresh session token, which carries the new verification (`fva`) to the server.
@@ -204,6 +224,7 @@ async function client() {
 
 beforeEach(() => {
     asks = {}
+    windowModel = null
     signedIn = true
     user.totpEnabled = false
     user.backupCodeEnabled = false
@@ -1348,5 +1369,18 @@ describe('RealSecurityScreen and RealUserMenu', () => {
         expect(entry).not.toBeNull()
         await act(async () => entry!.click())
         expect(assign).toHaveBeenCalledWith('/en/security')
+    })
+})
+
+describe('the reverification table, which the fake walks the same way (SSSB’s model of Clerk)', () => {
+    it.each(REVERIFICATION_SCENARIOS.map((row) => [scenarioName(row), row] as const))('%s', async (_, row) => {
+        user.totpEnabled = row.person === 'authenticator'
+        user.backupCodeEnabled = row.person === 'authenticator'
+        const age = SESSION_AGE_MINUTES[row.age]
+        windowModel = { minutes: 10, firstFactorAge: age, secondFactorAge: age }
+        const walked = await walk(await client(), row.action, (needs) =>
+            needs.includes('password') ? { password: GOOD_PASSWORD } : { code: GOOD_CODE },
+        )
+        expect(walked).toEqual({ asked: row.asks, ended: 'done' })
     })
 })

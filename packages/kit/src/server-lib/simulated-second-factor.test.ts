@@ -5,6 +5,12 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi 
 import { formatBackupCode } from '../core/second-factor'
 import { totpCode } from '../core/totp'
 import { makeTestTmpDir } from '../testing/tmp-dir'
+import {
+    REVERIFICATION_SCENARIOS,
+    SESSION_AGE_MINUTES,
+    scenarioName,
+    walk,
+} from '../adapters/reverification.test.table'
 
 // The simulated identity provider's second-factor routes, through the Simulator's catch-all (./simulator-api.ts), with
 // the same throwaway data directory, mocked cookie jar and run-mode switch as ./simulator-api.test.ts. Every route acts
@@ -575,5 +581,39 @@ describe("the reverification window (Clerk's, as SSSB models it)", () => {
         const removed = await call('second-factor/remove', { proof: { code: totpCode(secret, Date.now()) } })
         expect((await outcomeOf(removed)).body).toEqual({ status: 'done' })
         expect((await fakeAuth.getCurrentUser())?.sessionSecondFactor).toEqual({ ageMinutes: 0 })
+    })
+})
+
+describe('the reverification table, which the real client walks the same way (SSSB’s model of Clerk)', () => {
+    /** The simulated client, its `fetch` answered by the Simulator's catch-all, as the browser's would be. */
+    async function simulatedClient() {
+        vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+            const { simulatorApi } = await import('./simulator-api')
+            const route = url.slice(`${ORIGIN}/`.length)
+            return simulatorApi(new Request(url, init), { params: Promise.resolve({ path: route.split('/') }) })
+        })
+        const { simulatedSecondFactorClient } = await import('../adapters/fake/second-factor-client')
+        return simulatedSecondFactorClient(`${ORIGIN}/second-factor`)
+    }
+
+    beforeEach(() => {
+        vi.useFakeTimers({ toFake: ['Date'] })
+    })
+    afterEach(() => {
+        vi.useRealTimers()
+        vi.unstubAllGlobals()
+    })
+
+    test.each(REVERIFICATION_SCENARIOS.map((row) => [scenarioName(row), row] as const))('%s', async (_, row) => {
+        await signInAs('fixture-crew')
+        const secret = row.person === 'authenticator' ? (await enrolThroughRoutes()).secret : null
+        vi.setSystemTime(Date.now() + SESSION_AGE_MINUTES[row.age] * 60_000)
+        const { simulatedPassword } = await import('../core/simulated-identity')
+        const walked = await walk(await simulatedClient(), row.action, (needs) =>
+            needs.includes('password')
+                ? { password: simulatedPassword('fixture-crew') }
+                : { code: totpCode(secret ?? '', Date.now()) },
+        )
+        expect(walked).toEqual({ asked: row.asks, ended: 'done' })
     })
 })
