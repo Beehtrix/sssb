@@ -1,5 +1,5 @@
 import { recordLine } from '../core/log-terms'
-import { recordAuditEventIn } from '../db/audit'
+import { recordAuditEventsIn } from '../db/audit'
 import {
     AUDIT_RETENTION_BATCH,
     beforeDeadline,
@@ -69,6 +69,14 @@ export interface AuditRetentionOptions {
     batch?: number
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/** Whether `error` is Postgres refusing the purge function to the caller (SQLSTATE 42501 naming it). */
+function refusedTheFunction(error: unknown): boolean {
+    const message = error instanceof Error ? error.message : String(error)
+    return /permission denied for function sssb_purge_audit_events/i.test(message)
+}
+
 /** Runs the purge, or returns null when the deployment keeps its trail forever. */
 export async function runAuditRetention(
     db: DbPort,
@@ -79,7 +87,11 @@ export async function runAuditRetention(
         throw new RangeError(`the audit retention period must be a whole number of days (got ${retentionDays})`)
     }
     const budget = resolveDrainBudget(given)
-    const cutoff = new Date(now.getTime() - retentionDays * 24 * 60 * 60 * 1000)
+    // The start of the UTC day the period reaches back to, so a whole day's rows reach it at once: the first tick after
+    // midnight takes them, and a team gets one `audit.purged` row a day, never one per tick as a day's rows age out one
+    // by one. A row is kept for up to a day longer than the period.
+    const reach = now.getTime() - retentionDays * DAY_MS
+    const cutoff = new Date(reach - (((reach % DAY_MS) + DAY_MS) % DAY_MS))
     const result: AuditRetentionResult = {
         retentionDays,
         deleted: 0,
@@ -111,21 +123,24 @@ export async function runAuditRetention(
                 raw,
                 tenant.id,
                 { cutoff, limit: batch },
-                async (trx, byOrg) => {
-                    for (const [orgId, { deleted, others }] of byOrg) {
-                        // Only where something besides the purge's own earlier rows went: otherwise each purge row,
-                        // aging out, would write the next, and the team's trail would keep one per period forever.
-                        if (others === 0) continue
-                        await recordAuditEventIn(db, trx, {
-                            orgId,
-                            actorUserId: AUDIT_RETENTION_ACTOR,
-                            action: 'audit.purged',
-                            subjectType: 'AuditEvent',
-                            subjectId: null,
-                            detail: { deleted, retentionDays },
-                        })
-                    }
-                },
+                // One statement for every org, so a batch over many teams writes its rows in one round trip. Only where
+                // something besides the purge's own earlier rows went: otherwise each purge row, aging out, would write
+                // the next, and the team's trail would keep one per period forever.
+                (trx, byOrg) =>
+                    recordAuditEventsIn(
+                        db,
+                        trx,
+                        [...byOrg]
+                            .filter(([, { others }]) => others > 0)
+                            .map(([orgId, { deleted }]) => ({
+                                orgId,
+                                actorUserId: AUDIT_RETENTION_ACTOR,
+                                action: 'audit.purged' as const,
+                                subjectType: 'AuditEvent' as const,
+                                subjectId: null,
+                                detail: { deleted, retentionDays },
+                            })),
+                    ),
             )
             let deleted = 0
             for (const count of deletedByOrg.values()) deleted += count.deleted
@@ -141,8 +156,16 @@ export async function runAuditRetention(
                 }`,
             )
             // The database is one for every tenant: the rest would fail the same way. The tick's other work is done, so
-            // this stops the purge alone, and the tick still answers for what it did.
+            // this stops the purge alone, and the tick still answers for what it did. So does a refusal of the function
+            // itself: the server's role is not its owner, which no tenant's turn would change.
             if (error instanceof DatabaseUnavailableError) break
+            if (refusedTheFunction(error)) {
+                console.warn(
+                    "SSSB audit retention: the server's database role may not run sssb_purge_audit_events (its owner, " +
+                        'the role that ran the migrations, may): no tenant is purged until it does',
+                )
+                break
+            }
         }
     }
     if (result.stoppedBy !== null) result.more = true

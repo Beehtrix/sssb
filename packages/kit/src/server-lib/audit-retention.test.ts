@@ -171,6 +171,45 @@ describe('the audit purge', () => {
         expect(await rowsOf('harbor')).toEqual([])
     })
 
+    it('cuts at the start of a UTC day, so a day of rows goes at once and a team gets one purge row a day', async () => {
+        const { tenantId, orgId } = tenants.harbor
+        // Now is noon; 30 days back is noon on 2 May, and the cut is that day's midnight.
+        const noon = new Date('2026-06-01T12:00:00.000Z')
+        await database
+            .insertInto('audit_events')
+            .values(
+                ['2026-05-01T23:00:00.000Z', '2026-05-02T06:00:00.000Z'].map((at, n) => ({
+                    tenant_id: tenantId,
+                    org_id: orgId,
+                    actor_user_id: 'fixture-person',
+                    action: 'membership.invited',
+                    subject_type: 'Membership',
+                    subject_id: `day-${n}`,
+                    at,
+                })),
+            )
+            .execute()
+        vi.spyOn(console, 'info').mockImplementation(() => {})
+        expect(await runAuditRetention(db, { retentionDays: 30, now: noon })).toMatchObject({ deleted: 1 })
+        const left = (await rowsOf('harbor')).filter((row) => row.action === 'membership.invited')
+        expect(left.map((row) => row.subject_id)).toEqual(['day-1'])
+    })
+
+    it("stops at once when the server's role may not run the function, with one warning", async () => {
+        await seed('harbor', [400])
+        await seed('lakeside', [400])
+        const purge = vi
+            .spyOn(family, 'purgeAuditEvents')
+            .mockRejectedValue(new Error('permission denied for function sssb_purge_audit_events'))
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        const result = await runAuditRetention(db, { retentionDays: 30, now: NOW })
+        expect(result).toMatchObject({ deleted: 0, tenantsRead: 1, tenantsFailed: 1, more: true })
+        expect(purge).toHaveBeenCalledTimes(1)
+        expect(warn.mock.calls.flat().join('\n')).toContain(
+            "the server's database role may not run sssb_purge_audit_events",
+        )
+    })
+
     it('logs nothing when nothing was old enough', async () => {
         await seed('harbor', [3])
         const info = vi.spyOn(console, 'info').mockImplementation(() => {})

@@ -71,11 +71,13 @@ export async function up(db: Kysely<unknown>): Promise<void> {
                 WHERE e.tenant_id = v_tenant AND e.at < p_cutoff
                   -- A personal-data request reads its own events as state (its hold announced, its start recorded, a
                   -- replay's findings): they stay while the request is open or still has a run due.
-                  AND NOT (e.subject_type = 'PersonalDataRequest' AND EXISTS (
-                      SELECT 1 FROM public.personal_data_requests r
-                      WHERE r.tenant_id = v_tenant AND r.id::text = e.subject_id
+                  -- Uncorrelated, so it is read once per call and hashed, on every Postgres version; COALESCE keeps a
+                  -- row with no subject id deletable.
+                  AND NOT (e.subject_type = 'PersonalDataRequest' AND COALESCE(e.subject_id IN (
+                      SELECT r.id::text FROM public.personal_data_requests r
+                      WHERE r.tenant_id = v_tenant
                         AND (r.state IN ('requested', 'held', 'paused', 'running', 'settling', 'blocked')
-                             OR r.next_run_at IS NOT NULL)))
+                             OR r.next_run_at IS NOT NULL)), false))
                 ORDER BY e.at, e.id
                 LIMIT p_limit
                 FOR UPDATE SKIP LOCKED
