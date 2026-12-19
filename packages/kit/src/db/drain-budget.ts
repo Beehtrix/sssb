@@ -254,6 +254,15 @@ export const PERSONAL_DATA_EXPORT_MIN_START_MS = PERSONAL_DATA_EXPORT_DEADLINE_M
  */
 export const LOGIN_SWEEP_WINDOW_MS = 24_000
 /**
+ * The most wall-clock time one tick's login sweep may spend starting batches, from when it starts: 2 seconds, inside
+ * `LOGIN_SWEEP_WINDOW_MS`. A tenant's batch is a transaction even when it has nothing dead (about four calls on the RDS
+ * Data API), so on a deployment with many tenants the window alone would let the sweep spend from the end of the
+ * personal-data work to 24 seconds on tenants that are mostly empty, and leave the audit purge one second. Under the
+ * slice it serves a fresh random set of tenants each tick and the purge keeps the rest of its window; a tenant it does
+ * not reach is swept by a later tick, its rows dead a few ticks longer.
+ */
+export const LOGIN_SWEEP_SLICE_MS = 2_000
+/**
  * The most rows of each login table (`cli_login_codes`, `device_logins`, `device_login_rates`) one batch deletes in one
  * tenant: `sssb_sweep_logins`'s limit (migration 0045, at most 10,000). A tenant's dead rows are a few minutes' worth of
  * logins and rate windows, far under it, so only a burst a network's caps let through takes more than one tick.

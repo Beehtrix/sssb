@@ -7,6 +7,7 @@ import {
     DEFAULT_DRAIN_MAX_ITEMS,
     DEFAULT_ERASURE_REPLAY_MAX_ITEMS,
     DELIVERIES_WINDOW_MS,
+    LOGIN_SWEEP_SLICE_MS,
     PERSONAL_DATA_EXPORT_MIN_START_MS,
     PERSONAL_DATA_MAX_SHIFT_MS,
     PERSONAL_DATA_WINDOW_MS,
@@ -468,9 +469,11 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
     // Then the command-line logins' dead rows (safeinsights/sssb#1003), in a window of their own that closes a second
     // before the purge's. Like the purge it never fails the tick: a sweep that stopped is a line in the log, and a later
     // tick sweeps what this one left.
+    // At most `LOGIN_SWEEP_SLICE_MS` of it, from where it starts: an empty tenant's batch still costs a transaction, so
+    // many tenants would otherwise take the purge's time.
     const loginSweep = await sweepLogins({
         maxItems: budget.maxLoginSweep,
-        deadline: startedAt + budget.loginSweepWindowMs,
+        deadline: Math.min(startedAt + budget.loginSweepWindowMs, clock() + LOGIN_SWEEP_SLICE_MS),
         clock,
         ...random,
     })

@@ -1090,6 +1090,29 @@ describe("the scheduled tick's login sweep", () => {
         expect(await stillThere(dead)).toBe(true)
     })
 
+    test('spends at most two seconds from where it starts, and never past its window', async () => {
+        const sweep = await import('./login-sweep')
+        const deadlines: number[] = []
+        vi.spyOn(sweep, 'runLoginSweep').mockImplementation(async (_db, options) => {
+            deadlines.push(options?.budget?.deadline ?? Number.NaN)
+            return {
+                deleted: { cliLoginCodes: 0, deviceLogins: 0, deviceLoginRates: 0 },
+                tenantsRead: 0,
+                tenantsFailed: 0,
+                more: false,
+                stoppedBy: null,
+            }
+        })
+        const { runScheduledTick } = await import('./scheduled-tick')
+        // Reached at once: its slice ends two seconds later, well inside its window.
+        await runScheduledTick({ clock: () => 1_000_000 })
+        // Reached 23 seconds in: its window, 24 seconds, ends first.
+        let now = 2_000_000
+        state.onSweep = () => (now += 23_000)
+        await runScheduledTick({ clock: () => now })
+        expect(deadlines).toEqual([1_002_000, 2_024_000])
+    })
+
     test('a sweep that cannot list the tenants is a warning, and the tick answers as it would have', async () => {
         const sweep = await import('./login-sweep')
         vi.spyOn(sweep, 'runLoginSweep').mockRejectedValue(new Error('the listing failed'))
