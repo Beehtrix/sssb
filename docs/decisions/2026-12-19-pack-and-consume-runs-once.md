@@ -1,0 +1,51 @@
+# Pack and consume's generated shape runs each gate once a pass
+
+2026-12-19 · `ci/pack-and-consume-once`
+
+The generated shape (`pnpm pack-and-consume --shape generated`, CI's `adoption-probe`) ran the workspace's gates two or
+three times a pass. `pnpm verify` ran them all; then the unit and contract suites ran again with Vitest's JSON reporter,
+so the conformance tests could be counted; then `sssb ci lint-typecheck-unit` ran lint, typecheck and the unit suite a
+third time; then `sssb ci synth`, `pnpm knip` and `pnpm jscpd` repeated verify's. The `remove-items` pass repeated
+verify and the held runs again. The repeats were deliberate (the old `OWN_STEP_GATES`: "verify naming them is not verify
+running them"), and they bought proof by running everything twice. JP decided we stop paying for it twice.
+
+Decisions:
+
+- **`pnpm verify` runs once a pass, whole, and is the run every check reads.** A `pnpm` shim, first on PATH for the run,
+  sees every pnpm command line verify's scripts make (concurrently's `pnpm:<script>` and `pnpm <script>` are pnpm
+  command lines), records the ones made at the workspace root, and hands each to the real pnpm with `exec`. For the
+  unit script(s) and the contract script it adds Vitest's JSON report (`--reporter=default --reporter=json
+--outputFile.json=…`, passed through `sssb check-tmpdir-leak` as the old held runs passed it), so the run verify makes
+  is the run the conformance check counts. This keeps "the workspace's own gates as an adopter runs them" literally: the
+  command is `pnpm verify`, its concurrently group and `&&` chain run as written, and not one generated file changes.
+  The rejected alternatives: running verify's scripts one by one (the old `--skip-build-and-e2e` path) loses verify's
+  own glue, which an adopter does run; and a report hook in `sssb check-tmpdir-leak` would ship code to adopters for the
+  sake of this script.
+- **What the record shows is checked, not only the exit code.** Every gate's script that `verifyGateProblems` says
+  verify reaches must appear in the record, and none twice (`verifyRunProblems`): the static reading is now confirmed by
+  the run, and a verify that runs a suite twice fails. A shim that never saw a command line (a pnpm that put itself
+  ahead of it on PATH) leaves an empty record and fails every gate, so it cannot pass vacuously. A held script that
+  wrote no report fails by name.
+- **`sssb ci lint-typecheck-unit` runs under the shim with every root script skipped.** Its own in-process checks
+  (`check-fences` per app and `--packages`, one `doctor` walk, `check-e2e` per app) run for real: that is the reusable
+  workflow's code path, and the only part of the job verify does not already run. The root scripts it would run (lint,
+  typecheck, its unit script) are recorded, and each must be one this pass ran (`jobRunProblems`). The same holds for
+  the generated workflow's own job (`pnpm knip`, `pnpm jscpd`), read from its `checks.yml`. If the job's unit script is
+  not verify's (`heldUnitScripts` names both), it runs once on its own, held the same way.
+- **Synth runs as CI runs it.** `sssb ci synth --filter <the workflow's selector>` is the synth run; verify's `synth`
+  script is reached and skipped by the shim. That keeps the selector check (every package it matches has a synth
+  script, and one matches) on the command the required check runs.
+- **The `remove-items` pass runs the same verify (held the same way) and `sssb ci synth`**, and no longer re-runs the
+  unit, contract, knip and jscpd gates after it. `--skip-build-and-e2e` runs verify whole too, with the shim skipping its
+  e2e and static-demo scripts, so a gate verify runs inline is no longer left out of that mode.
+- The multi-app shape already ran each suite once (its unit, contract, typecheck and lint steps are the script's own,
+  not an adopter's verify), and is unchanged.
+- Still run more than once, knowingly: `check-fences`, `doctor` and `check-e2e` run in verify's scripts and again in the
+  CI job's in-process form (different entry points, a few seconds, no test suite); `sssb doctor` also runs in the pins
+  check and after each partial install, which check other things. The `remove-items` default mode's typecheck and lint
+  run over a different tree.
+
+The shim is a `/bin/sh` script, for CI's Linux runners and the maintainers' Macs; it does not run on Windows.
+
+Measured (local, Apple silicon, `--shape generated`, full run): before, N s and a log of N lines (N bytes); after, N s
+and N lines (N bytes). The PR's CI run against a recent `int-p2-wave4` run: see the PR.

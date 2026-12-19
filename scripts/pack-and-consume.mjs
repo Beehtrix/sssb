@@ -10,9 +10,11 @@
 //   multi-app  (shape 1) the multi-app workspace below, built on the generator's output, and this
 //              script's own checks over it. CI's `pack-and-consume` job.
 //   generated  (shape 2) the generator's output and NOTHING else: not one file of it is edited (the run fails if one
-//              changed), and the workspace's OWN gates run: `pnpm verify`, the unit tests and `pnpm test:contract` (on
-//              embedded Postgres) held to the conformance suite, the reusable workflow's `sssb ci lint-typecheck-unit`
-//              and `sssb ci synth`, `pnpm knip` and `pnpm jscpd` (the workspace's own CI job), `sssb check-gitleaks
+//              changed), and the workspace's OWN gates run, each once a pass: `pnpm verify`, whose unit and contract
+//              runs (`pnpm test:contract` on embedded Postgres) are held to the conformance suite, then the reusable
+//              workflow's `sssb ci lint-typecheck-unit` (its own checks; the scripts it runs must be ones verify ran, and
+//              are not run again, nor are `pnpm knip` and `pnpm jscpd`, the workspace's own CI job) and `sssb ci synth`
+//              (which runs the synth in verify's place; see THE PNPM SHIM below), `sssb check-gitleaks
 //              --no-scan` (its secret-scan job's check, without the binary), then that the workflow's
 //              pin, the plugin marketplace's in `.claude/settings.json` and the packed kit's release stamp are one
 //              commit, which holds the plugin, and that `sssb doctor` says they match, and (unless
@@ -70,6 +72,8 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
+    accessSync,
+    constants as fsConstants,
     existsSync,
     mkdirSync,
     readdirSync,
@@ -84,6 +88,7 @@ import { builtinModules, createRequire } from 'node:module'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import {
     cdkPackProblems,
     checkE2eFailProblems,
@@ -92,13 +97,16 @@ import {
     createPackEnv,
     expectedConformanceTests,
     generatedPinProblems,
+    heldReporterArgs,
     heldUnitScripts,
+    jobRunProblems,
     lockfileFromSeed,
     seedFromLockfile,
     seedMachinePathProblems,
     GENERATED_VERIFY_GATES,
     templateAppProblems,
     verifyGateProblems,
+    verifyRunProblems,
     STRICT_FLAGS,
     conformanceProblems,
     tarballIntegrities,
@@ -1648,13 +1656,102 @@ const GEN_APP = 'console'
  */
 const GEN_NAME = "Harbor & O'Neill C# Console; 50% = data_lab ~ v1"
 /**
- * The gates this shape runs as steps of their own, in both modes, as CI runs them rather than as verify says it does:
- * the unit and contract runs held to every conformance test the packed registry names, synth through the reusable
- * workflow's `sssb ci synth` with the generated workflow's selector, knip and jscpd as the generated workflow's own job
- * runs them. A verify script can name a gate and still run nothing (verifyGateProblems refuses the common forms, not
- * every one). `--skip-build-and-e2e` leaves them out of its script-by-script verify, which would run them twice.
+ * THE PNPM SHIM: each gate runs once a pass (docs/decisions/2026-12-19-pack-and-consume-runs-once.md). `pnpm verify`
+ * runs them, as an adopter runs it, and the checks that need more than its exit code read that same run. A `pnpm` put
+ * first on PATH sees every pnpm command line verify's scripts make (concurrently's `pnpm:<script>` and `pnpm <script>`
+ * among them), records each one made at the workspace root, and hands it to the real pnpm unchanged, but for the root
+ * scripts its policy names (checks.mjs' shimDecision): a held one, the unit and contract runs, runs with Vitest's JSON
+ * report added, which the conformance check reads; a skipped one is recorded and not run. What the record shows is held
+ * too: verify reached every gate's script, and ran none twice (verifyRunProblems). `sssb ci lint-typecheck-unit` runs
+ * under it as well, skipping every root script: its own in-process checks run, and the scripts it would run must be ones
+ * verify ran (jobRunProblems), rather than run a second time.
  */
-const OWN_STEP_GATES = new Set(['unit tests', 'contract tests', 'synth', 'jscpd', 'knip'])
+const SHIM = path.join(BASE, 'pnpm-shim')
+
+/**
+ * The pnpm the shim hands its command lines to: the first on PATH, as a plain `pnpm` resolves.
+ * @param {Record<string, string | undefined>} env
+ */
+function realPnpm(env) {
+    for (const dir of (env.PATH ?? '').split(path.delimiter)) {
+        if (!dir || path.resolve(dir) === SHIM) continue
+        const candidate = path.join(dir, 'pnpm')
+        try {
+            accessSync(candidate, fsConstants.X_OK)
+            if (statSync(candidate).isFile()) return candidate
+        } catch {
+            // not here
+        }
+    }
+    return fail('the pnpm shim found no pnpm on PATH to run')
+}
+
+/** @param {string} text */
+const shQuote = (text) => `'${text.replaceAll("'", `'\\''`)}'`
+
+/**
+ * Runs `pnpm <args>` (the real pnpm) at the generated workspace's root with the shim first on PATH, under `policy`.
+ * Returns the root scripts the command ran or skipped through pnpm, in order; a shim that never saw a command line
+ * leaves none, which every check of the record fails.
+ * @param {string[]} pnpmArgs
+ * @param {{ held?: Record<string, string>, skip?: string[] }} policy
+ * @param {Record<string, string>} env
+ */
+function underShim(pnpmArgs, policy, env) {
+    rmSync(SHIM, { recursive: true, force: true })
+    mkdirSync(SHIM, { recursive: true })
+    const record = path.join(SHIM, 'record.jsonl')
+    const decide = path.join(SHIM, 'decide.mjs')
+    const real = realPnpm(env)
+    writeFileSync(
+        decide,
+        [
+            "import { appendFileSync, readFileSync, realpathSync } from 'node:fs'",
+            "import path from 'node:path'",
+            `import { shimDecision } from ${JSON.stringify(pathToFileURL(path.join(import.meta.dirname, 'pack-and-consume/checks.mjs')).href)}`,
+            'const policy = JSON.parse(process.env.SSSB_PNC_SHIM)',
+            'const args = process.argv.slice(2)',
+            'const atRoot = realpathSync(process.cwd()) === realpathSync(policy.root)',
+            "const scripts = JSON.parse(readFileSync(path.join(policy.root, 'package.json'), 'utf8')).scripts ?? {}",
+            "const decision = atRoot ? shimDecision(args, scripts, policy) : { action: 'pass', script: null }",
+            "appendFileSync(policy.record, JSON.stringify({ cwd: process.cwd(), args, atRoot, ...decision }) + '\\n')",
+            "process.stdout.write(decision.action === 'held' ? `held:${decision.report}` : decision.action)",
+            '',
+        ].join('\n'),
+    )
+    const added = heldReporterArgs('\0')
+        .map((arg) => `"${arg.replace('\0', '${decision#held:}')}"`)
+        .join(' ')
+    writeFileSync(
+        path.join(SHIM, 'pnpm'),
+        [
+            '#!/bin/sh',
+            `decision=$(${shQuote(process.execPath)} ${shQuote(decide)} "$@") || exit 1`,
+            'case "$decision" in',
+            'skip) exit 0 ;;',
+            `held:*) exec ${shQuote(real)} "$@" ${added} ;;`,
+            `*) exec ${shQuote(real)} "$@" ;;`,
+            'esac',
+            '',
+        ].join('\n'),
+        { mode: 0o755 },
+    )
+    run(real, pnpmArgs, {
+        cwd: GEN,
+        env: {
+            ...env,
+            PATH: `${SHIM}${path.delimiter}${env.PATH ?? ''}`,
+            SSSB_PNC_SHIM: JSON.stringify({ root: GEN, record, ...policy }),
+        },
+    })
+    if (!existsSync(record)) return []
+    return readFileSync(record, 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => /** @type {{ atRoot: boolean, script: string | null }} */ (JSON.parse(line)))
+        .filter((entry) => entry.atRoot && entry.script !== null)
+        .map((entry) => /** @type {string} */ (entry.script))
+}
 
 /** @param {string} dir */
 const fileHashes = (dir) =>
@@ -1733,59 +1830,87 @@ function verifyComposition() {
     console.log(
         `verify runs every gate: ${[...runBy].map(([gate, script]) => (gate === script ? gate : `${gate} (${script})`)).join(', ')}`,
     )
-    verifyRunBy = runBy
     return runBy
 }
 
-/** Which script the generated verify meets each gate with (verifyComposition), for the steps that hold them. */
-let verifyRunBy = new Map()
+/**
+ * The root scripts this pass ran: the ones its `pnpm verify` ran (or reached and skipped), as the shim recorded them,
+ * and a CI unit script verify does not run, run on its own. @type {string[]}
+ */
+let passRan = []
 
 /**
- * The workspace's own `pnpm verify`. With --skip-build-and-e2e, the part of it before e2e and the static demo, gate by
- * gate through the script verify runs it with, less the gates this shape runs as steps of their own (OWN_STEP_GATES).
+ * The workspace's own `pnpm verify`, once, under the pnpm shim: every gate it runs runs here and nowhere else in the
+ * pass. Its unit run (each script heldUnitScripts names that verify runs) and its contract run write Vitest's JSON
+ * report, and each is held to every conformance test the PACKED registry names: an exit code alone would pass a run
+ * that filtered the suite out or skipped it. Skipped: its synth script, which runs as CI runs it (synthGenerated),
+ * and with --skip-build-and-e2e its e2e and static demo scripts. A unit script the CI job runs and verify does not is
+ * run on its own, held the same way.
  */
 function verifyGenerated() {
     const runBy = verifyComposition()
+    const scripts = readJson(path.join(GEN, 'package.json')).scripts ?? {}
     const env = generatedEnv()
     if (!SKIP_BUILD_AND_E2E) {
         const withDeps = process.env.CI ? ['--with-deps'] : []
         run('pnpm', ['exec', 'playwright', 'install', ...withDeps, 'chromium'], {
             cwd: path.join(GEN, 'apps', GEN_APP),
         })
-        run('pnpm', ['verify'], { cwd: GEN, env })
-        return
     }
-    const ran = new Set()
-    for (const { gate, e2e } of GENERATED_VERIFY_GATES) {
-        const script = /** @type {string} */ (runBy.get(gate))
-        if (e2e || OWN_STEP_GATES.has(gate) || ran.has(script)) continue
-        // A gate verify runs inline, not through a script of its own, cannot be run alone without running verify whole.
-        if (script === 'verify') {
-            console.log(`--skip-build-and-e2e: ${gate} runs inline in verify, so it was NOT run here`)
-            continue
+    mkdirSync(REPORTS, { recursive: true })
+    const reportOf = (/** @type {string} */ script) =>
+        path.join(REPORTS, `generated-${script.replaceAll(/[^\w.-]/g, '-')}.json`)
+    const unitScripts = heldUnitScripts(scripts, runBy)
+    if (unitScripts.length === 0) fail('no script of the generated workspace runs its unit tests')
+    const contractScript = /** @type {string} */ (runBy.get('contract tests'))
+    for (const script of [...unitScripts, contractScript]) {
+        if (script === 'verify') fail('the generated verify runs its tests inline, so no run of them can be held')
+    }
+    /** @type {Record<string, string>} */
+    const held = Object.fromEntries([...unitScripts, contractScript].map((script) => [script, reportOf(script)]))
+    for (const report of Object.values(held)) rmSync(report, { force: true })
+    const skip = GENERATED_VERIFY_GATES.filter(({ gate, e2e }) => gate === 'synth' || (SKIP_BUILD_AND_E2E && e2e))
+        .map(({ gate }) => /** @type {string} */ (runBy.get(gate)))
+        .filter((script) => script !== 'verify')
+    const verifyRan = underShim(['verify'], { held, skip }, env)
+    const problems = verifyRunProblems(verifyRan, runBy)
+    if (problems.length > 0) fail(`the generated verify's run:\n  ${problems.join('\n  ')}`)
+    console.log(`verify ran ${verifyRan.join(', ')}; skipped ${skip.join(', ')}`)
+    passRan = [...verifyRan]
+    for (const script of unitScripts) {
+        if (!verifyRan.includes(script)) {
+            // The CI job's unit script, which verify does not run: run here, once, held the same way.
+            run('pnpm', ['run', script, ...heldReporterArgs(held[script] ?? '')], { cwd: GEN, env })
+            passRan.push(script)
         }
-        ran.add(script)
-        run('pnpm', ['run', script], { cwd: GEN, env })
+        const count = holdReport(script, 'unit', 'src/sssb.conformance.test.ts', held[script] ?? '')
+        console.log(
+            `conformance: pnpm ${script} ran all ${count} checks' tests, and they passed, from @sssb/kit/testing`,
+        )
     }
-    console.log('\n--skip-build-and-e2e: the generated verify ran WITHOUT its e2e and static demo')
+    const count = holdReport(
+        contractScript,
+        'contract',
+        'tests/contract/rls-contract.test.ts',
+        held[contractScript] ?? '',
+    )
+    console.log(
+        `contract: pnpm ${contractScript} ran all ${count} contract tests, and they passed, on embedded Postgres`,
+    )
+    if (SKIP_BUILD_AND_E2E)
+        console.log('\n--skip-build-and-e2e: the generated verify ran WITHOUT its e2e and static demo')
 }
 
 /**
- * A root script of the generated workspace run with Vitest's JSON report (options after the script name reach Vitest,
- * through `sssb check-tmpdir-leak`), and the app's conformance file held to every test the PACKED registry names for
- * the runner: an exit code alone would pass a run that filtered the suite out or skipped it.
+ * A held run's report: the app's conformance file held to every test the PACKED registry names for the runner.
+ * Returns how many.
  * @param {string} script
  * @param {'unit' | 'contract'} runner
  * @param {string} file the app's conformance file, relative to the app
+ * @param {string} report
  */
-function heldRun(script, runner, file) {
-    mkdirSync(REPORTS, { recursive: true })
-    const report = path.join(REPORTS, `generated-${runner}.json`)
-    rmSync(report, { force: true })
-    run('pnpm', ['run', script, '--reporter=default', '--reporter=json', `--outputFile.json=${report}`], {
-        cwd: GEN,
-        env: generatedEnv(),
-    })
+function holdReport(script, runner, file, report) {
+    if (!existsSync(report)) fail(`the generated workspace's ${script} wrote no Vitest report: it did not run as held`)
     const dir = path.join(GEN, 'apps', GEN_APP)
     const expected = expectedConformanceTests(readJson(path.join(kitOf(dir).kit, 'src/testing/checks.json')), runner)
     const problems = conformanceProblems(readJson(report), { [GEN_APP]: path.join(dir, file) }, expected)
@@ -1797,18 +1922,28 @@ function heldRun(script, runner, file) {
 }
 
 /**
- * The unit run, held to every unit conformance test the PACKED registry names: through each script that runs it on the
- * way to a green (heldUnitScripts: the one verify reaches for the gate, the one `sssb ci lint-typecheck-unit` runs).
+ * The reusable workflow's `sssb ci lint-typecheck-unit`, under the pnpm shim, which records the root scripts it runs
+ * (lint, typecheck, the unit run) and runs none: its in-process checks (check-fences, doctor, check-e2e) run for real,
+ * and each script it would run must be one this pass's verify ran (jobRunProblems). So must each root script the
+ * generated workflow's own job runs (`pnpm knip`, `pnpm jscpd`).
  */
-function unitGenerated() {
-    const scripts = heldUnitScripts(readJson(path.join(GEN, 'package.json')).scripts ?? {}, verifyRunBy)
-    if (scripts.length === 0) fail('no script of the generated workspace runs its unit tests')
-    for (const script of scripts) {
-        const count = heldRun(script, 'unit', 'src/sssb.conformance.test.ts')
-        console.log(
-            `conformance: pnpm ${script} ran all ${count} checks' tests, and they passed, from @sssb/kit/testing`,
-        )
-    }
+function lintTypecheckUnitGenerated() {
+    const scripts = readJson(path.join(GEN, 'package.json')).scripts ?? {}
+    const job = 'sssb ci lint-typecheck-unit'
+    const ran = underShim(['exec', 'sssb', 'ci', 'lint-typecheck-unit'], { skip: Object.keys(scripts) }, generatedEnv())
+    const own = [
+        ...readFileSync(path.join(GEN, '.github/workflows/checks.yml'), 'utf8').matchAll(/^ *- run: pnpm (\S+)$/gm),
+    ]
+        .map((match) => /** @type {string} */ (match[1]))
+        .filter((name) => Object.hasOwn(scripts, name))
+    const problems = [
+        ...jobRunProblems(job, ran, passRan),
+        ...jobRunProblems("the generated workflow's own job", own, passRan),
+    ]
+    if (problems.length > 0) fail(`the CI jobs do not run what this pass ran:\n  ${problems.join('\n  ')}`)
+    console.log(
+        `${job}'s checks pass; the scripts it runs (${ran.join(', ')}) and the workflow's own job's (${own.join(', ')}) are verify's, which ran them`,
+    )
 }
 
 /**
@@ -1845,12 +1980,6 @@ function gitleaksGenerated() {
         fail(`sssb check-gitleaks passed a .gitleaks.toml with a paths entry (exit ${result.status}): ${result.stdout}`)
     }
     console.log('sssb check-gitleaks passes the generated .gitleaks.toml and fails one with a paths entry')
-}
-
-/** `pnpm test:contract` on an embedded Postgres, held to every contract test the PACKED registry names. */
-function contractGenerated() {
-    const count = heldRun('test:contract', 'contract', 'tests/contract/rls-contract.test.ts')
-    console.log(`contract: all ${count} contract tests ran and passed, on embedded Postgres`)
 }
 
 /**
@@ -1998,10 +2127,7 @@ function removeItemsGenerated() {
     rmSync(path.join(root, '.data'), { recursive: true, force: true })
     console.log('the Items slice is out; the same gates run over what is left')
     verifyGenerated()
-    unitGenerated()
-    contractGenerated()
-    run('pnpm', ['knip'], { cwd: GEN })
-    run('pnpm', ['jscpd'], { cwd: GEN })
+    synthGenerated()
 }
 
 /**
@@ -2244,16 +2370,15 @@ if (RUN_MULTI_APP) {
 if (RUN_GENERATED) {
     step('generated: run the packed generator', generateWorkspace)
     step('generated: install the tarballs', installGenerated)
-    step(`generated: pnpm verify${SKIP_BUILD_AND_E2E ? ' (without e2e and the static demo)' : ''}`, verifyGenerated)
-    step('generated: the unit tests, held to every conformance test, through each script that runs them', unitGenerated)
-    step('generated: pnpm test:contract, on embedded Postgres', contractGenerated)
-    step('generated: sssb ci lint-typecheck-unit (the reusable workflow’s job)', () =>
-        run('pnpm', ['exec', 'sssb', 'ci', 'lint-typecheck-unit'], { cwd: GEN }),
+    step(
+        `generated: pnpm verify, once, its unit and contract runs held to every conformance test${SKIP_BUILD_AND_E2E ? ' (without e2e and the static demo)' : ''}`,
+        verifyGenerated,
     )
-    // As CI runs them, in both modes: verify naming them is not verify running them (OWN_STEP_GATES).
+    step(
+        'generated: sssb ci lint-typecheck-unit (the reusable workflow’s job): its checks, and the scripts verify ran',
+        lintTypecheckUnitGenerated,
+    )
     step('generated: sssb ci synth (the reusable workflow’s job, offline)', synthGenerated)
-    step('generated: pnpm knip (the workspace’s own job)', () => run('pnpm', ['knip'], { cwd: GEN }))
-    step('generated: pnpm jscpd (the workspace’s own job)', () => run('pnpm', ['jscpd'], { cwd: GEN }))
     step(
         'generated: sssb check-gitleaks --no-scan (the workspace’s secret-scan job, without gitleaks)',
         gitleaksGenerated,

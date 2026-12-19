@@ -749,6 +749,78 @@ export function heldUnitScripts(scripts, runBy) {
 }
 
 /**
+ * The root script a pnpm command line runs, when the line is `pnpm <script>` or `pnpm run <script>` and nothing else
+ * (no filter, no option, no argument passed on); null for any other line.
+ * @param {readonly string[]} args pnpm's arguments
+ * @param {Record<string, string>} scripts the workspace root's scripts
+ */
+export function rootScriptRun(args, scripts) {
+    const name = args.length === 1 ? args[0] : args.length === 2 && args[0] === 'run' ? args[1] : undefined
+    return name !== undefined && Object.hasOwn(scripts, name) ? name : null
+}
+
+/**
+ * Vitest's options that add its JSON report to its default output, passed after a root script's name (they reach
+ * Vitest through `sssb check-tmpdir-leak`).
+ * @param {string} report
+ */
+export const heldReporterArgs = (report) => ['--reporter=default', '--reporter=json', `--outputFile.json=${report}`]
+
+/**
+ * What the generated shape's pnpm shim does with a command line run at the workspace root. A root script the policy
+ * holds runs with Vitest's JSON report added (`held`), so the run that verify makes is the one the conformance check
+ * reads; one it skips is recorded and not run (`skip`); any other line runs as it is (`pass`), and so does every line
+ * run anywhere but the root (the caller's test).
+ * @param {readonly string[]} args pnpm's arguments
+ * @param {Record<string, string>} scripts the workspace root's scripts
+ * @param {{ held?: Record<string, string>, skip?: readonly string[] }} policy `held`: each held script's report file
+ * @returns {{ action: 'pass' | 'skip' | 'held', script: string | null, report?: string }}
+ */
+export function shimDecision(args, scripts, policy) {
+    const script = rootScriptRun(args, scripts)
+    if (script === null) return { action: 'pass', script }
+    const report = policy.held?.[script]
+    if (report !== undefined) return { action: 'held', script, report }
+    if (policy.skip?.includes(script)) return { action: 'skip', script }
+    return { action: 'pass', script }
+}
+
+/**
+ * VERIFY RAN EVERY GATE, ONCE: the root scripts `pnpm verify` ran, in order, as the shim recorded them. Each gate's
+ * script (`runBy`, from verifyGateProblems; not a command verify runs inline) must be among them, so the run proves what
+ * the static reading claims; and none may run twice, which would run its checks twice.
+ * @param {readonly string[]} ran
+ * @param {Map<string, string>} runBy
+ */
+export function verifyRunProblems(ran, runBy) {
+    const problems = []
+    for (const [gate, script] of runBy) {
+        if (script !== 'verify' && !ran.includes(script)) problems.push(`verify did not run ${script} (${gate})`)
+    }
+    /** @type {Map<string, number>} */
+    const counts = new Map()
+    for (const script of ran) counts.set(script, (counts.get(script) ?? 0) + 1)
+    for (const [script, count] of counts) if (count > 1) problems.push(`verify ran ${script} ${count} times`)
+    return problems
+}
+
+/**
+ * A CI JOB RUNS WHAT VERIFY RAN: the root scripts a job of the reusable workflow ran (`sssb ci lint-typecheck-unit`,
+ * under the shim, which records them and runs none), each one `pnpm verify` already ran, as an adopter's verify and CI
+ * run the same scripts. A job that runs no root script, or one verify did not run, is a problem: that script's checks
+ * would go unrun.
+ * @param {string} job
+ * @param {readonly string[]} jobRan
+ * @param {readonly string[]} verifyRan
+ */
+export function jobRunProblems(job, jobRan, verifyRan) {
+    if (jobRan.length === 0) return [`${job} ran no root script`]
+    return [...new Set(jobRan)]
+        .filter((script) => !verifyRan.includes(script))
+        .map((script) => `${job} runs ${script}, which verify did not run`)
+}
+
+/**
  * THE GENERATED PINS AGREE (ADR-0014 P13): the generated workflow calls SSSB's reusable workflow at exactly one full
  * commit SHA; the generated `.claude/settings.json` declares exactly one marketplace from that repository, pinned to that
  * same commit, and enables the plugin (`<plugin>@<that marketplace>`) from it; the packed `@sssb/kit`'s release stamp

@@ -179,8 +179,9 @@ screen does; a sortable table does not (`docs/recipes/list-kit.md`).
   `@sssb/create` against those tarballs, and checks them: `multi-app` (CI's `pack-and-consume` job) shapes the generated
   workspace like a typical adopter's (a second generated app, an adapter, a sibling package, a seamless negative
   fixture) and runs the script's own checks; `generated` (CI's `adoption-probe` job) changes not one file and runs
-  the workspace's own gates (`pnpm verify`, the unit and contract runs held to the conformance suite,
-  `sssb ci lint-typecheck-unit`, `sssb ci synth`, `pnpm knip`, `pnpm jscpd`), then proves its workflow pin, its plugin
+  the workspace's own gates, each once a pass (`pnpm verify`, whose unit and contract runs are held to the conformance
+  suite through a pnpm shim that adds Vitest's JSON report; `sssb ci lint-typecheck-unit`, whose scripts must be ones
+  verify ran and are not run again; `sssb ci synth`, in place of verify's synth), then proves its workflow pin, its plugin
   marketplace pin and the packed kit's stamp are one commit, which holds the plugin: **commit the plugin before a local
   run**, as the starter. No flag runs both. A change to what a
   package ships, its manifest, the generator or the starter shows there first. Its gaps are named workarounds in
