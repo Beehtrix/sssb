@@ -1,0 +1,27 @@
+# check-server binds loopback by name, and package-server refuses a link out of the app
+
+2026-12-19 · `fix/server-tooling` · safeinsights/sssb#1015, safeinsights/sssb#1017
+
+Two findings of the whole-branch review of the int-p2-wave2 branch, fixed together in `@sssb/tools`.
+
+- **`check-server` listens on `localhost`, not `127.0.0.1`.** The issue proposed `127.0.0.1`, "unless the check needs
+  otherwise". It does: on the starter's real-mode build (2026-12-19), `HOSTNAME=127.0.0.1` leaves `GET /api/health`
+  unanswered (it hangs, with or without `NODE_OPTIONS=--dns-result-order=ipv4first`), the failure the 2026-11-19
+  addendum of ADR-0001 records. `HOSTNAME=localhost` answers 200, and the socket is on loopback only: `[::1]` on the
+  machine measured (Node 24, `localhost` resolving to `::1` first), `127.0.0.1` where it resolves there. So the check
+  is asked at `localhost` too, and the stand-in `CLERK_AUTHORIZED_PARTIES` names that origin. What it gives up:
+  the function's value (`0.0.0.0`) is no longer the one the check runs under. Next names itself `localhost` under both,
+  so the request path the check proves is the same; a `run.sh` that exports `HOSTNAME` is still caught, since it
+  replaces the check's value. A machine whose `localhost` resolves to an address family it cannot bind fails the
+  check with the server's own error, which the report prints.
+- **`package-server` refuses a link that leaves the app, and copies one that stays as a file.** `public/` and
+  `.next/static` are read link by link (`packages/tools/src/server-package/assets.js`) before the output directory is
+  touched. A link is followed only if its real path is the app's directory or under it (exact comparison of native real
+  paths, so `apps/web2` is not inside `apps/web`), judged at every hop, the root of `public/` included. A link to
+  nothing and a link back into a directory being read are refused too. Refused, not skipped: a skipped file ships an
+  artifact that differs from the tree the adopter saw, and the file a link names is the one that was meant to be
+  there. In-tree links are copied as the file or directory they stand for, never kept as links: the zip and the
+  bucket hold none (the 2026-12-18 decision), and the bundle's links would mean nothing to S3.
+- **Not done:** an in-tree link to a `.env` file (or any file the app keeps secret) is still published, as is a
+  `.env` placed in `public/` itself; `materialize` leaves dotenv files out of the server tree, the asset trees do not.
+  Filed as its own issue.

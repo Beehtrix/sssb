@@ -7,6 +7,7 @@ import {
     readdirSync,
     readFileSync,
     realpathSync,
+    rmSync,
     statSync,
     symlinkSync,
     writeFileSync,
@@ -373,10 +374,28 @@ const HEALTHY_SERVER = [
     "const a = require('a'), d = require('d')",
     "require('node:http').createServer((req, res) => {",
     "  const ok = req.url === '/api/health' && a.c === d.c && d.b.id === 'b2' &&",
-    "    process.env.APP_MODE === 'real' && process.env.HOSTNAME === '0.0.0.0' && !process.env.SSSB_TEST_LEAK &&",
+    "    process.env.APP_MODE === 'real' && process.env.HOSTNAME === 'localhost' && !process.env.SSSB_TEST_LEAK &&",
     "    require('node:fs').existsSync(require('node:path').join(__dirname, '.next/static/chunks/main.js'))",
     '  res.statusCode = ok ? 200 : 500',
     '  res.end(JSON.stringify({ ok }))',
+    '}).listen(Number(process.env.PORT), process.env.HOSTNAME)',
+].join('\n')
+
+/**
+ * A server that answers 200 only when it listens on loopback alone: its own address is `127.0.0.1` or `::1`, and a
+ * connection to the machine's first non-loopback IPv4 address, if it has one, is refused or goes unanswered.
+ */
+const LOOPBACK_SERVER = [
+    "const os = require('node:os'), net = require('node:net'), http = require('node:http')",
+    'const server = http.createServer((req, res) => {',
+    '  const answer = (ok) => { res.statusCode = ok ? 200 : 500; res.end(JSON.stringify({ ok })) }',
+    "  if (!['127.0.0.1', '::1'].includes(server.address().address)) return answer(false)",
+    "  const external = Object.values(os.networkInterfaces()).flat().find((i) => i && i.family === 'IPv4' && !i.internal)",
+    '  if (!external) return answer(true)',
+    '  const probe = net.connect({ host: external.address, port: Number(process.env.PORT) })',
+    "  probe.on('connect', () => { probe.destroy(); answer(false) })",
+    "  probe.on('error', () => answer(true))",
+    '  probe.setTimeout(2000, () => { probe.destroy(); answer(true) })',
     '}).listen(Number(process.env.PORT), process.env.HOSTNAME)',
 ].join('\n')
 
@@ -432,6 +451,22 @@ describe('sssb package-server and sssb check-server', () => {
         expect(elsewhere.stderr).toContain('GET /api/elsewhere answered 500')
     })
 
+    it('starts the stand-in server on loopback alone, and fails a bundle that listens on every address', () => {
+        const app = appWithBuild(LOOPBACK_SERVER)
+        expect(sssb(app, 'package-server').status).toBe(0)
+        const checked = sssb(app, 'check-server', '--timeout', '20')
+        expect(checked.stderr).toBe('')
+        expect(checked.stdout).toContain('GET /api/health answered 200')
+        expect(checked.status).toBe(0)
+
+        // The fixture itself must see a wide bind: the same server, listening on 0.0.0.0 as the function's does.
+        const wide = appWithBuild(LOOPBACK_SERVER.replace('process.env.HOSTNAME', "'0.0.0.0'"))
+        expect(sssb(wide, 'package-server').status).toBe(0)
+        const refused = sssb(wide, 'check-server', '--timeout', '20')
+        expect(refused.status).toBe(1)
+        expect(refused.stderr).toContain('GET /api/health answered 500')
+    })
+
     it('fails a bundle whose run.sh Lambda could not run, and passes --env to the server', () => {
         const app = appWithBuild(HEALTHY_SERVER)
         expect(sssb(app, 'package-server').status).toBe(0)
@@ -465,6 +500,107 @@ describe('sssb package-server and sssb check-server', () => {
         expect(result.status).toBe(1)
         expect(result.stderr).toContain('no standalone build')
         expect(sssb(path.join(root, 'apps/web'), 'check-server').stderr).toContain('Run `sssb package-server`')
+    })
+})
+
+describe('sssb package-server and the links in public/ and .next/static', () => {
+    /** The app of `appWithBuild` and a file outside it (`<root>/outside/secret.txt`), a sibling's name sharing its prefix too. */
+    function appAndOutside() {
+        const app = appWithBuild(HEALTHY_SERVER)
+        const root = path.dirname(path.dirname(app))
+        write(path.join(root, 'outside', 'secret.txt'), 'secret')
+        write(path.join(root, 'outside', 'dir', 'inner.txt'), 'inner')
+        write(path.join(path.dirname(app), 'web2', 'secret.txt'), 'sibling')
+        return { app, root, outside: path.join(root, 'outside') }
+    }
+    const refusal = (app: string, label: string) => {
+        const result = sssb(app, 'package-server')
+        expect(result.status, label).toBe(1)
+        expect(result.stderr, label).toContain('outside the app')
+        expect(result.stderr, label).toContain(label)
+        return result
+    }
+
+    it('copies a link that stays inside the app as the file or directory it stands for, never as a link', () => {
+        const app = appWithBuild(HEALTHY_SERVER)
+        link(path.join(app, 'public', 'logo-link.txt'), path.join(app, 'public', 'assets', 'logo.txt'))
+        link(path.join(app, 'public', 'assets-link'), path.join(app, 'public', 'assets'))
+        link(path.join(app, '.next', 'static', 'main-link.js'), path.join(app, '.next', 'static', 'chunks', 'main.js'))
+        // Into the app but out of public/: still the app's own, so still the app's to publish.
+        write(path.join(app, 'shared', 'brand.txt'), 'brand')
+        link(path.join(app, 'public', 'brand.txt'), path.join(app, 'shared', 'brand.txt'))
+        const packaged = sssb(app, 'package-server')
+        expect(packaged.stderr).toBe('')
+        expect(packaged.status).toBe(0)
+        const out = path.join(app, '.next', 'sssb-server')
+        expect(linksUnder(out)).toEqual([])
+        for (const base of ['server/apps/web/public', 'static']) {
+            expect(readFileSync(path.join(out, base, 'logo-link.txt'), 'utf8'), base).toBe('logo')
+            expect(readFileSync(path.join(out, base, 'assets-link', 'logo.txt'), 'utf8'), base).toBe('logo')
+            expect(readFileSync(path.join(out, base, 'brand.txt'), 'utf8'), base).toBe('brand')
+        }
+        expect(readFileSync(path.join(out, 'server/apps/web/.next/static/main-link.js'), 'utf8')).toBe('main')
+        expect(readFileSync(path.join(out, 'static/_next/static/main-link.js'), 'utf8')).toBe('main')
+        expect(sssb(app, 'check-server').status).toBe(0)
+    })
+
+    it('refuses a link out of the app, in public/ or in .next/static, and names it', () => {
+        const { app, outside } = appAndOutside()
+        const bad = path.join(app, 'public', 'secret.txt')
+        link(bad, path.join(outside, 'secret.txt'))
+        const refused = refusal(app, 'public/secret.txt')
+        expect(refused.stderr).toContain(path.join(realpathSync(outside), 'secret.txt'))
+        expect(existsSync(path.join(app, '.next', 'sssb-server'))).toBe(false)
+        rmSync(bad)
+        expect(sssb(app, 'package-server').status).toBe(0)
+
+        link(path.join(app, '.next', 'static', 'chunks', 'secret.txt'), path.join(outside, 'secret.txt'))
+        refusal(app, '.next/static/chunks/secret.txt')
+    })
+
+    it('refuses a link to a directory out of the app, one inside a linked directory, and a root that is a link', () => {
+        const { app, outside } = appAndOutside()
+        const dirLink = path.join(app, 'public', 'outside-dir')
+        link(dirLink, path.join(outside, 'dir'))
+        refusal(app, 'public/outside-dir')
+        rmSync(dirLink)
+
+        // A link inside a directory the app does own: followed one step at a time, so the second hop is judged too.
+        link(path.join(app, 'shared', 'hop'), path.join(outside, 'secret.txt'))
+        link(path.join(app, 'public', 'via'), path.join(app, 'shared'))
+        refusal(app, 'public/via/hop')
+        rmSync(path.join(app, 'public', 'via'))
+        rmSync(path.join(app, 'shared'), { recursive: true })
+
+        // A sibling whose name begins with the app's: not inside it.
+        link(path.join(app, 'public', 'near.txt'), path.join(path.dirname(app), 'web2', 'secret.txt'))
+        refusal(app, 'public/near.txt')
+        rmSync(path.join(app, 'public', 'near.txt'))
+        expect(sssb(app, 'package-server').status).toBe(0)
+
+        rmSync(path.join(app, 'public'), { recursive: true })
+        link(path.join(app, 'public'), outside)
+        refusal(app, 'public')
+    })
+
+    it('refuses a link to nothing and a link that loops, and keeps the last good output when it refuses', () => {
+        const app = appWithBuild(HEALTHY_SERVER)
+        expect(sssb(app, 'package-server').status).toBe(0)
+        const zip = path.join(app, '.next', 'sssb-server', 'server.zip')
+        const before = readFileSync(zip)
+
+        symlinkSync('nowhere.txt', path.join(app, 'public', 'dangling.txt'))
+        const dangling = sssb(app, 'package-server')
+        expect(dangling.status).toBe(1)
+        expect(dangling.stderr).toContain('public/dangling.txt is a link to nothing')
+        rmSync(path.join(app, 'public', 'dangling.txt'))
+
+        link(path.join(app, 'public', 'assets', 'loop'), path.join(app, 'public'))
+        const looped = sssb(app, 'package-server')
+        expect(looped.status).toBe(1)
+        expect(looped.stderr).toContain('public/assets/loop links back to a directory that holds it')
+
+        expect(readFileSync(zip).equals(before)).toBe(true)
     })
 })
 

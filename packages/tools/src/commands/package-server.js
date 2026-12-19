@@ -8,7 +8,8 @@
 // - `server/`: the standalone tree with no links in it (../server-package/materialize.js says why pnpm's links cannot
 //   simply be followed), the app's `.next/static` and `public/` beside its server.js, as Next serves them, and a
 //   `run.sh` at its root that starts that server.js, for the Lambda Web Adapter. It sets no HOSTNAME or PORT: the
-//   function's environment does (`SssbApp`).
+//   function's environment does (`SssbApp`). A link in `public/` or `.next/static` that stands for something outside
+//   the app is refused (../server-package/assets.js); one inside it is copied as the file it stands for.
 // - `server.zip`: `server/`, zipped the same way every time (../server-package/zip.js), for `update-function-code`, or
 //   for `SssbApp`'s `serverCode` as `aws_lambda.Code.fromAsset('<out>/server.zip')`, which uploads it as it is.
 // - `static/`: what the assets bucket serves, at its keys: `_next/static/…` from `.next/static`, and `public/`'s files
@@ -17,19 +18,10 @@
 //
 // The same build makes the same bytes, under the same Node (whose zlib compresses). It fails when the unzipped server is over Lambda's 250 MB, which no deploy
 // would get past.
-import {
-    chmodSync,
-    cpSync,
-    existsSync,
-    mkdirSync,
-    readdirSync,
-    realpathSync,
-    rmSync,
-    statSync,
-    writeFileSync,
-} from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { takeAppDir, takeOption, UsageError } from '../app.js'
+import { AssetLinkError, copyAssets, resolveAssets } from '../server-package/assets.js'
 import { materialize, MaterializeError } from '../server-package/materialize.js'
 import { appPathInWorkspace, findServer } from '../server-package/standalone.js'
 import { filesUnder, writeZip } from '../server-package/zip.js'
@@ -125,6 +117,19 @@ export function packageServer(appDir, out) {
 
     const refused = outProblem(appDir, out, [standalone, staticDir, publicDir])
     if (refused) throw new UsageError(`sssb package-server: --out ${out}: ${refused}`)
+    // Read before `out` is touched: a link out of the app refuses the whole run, and the last good `out` stays.
+    const appRoot = realpathSync.native(appDir)
+    /** @type {import('../server-package/assets.js').Asset[]} */
+    let staticFiles
+    /** @type {import('../server-package/assets.js').Asset[]} */
+    let publicFiles = []
+    try {
+        staticFiles = resolveAssets(staticDir, '.next/static', appRoot)
+        if (hasPublic) publicFiles = resolveAssets(publicDir, 'public', appRoot)
+    } catch (error) {
+        if (error instanceof AssetLinkError) throw new UsageError(`sssb package-server: ${error.message}`)
+        throw error
+    }
     rmSync(out, { recursive: true, force: true })
     mkdirSync(out, { recursive: true })
     writeFileSync(path.join(out, MARKER), 'Written by `sssb package-server`, which replaces this directory whole.\n')
@@ -136,15 +141,15 @@ export function packageServer(appDir, out) {
         throw error
     }
     const beside = path.join(bundle, serverRel)
-    cpSync(staticDir, path.join(beside, '.next', 'static'), { recursive: true, dereference: true })
-    if (hasPublic) cpSync(publicDir, path.join(beside, 'public'), { recursive: true, dereference: true })
+    copyAssets(staticFiles, path.join(beside, '.next', 'static'))
+    if (hasPublic) copyAssets(publicFiles, path.join(beside, 'public'))
     const run = path.join(bundle, 'run.sh')
     writeFileSync(run, runScript([...serverRel.split(path.sep).filter(Boolean), 'server.js'].join('/')))
     chmodSync(run, 0o755)
 
     const assets = path.join(out, 'static')
-    cpSync(staticDir, path.join(assets, '_next', 'static'), { recursive: true, dereference: true })
-    if (hasPublic) cpSync(publicDir, assets, { recursive: true, dereference: true })
+    copyAssets(staticFiles, path.join(assets, '_next', 'static'))
+    if (hasPublic) copyAssets(publicFiles, assets)
 
     const zipFile = path.join(out, 'server.zip')
     const { entries, bytes } = writeZip(bundle, zipFile)
