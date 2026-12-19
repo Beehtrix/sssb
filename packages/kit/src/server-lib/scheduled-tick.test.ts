@@ -1097,6 +1097,10 @@ describe("the scheduled tick's audit purge", () => {
 })
 
 describe("the scheduled tick's login sweep", () => {
+    afterEach(() => {
+        vi.unstubAllEnvs()
+    })
+
     /** A command-line login code in the fixture's harbor/depot org that expired `minutes` minutes ago (real time). */
     async function codeExpired(minutes: number): Promise<string> {
         const { createHash, randomUUID } = await import('node:crypto')
@@ -1165,7 +1169,8 @@ describe("the scheduled tick's login sweep", () => {
         expect(await stillThere(dead)).toBe(true)
     })
 
-    test('spends at most two seconds from where it starts, and never past its window', async () => {
+    test('where the audit purge runs after it, spends at most two seconds from where it starts, and never past its window', async () => {
+        vi.stubEnv('AUDIT_RETENTION_DAYS', '30')
         const sweep = await import('./login-sweep')
         const deadlines: number[] = []
         vi.spyOn(sweep, 'runLoginSweep').mockImplementation(async (_db, options) => {
@@ -1186,6 +1191,13 @@ describe("the scheduled tick's login sweep", () => {
         state.onSweep = () => (now += 23_000)
         await runScheduledTick({ clock: () => now })
         expect(deadlines).toEqual([1_002_000, 2_024_000])
+        // Where no purge runs after it (no period, or one that does not parse), it keeps its whole window.
+        vi.stubEnv('AUDIT_RETENTION_DAYS', '')
+        await runScheduledTick({ clock: () => 3_000_000 })
+        vi.stubEnv('AUDIT_RETENTION_DAYS', '7')
+        vi.spyOn(console, 'error').mockImplementation(() => {})
+        await runScheduledTick({ clock: () => 4_000_000 })
+        expect(deadlines.slice(2)).toEqual([3_024_000, 4_024_000])
     })
 
     test('a sweep that cannot list the tenants is a warning, and the tick answers as it would have', async () => {

@@ -520,18 +520,24 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
     // Then the command-line logins' dead rows (safeinsights/sssb#1003), in a window of their own that closes a second
     // before the purge's. Like the purge it never fails the tick: a sweep that stopped is a line in the log, and a later
     // tick sweeps what this one left.
-    // At most `LOGIN_SWEEP_SLICE_MS` of it, from where it starts: an empty tenant's batch still costs a transaction, so
-    // many tenants would otherwise take the purge's time.
+    // Where the purge will run after it, at most `LOGIN_SWEEP_SLICE_MS` of it, from where it starts: an empty tenant's
+    // batch still costs a transaction, so many tenants would otherwise take the purge's time. Where it will not (no
+    // period, or one that does not parse), nothing after the sweep needs that time, and it keeps its whole window.
+    const retentionDays = auditRetentionSetting()
+    const loginSweepWindowEnd = startedAt + budget.loginSweepWindowMs
     const loginSweep = await sweepLogins({
         maxItems: budget.maxLoginSweep,
-        deadline: Math.min(startedAt + budget.loginSweepWindowMs, clock() + LOGIN_SWEEP_SLICE_MS),
+        deadline:
+            retentionDays === null
+                ? loginSweepWindowEnd
+                : Math.min(loginSweepWindowEnd, clock() + LOGIN_SWEEP_SLICE_MS),
         clock,
         ...random,
     })
     // Last, on whatever time the rest left: the audit purge, where the deployment keeps its trail for a period
     // (safeinsights/sssb#982). It never fails the tick: a period that does not parse, or a purge that stopped, is a line
     // in the log, and a later tick purges what this one left.
-    const auditRetention = await purgeAuditTrail(now, {
+    const auditRetention = await purgeAuditTrail(retentionDays, now, {
         maxItems: budget.maxAuditRetention,
         deadline: startedAt + budget.auditRetentionWindowMs,
         clock,
@@ -590,20 +596,31 @@ async function sweepLogins(budget: DrainBudget): Promise<LoginSweepResult | null
 }
 
 /**
+ * The deployment's audit retention period in days (`auditRetentionDays()`), or null where it keeps its trail forever or
+ * its setting does not parse: the purge does not run then, and a setting that does not parse says so on every tick, as
+ * an error line.
+ */
+function auditRetentionSetting(): number | null {
+    try {
+        return auditRetentionDays()
+    } catch (error) {
+        console.error(`SSSB tick: no audit purge: ${error instanceof Error ? error.message : String(error)}`)
+        return null
+    }
+}
+
+/**
  * The audit purge (./audit-retention.ts) over the registry's database, with the deployment's period, or null when it
  * keeps its trail forever. A period that does not parse (`AUDIT_RETENTION_DAYS` set by hand: `SssbApp` checks the one it
  * sets) purges nothing and says so on every tick, as an error line; a purge that throws (it isolates each tenant's
  * failures itself, so only listing the tenants can) is a warning. Neither costs the tick's answer: the rest of its work
  * is done by then.
  */
-async function purgeAuditTrail(now: Date, budget: DrainBudget): Promise<AuditRetentionResult | null> {
-    let retentionDays: number | null
-    try {
-        retentionDays = auditRetentionDays()
-    } catch (error) {
-        console.error(`SSSB tick: no audit purge: ${error instanceof Error ? error.message : String(error)}`)
-        return null
-    }
+async function purgeAuditTrail(
+    retentionDays: number | null,
+    now: Date,
+    budget: DrainBudget,
+): Promise<AuditRetentionResult | null> {
     if (retentionDays === null) return null
     try {
         return await runAuditRetention(db, { retentionDays, now, budget })
