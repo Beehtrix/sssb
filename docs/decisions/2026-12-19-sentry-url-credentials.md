@@ -25,7 +25,8 @@ it never filters `http.target`. `scrubEvent` already cut the query off `request.
   `"` or backtick, so stopping there would leave the rest); the query keys (`url.query`, `http.query`, `query.<key>`
   and their fragments) are dropped. A `?` or `#` with no `/` before it is cut where it opens a `name=` pair (`?t=…`,
   `invite?t=…`), so a bare query string under any key goes too, while `a ? b` and `C#` stay. What is lost is the rest of
-  a JSON or markup word that holds a URL. What stays: a percent-encoded query (`%3Ft%3D…`), a query with no `name=`
+  a JSON or markup word that holds a URL. What stays: a percent-encoded query (`%3Ft%3D…`), pairs with no `?` at all under a key an app names (`t=…`), a
+  query with no `name=`
   (`host?secret`), and one after whitespace in a URL's last segment (`/a b?q`), which no SDK producer writes. The cut is one pass over each word, so a long string costs time in its length: a regex that rescanned from
   each `/` took a second of a browser's main thread on 400 KB of base64, and ten seconds in Node on 1 MB, on every
   string of every event. What the walk cannot read
