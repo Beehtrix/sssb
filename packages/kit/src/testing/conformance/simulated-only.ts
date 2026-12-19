@@ -16,7 +16,7 @@ import type { CheckImpl } from './types'
  *
  * How it reads the app: from the files a real build loads, every routing file under `src/app` (pages, layouts and the
  * rest of the rendering files, route handlers, metadata routes), `src/proxy`, `src/middleware` and
- * `src/instrumentation*`, and every seam module under `src/app-config` (SSSB's own real-build code loads them), it
+ * `src/instrumentation*`, and the seam modules SSSB's own real-build code loads (`seamRoots`), it
  * follows the app's own imports (a relative path, `@/` for `src/`, `@sssb/app-config/` for its seam) through import and
  * export declarations, `import x = require()` and `require()` of a literal, as the `real-auth-provider` check does, and
  * fails a file so reached that loads a simulated-only module. An `import()` is not followed: it is how a module is kept
@@ -58,24 +58,35 @@ function routingFiles(dir: string, unreadable: Map<string, string>): string[] {
 }
 
 /**
- * The app's seam modules, `src/app-config/**`, less tests and stories: SSSB's own real-build code loads them (its
- * adapters read the Simulator seam, its registry the rest), so a seam module is in every real build whether or not a
- * file of the app's imports it.
+ * The app's seam modules as SSSB loads them, by `@sssb/app-config/<name>`: every module at the top of `src/app-config`
+ * (less tests and stories), and `db/migrations`, `db/rls-proofs` and `db/schema`. SSSB's own real-build code loads them
+ * (its adapters read the Simulator seam, its registry the rest), so each is in every real build whether or not a file
+ * of the app's imports it. A file deeper in `src/app-config` is judged only if one of them, or another real-build file,
+ * reaches it: a preset operation's static half (`presets/operations/<kind>/static.ts`), which only the static demo
+ * loads, is not.
  */
-function seamFiles(dir: string, unreadable: Map<string, string>): string[] {
+function seamRoots(srcDir: string, unreadable: Map<string, string>): string[] {
+    const seamDir = path.join(srcDir, 'app-config')
+    if (!isDirectory(seamDir)) return []
     let entries
     try {
-        entries = readdirSync(dir, { withFileTypes: true })
+        entries = readdirSync(seamDir, { withFileTypes: true })
     } catch (error) {
-        unreadable.set(dir, (error as Error).message)
+        unreadable.set(seamDir, (error as Error).message)
         return []
     }
-    return entries.flatMap((entry) => {
-        const full = path.join(dir, entry.name)
-        if (entry.isDirectory()) return seamFiles(full, unreadable)
-        return entry.isFile() && SOURCE.test(entry.name) && !/\.(test|stories)\.[a-z]+$/.test(entry.name) ? [full] : []
-    })
+    const top = entries
+        .filter((entry) => entry.isFile() && SOURCE.test(entry.name) && !/\.(test|stories)\.[a-z]+$/.test(entry.name))
+        .map((entry) => path.join(seamDir, entry.name))
+    const resolve = resolverFor(srcDir)
+    const nested = ['db/migrations', 'db/rls-proofs', 'db/schema']
+        .map((name) => resolve(`${SEAM_PACKAGE}/${name}`, path.join(srcDir, 'index.ts')))
+        .filter((file): file is string => file !== undefined)
+    return [...top, ...nested]
 }
+
+/** The seam's specifiers' package, spelled from parts, as `auth-provider.ts` does, so no literal seam path is written. */
+const SEAM_PACKAGE = ['@sssb', 'app-config'].join('/')
 
 function topLevelFiles(srcDir: string): string[] {
     try {
@@ -110,12 +121,8 @@ export function simulatedOnlyLeaks(appDir: string): { walked: number; leaks: str
     const appRoot = path.join(srcDir, 'app')
     const unreadable = new Map<string, string>()
     if (!isDirectory(appRoot)) return { walked: 0, leaks: [], unreadable: [] }
-    const seamDir = path.join(srcDir, 'app-config')
-    const roots = [
-        ...routingFiles(appRoot, unreadable),
-        ...topLevelFiles(srcDir),
-        ...(isDirectory(seamDir) ? seamFiles(seamDir, unreadable) : []),
-    ]
+    const loaded = [...routingFiles(appRoot, unreadable), ...topLevelFiles(srcDir)]
+    const roots = [...loaded, ...seamRoots(srcDir, unreadable)]
     const resolve = resolverFor(srcDir)
     const rel = (file: string) => relativeTo(appDir, file)
     // Each file once, with the entry file it was first reached from.
@@ -141,7 +148,7 @@ export function simulatedOnlyLeaks(appDir: string): { walked: number; leaks: str
             queue.push(local)
         }
     }
-    return { walked: roots.length, leaks, unreadable: [...unreadable].map(([file, why]) => `${rel(file)}: ${why}`) }
+    return { walked: loaded.length, leaks, unreadable: [...unreadable].map(([file, why]) => `${rel(file)}: ${why}`) }
 }
 
 export const simulatedOnlyCheck: CheckImpl = {

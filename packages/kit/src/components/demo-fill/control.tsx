@@ -54,13 +54,12 @@ function personOf(secret: DemoSecret): string | undefined {
 type Action = 'show' | 'copy' | 'fill' | 'save'
 
 /** What the status line says after an action. */
-type Said = 'nothing' | 'no-code-yet' | 'copied' | 'saved' | 'failed'
+type Said = 'nothing' | 'no-code-yet' | 'copied' | 'failed'
 
 const SAID = {
     nothing: 'demoFillNothing',
     'no-code-yet': 'demoFillNoCodeYet',
     copied: 'demoFillCopied',
-    saved: 'demoFillSaved',
     failed: 'demoFillFailed',
 } as const satisfies Record<Said, string>
 
@@ -79,6 +78,8 @@ function DemoFillControl({ secret, onFill, offerToSave, frame }: DemoFillProps) 
     const [pending, setPending] = useState<Action | null>(null)
     const [said, setSaid] = useState<Said | null>(null)
     const [shown, setShown] = useState<string | null>(null)
+    // The value the last save kept: "Saved" holds only while it is the one offered, and a new value offers Save again.
+    const [savedValue, setSavedValue] = useState<string | null>(null)
     // Read from a ref, since two presses can come before a render.
     const busy = useRef(false)
     const live = useRef(true)
@@ -105,9 +106,11 @@ function DemoFillControl({ secret, onFill, offerToSave, frame }: DemoFillProps) 
     /** What one action does; what it answers goes in the status line. */
     async function perform(action: Action): Promise<Said | null> {
         if (action === 'save') {
-            if (offerToSave === undefined || !save) return 'failed'
-            await save(secret, offerToSave)
-            return 'saved'
+            const value = offerToSave
+            if (value === undefined || !save) return 'failed'
+            await save(secret, value)
+            if (live.current) setSavedValue(value)
+            return null
         }
         if (action === 'show' && shown !== null) {
             setShown(null)
@@ -115,12 +118,18 @@ function DemoFillControl({ secret, onFill, offerToSave, frame }: DemoFillProps) 
         }
         if (action === 'copy') return copyEntry()
         const entry = await entryOrWhy()
-        if ('why' in entry) return entry.why
+        if ('why' in entry) return forget(entry.why)
         if (!live.current) return null
         // A shown value follows the latest one asked for: an authenticator's code changes every 30 seconds.
         if (action === 'show' || shown !== null) setShown(entry.value)
         if (action === 'fill') onFill?.(entry.value)
         return null
+    }
+
+    /** Says why there is no value, and hides a shown one, which is gone too (a spent code). */
+    function forget(why: Said): Said {
+        if (live.current) setShown(null)
+        return why
     }
 
     /**
@@ -130,26 +139,32 @@ function DemoFillControl({ secret, onFill, offerToSave, frame }: DemoFillProps) 
      */
     async function copyEntry(): Promise<Said | null> {
         const entry = entryOrWhy()
-        if (typeof ClipboardItem === 'function' && typeof navigator.clipboard.write === 'function') {
+        // Handled here as well as awaited below, so no path leaves it rejecting unseen.
+        entry.catch(() => undefined)
+        const clipboard = typeof navigator === 'undefined' ? undefined : navigator.clipboard
+        if (typeof ClipboardItem === 'function' && typeof clipboard?.write === 'function') {
             const text = entry.then((got) => {
                 if ('why' in got) throw new Error(got.why)
                 return new Blob([got.value], { type: 'text/plain' })
             })
+            // The browser reads it, or does not (a refused write): either way its rejection is seen.
+            text.catch(() => undefined)
             try {
-                await navigator.clipboard.write([new ClipboardItem({ 'text/plain': text })])
+                await clipboard.write([new ClipboardItem({ 'text/plain': text })])
             } catch (error) {
                 const got = await entry
-                if ('why' in got) return got.why
+                if ('why' in got) return forget(got.why)
                 throw error
             }
             const got = await entry
-            if ('why' in got) return got.why
+            if ('why' in got) return forget(got.why)
             if (live.current && shown !== null) setShown(got.value)
             return 'copied'
         }
         const got = await entry
-        if ('why' in got) return got.why
-        await navigator.clipboard.writeText(got.value)
+        if ('why' in got) return forget(got.why)
+        if (!clipboard) return 'failed'
+        await clipboard.writeText(got.value)
         if (live.current && shown !== null) setShown(got.value)
         return 'copied'
     }
@@ -194,7 +209,7 @@ function DemoFillControl({ secret, onFill, offerToSave, frame }: DemoFillProps) 
     )
     const actions =
         offerToSave !== undefined
-            ? [button('save', said === 'saved' ? t('demoFillSaved') : t('demoFillSave'), `${id}-save`)]
+            ? [button('save', savedValue === offerToSave ? t('demoFillSaved') : t('demoFillSave'), `${id}-save`)]
             : [
                   button('show', shown === null ? t('demoFillShow') : t('demoFillHide'), `${id}-show`),
                   button('copy', t('demoFillCopy'), `${id}-copy`),
@@ -297,6 +312,9 @@ function appKindsOnly(app: DemoFillAppKinds | undefined): DemoFillSources {
     for (const [name, source] of Object.entries(app?.kinds ?? {})) {
         if (
             /^app:[a-z0-9][a-z0-9-]*$/.test(name) &&
+            typeof source === 'object' &&
+            source !== null &&
+            typeof source.keeper === 'string' &&
             Object.hasOwn(HEADING, source.keeper) &&
             typeof source.entry === 'function'
         )

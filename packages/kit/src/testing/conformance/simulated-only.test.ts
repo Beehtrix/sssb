@@ -98,6 +98,17 @@ export default function Layout({ children }) { return <SimulatorHost>{children}<
         ])
     })
 
+    it("leaves a preset operation's static half, which only the static demo loads, to the static demo", () => {
+        const appDir = app({
+            'app/page.tsx': 'export default function Page() { return null }\n',
+            'app-config/preset-operations.ts': `export const presetOperations = []\n`,
+            // Where SSSB's own command puts a static half: only the static composition root imports it.
+            'app-config/presets/operations/assign/static.ts': `import { matchHashRoute } from '@sssb/kit/demo-static/hash-route'\nexport const run = matchHashRoute\n`,
+            'demo-static/operations.ts': `export { run } from '@/app-config/presets/operations/assign/static'\n`,
+        })
+        expect(simulatedOnlyLeaks(appDir).leaks).toEqual([])
+    })
+
     it('reads route handlers, the proxy and instrumentation as files a real build loads, and the static demo as not', () => {
         const appDir = app({
             'app/api/x/route.ts': `export { world } from '@sssb/kit/demo-static/world'\n`,

@@ -229,6 +229,41 @@ describe('Show, Copy and Fill', () => {
         expect(byTestId(container, 'demo-fill-authenticator-code-value')!.textContent).toBe('222222')
     })
 
+    it('hides a shown code once the source says there is none left', async () => {
+        let code: string | null = '111111'
+        const container = await render(<DemoFill secret={{ kind: 'authenticator-code' }} onFill={vi.fn()} />, {
+            sources: { 'authenticator-code': { keeper: 'authenticator-app', entry: async () => code } },
+        })
+        await press(byTestId(container, 'demo-fill-authenticator-code-show')!)
+        code = null
+        await press(fillButton(container, 'authenticator-code')!)
+        expect(byTestId(container, 'demo-fill-authenticator-code-value')!.textContent).toBe(copy.demoFillMasked)
+        expect(byTestId(container, 'demo-fill-authenticator-code-status')!.textContent).toBe(copy.demoFillNoCodeYet)
+    })
+
+    it('leaves no rejection unhandled when the clipboard refuses and there was nothing to copy', async () => {
+        const unhandled: unknown[] = []
+        const onUnhandled = (reason: unknown) => unhandled.push(reason)
+        process.on('unhandledRejection', onUnhandled)
+        vi.stubGlobal(
+            'ClipboardItem',
+            class {
+                constructor() {
+                    throw new Error('no promises here')
+                }
+            },
+        )
+        vi.stubGlobal('navigator', { ...navigator, clipboard: { write: vi.fn(), writeText: vi.fn() } })
+        const container = await render(<DemoFill secret={{ kind: 'authenticator-code' }} onFill={vi.fn()} />, {
+            sources: { 'authenticator-code': { keeper: 'authenticator-app', entry: async () => null } },
+        })
+        await press(byTestId(container, 'demo-fill-authenticator-code-copy')!)
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        process.off('unhandledRejection', onUnhandled)
+        expect(unhandled).toEqual([])
+        expect(byTestId(container, 'demo-fill-authenticator-code-status')!.textContent).toBe(copy.demoFillNoCodeYet)
+    })
+
     it('starts the clipboard write within the press where the browser can, with the value on its way', async () => {
         const writes: Promise<Blob>[] = []
         class FakeClipboardItem {
@@ -440,6 +475,48 @@ describe("an app's own kinds", () => {
         container.remove()
     })
 
+    it('holds a second save off while the first is kept, and shows Saved only for the value it kept', async () => {
+        let finish: () => void = () => undefined
+        const save = vi.fn<(secret: DemoSecret, value: string) => Promise<void>>(
+            () =>
+                new Promise<void>((resolve) => {
+                    finish = resolve
+                }),
+        )
+        const app = defineDemoFillKinds({
+            'app:encryption-key': { keeper: 'password-manager', entry: async () => null, save },
+        })
+        const container = document.createElement('div')
+        document.body.append(container)
+        const root = createRoot(container)
+        const nameOf = nameFromPeople(PEOPLE, 'person:ana')
+        const tree = (value: string) => (
+            <NextIntlClientProvider locale="en" messages={enFramework}>
+                <MantineProvider>
+                    <DemoFillProvider sources={{}} app={app} nameOf={nameOf}>
+                        <DemoFill secret={{ kind: 'app:encryption-key' }} offerToSave={value} />
+                    </DemoFillProvider>
+                </MantineProvider>
+            </NextIntlClientProvider>
+        )
+        const saveButton = () => byTestId(container, 'demo-fill-app:encryption-key-save')!
+        await act(async () => root.render(tree('first key')))
+        await press(saveButton())
+        await act(async () => root.render(tree('second key')))
+        // The first save is still being kept: a press now is held off.
+        await press(saveButton())
+        expect(save).toHaveBeenCalledTimes(1)
+        await act(async () => finish())
+        // It kept the first key, which is no longer the one offered.
+        expect(saveButton().textContent).toBe(copy.demoFillSave)
+        await press(saveButton())
+        await act(async () => finish())
+        expect(save.mock.calls.map(([, value]) => value)).toEqual(['first key', 'second key'])
+        expect(saveButton().textContent).toBe(copy.demoFillSaved)
+        act(() => root.unmount())
+        container.remove()
+    })
+
     it("never stand for one of SSSB's kinds, nor render with a keeper SSSB does not name, however they were made", async () => {
         const entry = async () => 'from the app'
         // A cast, or plain JavaScript, skips defineDemoFillKinds.
@@ -447,6 +524,7 @@ describe("an app's own kinds", () => {
             kinds: {
                 'authenticator-code': { keeper: 'authenticator-app', entry },
                 'app:odd': { keeper: 'vault', entry },
+                'app:empty': null,
             },
         } as unknown as DemoFillAppKinds
         const onFill = vi.fn()
