@@ -10,8 +10,8 @@ import path from 'node:path'
  *
  * It also holds the files a framework `calls` gate pins its callee to (safeinsights/sssb#1001, `KitCallee` in
  * ../src/authz/route-scan.ts): the ports' registry and the simulated identity provider, published, and the command-line
- * login's redeeming module, NOT published, as in the kit, so only the published handler that imports it relatively
- * (`cliLoginTokenPOST`) reaches it.
+ * login's redeeming module and the device login's module, NOT published, as in the kit, so only the published handlers
+ * that import them relatively (`cliLoginTokenPOST`, `startDeviceLoginPOST`, `deviceLoginTokenPOST`) reach them.
  */
 export function installScratchKit(dir: string): void {
     const kit = path.join(dir, 'node_modules/@sssb/kit')
@@ -32,11 +32,23 @@ export function installScratchKit(dir: string): void {
             'export async function cliLoginTokenPOST(request: Request): Promise<Response> {\n' +
             '    const refused = refuseCrossSite(request)\n    if (refused) return refused\n' +
             '    return Response.json(await redeemCliLoginCode(await request.json()))\n}\n',
+        './server-lib/device-login-handlers':
+            "import { refuseCrossSite } from './cross-site'\n" +
+            "import { pollDeviceLogin, startDeviceLogin } from './device-login'\n" +
+            'export async function startDeviceLoginPOST(request: Request): Promise<Response> {\n' +
+            '    const refused = refuseCrossSite(request)\n    if (refused) return refused\n' +
+            '    return Response.json(await startDeviceLogin(await request.json()))\n}\n' +
+            'export async function deviceLoginTokenPOST(request: Request): Promise<Response> {\n' +
+            '    const refused = refuseCrossSite(request)\n    if (refused) return refused\n' +
+            '    return Response.json(await pollDeviceLogin(await request.json()))\n}\n',
     }
     /** Files the kit holds and does not publish: no `exports` entry names them. */
     const internal: Record<string, string> = {
         'src/server-lib/cli-login.ts':
             'export async function redeemCliLoginCode(..._args: unknown[]) { return null }\n',
+        'src/server-lib/device-login.ts':
+            'export async function startDeviceLogin(..._args: unknown[]) { return {} }\n' +
+            'export async function pollDeviceLogin(..._args: unknown[]) { return {} }\n',
     }
     const exports: Record<string, string> = { './package.json': './package.json' }
     const files: Record<string, string> = { ...internal }

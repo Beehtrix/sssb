@@ -30,8 +30,8 @@ Read this before adding or changing any route handler, page, layout, Server Acti
   call by the kit's file, never by its name: `profile/route.ts` (`auth.updateProfile`), `analytics/page-view/route.ts`
   (`analytics.capture`), `auth/org/route.ts` (`auth.setActiveOrg`) and `auth/signout/route.ts` (`auth.signOut`), each
   with `auth` or `analytics` imported from `@sssb/kit/adapters/index` itself, not through a module of your own, or by
-  re-exporting SSSB's handler for the path, as `auth/org`, `auth/signout`, `auth/accept-invite/route.ts` and
-  `cli-login/token/route.ts` usually are. A function of your own under the same name does not count, and the route
+  re-exporting SSSB's handler for the path, as `auth/org`, `auth/signout`, `auth/accept-invite/route.ts`,
+  `cli-login/token/route.ts`, `cli-login/device/route.ts` and `cli-login/device/token/route.ts` usually are. A function of your own under the same name does not count, and the route
   then has to authorize.
 - The actor `authorize(...)` is handed is the caller the handler resolved for its own request, or the call does not
   count: `const user = await auth.requireUser()` (or `auth.getCurrentUser()`) in the handler, `abilityActorFromUser`

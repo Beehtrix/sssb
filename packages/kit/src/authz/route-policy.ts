@@ -155,14 +155,33 @@ export const EXEMPT_FILES: Readonly<Record<string, Exemption>> = {
             "a device login's request (safeinsights/sssb#108, RFC 8628): a CLI that is nobody yet asks for a device code " +
             'and a user code, which grant nothing until a person types the user code in from their own session and ' +
             'approves, where authorize(...) and the step-up run; capped per network',
-        mustMatch: { kind: 'calls', callees: ['startDeviceLogin'] },
+        // Pinned as the trade's is: the module is not published, so the route re-exports the kit's handler.
+        mustMatch: {
+            kind: 'calls',
+            callees: [
+                {
+                    kitFile: 'src/server-lib/device-login.ts',
+                    name: 'startDeviceLogin',
+                    reach: 'export { startDeviceLoginPOST as POST } from @sssb/kit/server-lib/device-login-handlers',
+                },
+            ],
+        },
     },
     'cli-login/device/token/route.ts': {
         reason:
             "a device login's poll (safeinsights/sssb#108, RFC 8628): a CLI that is nobody yet collects the token a " +
             'person approved from their own session; possession of the device code authorizes it, as a command-line ' +
             "login's code and verifier do",
-        mustMatch: { kind: 'calls', callees: ['pollDeviceLogin'] },
+        mustMatch: {
+            kind: 'calls',
+            callees: [
+                {
+                    kitFile: 'src/server-lib/device-login.ts',
+                    name: 'pollDeviceLogin',
+                    reach: 'export { deviceLoginTokenPOST as POST } from @sssb/kit/server-lib/device-login-handlers',
+                },
+            ],
+        },
     },
     'storage-upload/route.ts': {
         reason:

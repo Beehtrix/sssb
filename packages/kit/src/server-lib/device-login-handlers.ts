@@ -30,7 +30,8 @@ import { requireRecentSecondFactor } from './second-factor'
  * | `deviceLoginDecidePOST` | `src/app/api/cli-login/device/decide`   | the device page, from the person's session |
  *
  * The CLI's two act as nobody, so each passes the authorization scan only by SSSB's exemption for its path, whose gate
- * is its call to `startDeviceLogin` or `pollDeviceLogin`; mounted anywhere else they fail. The page's two authorize the
+ * is its call to `startDeviceLogin` or `pollDeviceLogin`, known by this kit's file (./device-login.ts, unpublished:
+ * safeinsights/sssb#1001), so each route is its handler re-exported; mounted anywhere else they fail. The page's two authorize the
  * person's `PersonalToken` create in their session's active team. All four open with `withPortErrors(request, …)`, the
  * cross-site guard: a CLI sends no `Sec-Fetch-Site` and a JSON body, so it passes.
  */

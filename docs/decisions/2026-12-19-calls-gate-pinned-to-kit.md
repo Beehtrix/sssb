@@ -5,7 +5,9 @@
 A framework exemption whose gate is a `calls` gate matched its callee by name, from any module (`gateName`), so an app's
 route at `cli-login/token/route.ts` calling a `redeemCliLoginCode` of its own was exempt from `authorize(...)`; the same
 held for every framework `calls` gate (`profile/route.ts`, `analytics/page-view/route.ts`, `auth/org/route.ts`,
-`auth/signout/route.ts`, `auth/accept-invite/route.ts`).
+`auth/signout/route.ts`, `auth/accept-invite/route.ts`, and the device login's `cli-login/device/route.ts` and
+`cli-login/device/token/route.ts`, which safeinsights/sssb#108's phase 3 added with by-name gates on the same day; the
+merge pins them as it pins the trade, to the unpublished `src/server-lib/device-login.ts`).
 
 - **Each framework callee is pinned to a file of the kit and the name it exports there** (`KitCallee` in
   `packages/kit/src/authz/route-scan.ts`: `{ kitFile, name, member? }`). A call counts when its head is a value import

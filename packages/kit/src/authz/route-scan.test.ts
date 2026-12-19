@@ -6712,6 +6712,8 @@ describe("a framework calls gate is the kit's function, by the file its import l
             'auth/accept-invite/route.ts',
             'auth/org/route.ts',
             'auth/signout/route.ts',
+            'cli-login/device/route.ts',
+            'cli-login/device/token/route.ts',
             'cli-login/token/route.ts',
             'profile/route.ts',
         ])
@@ -6752,6 +6754,12 @@ describe("a framework calls gate is the kit's function, by the file its import l
         },
         'cli-login/token/route.ts': {
             'route.ts': "export { cliLoginTokenPOST as POST } from '@sssb/kit/server-lib/cli-login-handlers'\n",
+        },
+        'cli-login/device/route.ts': {
+            'route.ts': "export { startDeviceLoginPOST as POST } from '@sssb/kit/server-lib/device-login-handlers'\n",
+        },
+        'cli-login/device/token/route.ts': {
+            'route.ts': "export { deviceLoginTokenPOST as POST } from '@sssb/kit/server-lib/device-login-handlers'\n",
         },
     }
 
