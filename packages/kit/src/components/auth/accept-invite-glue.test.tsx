@@ -4,6 +4,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import enFramework from '../../i18n/messages/en.json'
+import { DemoFillContext, type DemoFillProps } from '../demo-fill/context'
 import { AcceptInviteGlue } from './accept-invite-glue'
 
 /**
@@ -25,7 +26,18 @@ afterEach(() => {
 
 const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
 
+/** What the simulated host's demo fill was asked for, by the fields that rendered it. */
+const filled: DemoFillProps['secret'][] = []
+const fillHost = {
+    Control: ({ secret }: DemoFillProps) => {
+        filled.push(secret)
+        return null
+    },
+    kinds: new Set(['authenticator-code', 'backup-code'] as const),
+}
+
 async function rendered(): Promise<HTMLDivElement> {
+    filled.length = 0
     const container = document.createElement('div')
     document.body.append(container)
     const root = createRoot(container)
@@ -33,16 +45,18 @@ async function rendered(): Promise<HTMLDivElement> {
         root.render(
             <NextIntlClientProvider locale="en" messages={enFramework}>
                 <MantineProvider>
-                    <AcceptInviteGlue
-                        locale="en"
-                        state={{
-                            kind: 'valid',
-                            inviteId: 'invite-one',
-                            orgName: 'Harbor',
-                            role: 'member',
-                            email: 'a@b.test',
-                        }}
-                    />
+                    <DemoFillContext.Provider value={fillHost}>
+                        <AcceptInviteGlue
+                            locale="en"
+                            state={{
+                                kind: 'valid',
+                                inviteId: 'invite-one',
+                                orgName: 'Harbor',
+                                role: 'member',
+                                email: 'a@b.test',
+                            }}
+                        />
+                    </DemoFillContext.Provider>
                 </MantineProvider>
             </NextIntlClientProvider>,
         )
@@ -72,12 +86,21 @@ describe('AcceptInviteGlue, an existing account with a second factor', () => {
     it('opens the code step, and posts the code with the invitation; a taken code lands on the dashboard', async () => {
         const fetch = vi
             .fn()
-            .mockResolvedValueOnce(answer(401, { status: 'needs-second-factor', factors: ['authenticator', 'backup'] }))
+            .mockResolvedValueOnce(
+                answer(401, {
+                    status: 'needs-second-factor',
+                    factors: ['authenticator', 'backup'],
+                    personId: 'fixture-lead',
+                }),
+            )
             .mockResolvedValueOnce(answer(200, { ok: true }))
         vi.stubGlobal('fetch', fetch)
         const container = await rendered()
         await acceptAsAda(container)
         expect(container.querySelector('[data-testid="second-factor-step"]')).not.toBeNull()
+        // The demo fill types the invited account's code: no session is theirs yet, and one in the browser may be
+        // someone else's (the inviter's).
+        expect(filled.at(-1)).toEqual({ kind: 'authenticator-code', person: 'fixture-lead' })
         expect(assign).not.toHaveBeenCalled()
 
         await type(container, 'input[name="code"]', '123456')

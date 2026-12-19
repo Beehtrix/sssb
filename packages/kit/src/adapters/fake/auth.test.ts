@@ -825,6 +825,7 @@ describe('acceptInvite — an existing account is a sign-in as it (safeinsights/
         expect(await acceptInvite(invite.id, { name: 'Bo' })).toEqual({
             status: 'needs-second-factor',
             factors: ['authenticator', 'backup'],
+            personId: 'fixture-hand',
         })
         expect(cookieStore.size).toBe(0)
         expect(await pending(invite.id)).toBe(true)

@@ -41,6 +41,8 @@ export function AcceptInviteGlue({
     const [challenge, setChallenge] = useState<{
         body: Record<string, string>
         factors: readonly [SecondFactor, ...SecondFactor[]]
+        /** The account the invitation signs in, whose code the demo fill types: no session is theirs yet. */
+        person: string | undefined
     } | null>(null)
 
     function land(): true {
@@ -57,10 +59,15 @@ export function AcceptInviteGlue({
             land()
             return
         }
-        const asked = response.status === 401 ? pickerChallenge(await response.json().catch(() => null)) : null
-        const [first, ...rest] = asked?.secondFactor ?? []
+        const answer: unknown = response.status === 401 ? await response.json().catch(() => null) : null
+        const [first, ...rest] = pickerChallenge(answer)?.secondFactor ?? []
         if (first) {
-            setChallenge({ body, factors: [first, ...rest] })
+            const personId = (answer as { personId?: unknown }).personId
+            setChallenge({
+                body,
+                factors: [first, ...rest],
+                person: typeof personId === 'string' ? personId : undefined,
+            })
             return
         }
         setError(t('acceptError'))
@@ -75,6 +82,7 @@ export function AcceptInviteGlue({
                     <SecondFactorStep
                         factors={challenge.factors}
                         after="invitation"
+                        person={challenge.person}
                         // The simulated world offers an authenticator and backup codes, neither of which is sent.
                         onSend={() => Promise.resolve(false)}
                         onVerify={async (kind, code) => {

@@ -396,10 +396,12 @@ export type AcceptInviteResult =
      */
     | { status: 'complete'; id: string; tenantSlug: string | null }
     /**
-     * The invited address is an existing account's, and it has a second factor: accept again with a code from one of
-     * `factors`. Nothing changed: no membership, no session, and the invitation is still pending.
+     * The invited address is an existing account's, `personId`, and it has a second factor: accept again with a code
+     * from one of `factors`. Nothing changed: no membership, no session, and the invitation is still pending. The id is
+     * the simulated world's, which its people picker shows anyone: the accept page hands it to the demo fill, which types
+     * that person's code.
      */
-    | { status: 'needs-second-factor'; factors: ('authenticator' | 'backup')[] }
+    | { status: 'needs-second-factor'; factors: ('authenticator' | 'backup')[]; personId: string }
     /** The code was not taken (`ProofRefusal`, the port's words). Nothing changed. */
     | { status: 'refused'; reason: ProofRefusal }
 
@@ -445,7 +447,8 @@ export async function acceptInvite(
     if (existing) {
         const challenge = signInChallengeFor(existing.id)
         if (challenge) {
-            if (proof === undefined) return { status: 'needs-second-factor', factors: challenge.factors }
+            if (proof === undefined)
+                return { status: 'needs-second-factor', factors: challenge.factors, personId: existing.id }
             const checked = await checkProof(existing.id, proof)
             if (!checked.ok) return { status: 'refused', reason: checked.reason }
         }
