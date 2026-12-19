@@ -130,7 +130,7 @@ export function embeddedServerLog(echo: boolean, keep = SERVER_LOG_TAIL) {
 const logTail = (tail: string): string => (tail === '' ? 'it logged nothing' : `the last of its log:\n${tail}`)
 
 /** embedded-postgres keeps its server's child process in a field its types call private: read it, or nothing. */
-type ExitWatch = { once(event: 'exit', listener: (code: number | null, signal: string | null) => void): unknown }
+type ExitWatch = { once(event: 'close', listener: (code: number | null, signal: string | null) => void): unknown }
 const serverProcess = (server: object): ExitWatch | undefined => {
     const child = (server as { process?: unknown }).process
     return typeof child === 'object' && child !== null && 'once' in child ? (child as ExitWatch) : undefined
@@ -163,10 +163,14 @@ export async function startContractServer(label: string, options: ContractServer
             )
         }
         // A server that dies mid-run (a crash, an OOM kill, a full disk) fails the proofs with client errors only, so
-        // its own reason is printed here, from the log it kept.
+        // its own reason is printed here, from the log it kept. `close`, not `exit`: it comes after the last of the
+        // server's stderr is read. An orderly shutdown (code 0) was asked for, by the suite or by a Ctrl-C, and says
+        // nothing.
         let stopping = false
-        serverProcess(server)?.once('exit', (code, signal) => {
-            if (stopping) return
+        let exited = false
+        serverProcess(server)?.once('close', (code, signal) => {
+            exited = true
+            if (stopping || (code === 0 && signal === null)) return
             console.error(
                 `the contract suite's embedded Postgres (port ${port}) exited before the suite stopped it ` +
                     `(code ${String(code)}, signal ${String(signal)}); ${logTail(log.tail())}`,
@@ -175,7 +179,9 @@ export async function startContractServer(label: string, options: ContractServer
         embedded = {
             async stop() {
                 stopping = true
-                await server.stop()
+                // embedded-postgres's stop waits for an exit that a server already gone never sends again; its data
+                // directory is the test's scratch directory, removed when the file ends.
+                if (!exited) await server.stop()
             },
         }
         serverUrl = `postgres://postgres:postgres@localhost:${port}/postgres`

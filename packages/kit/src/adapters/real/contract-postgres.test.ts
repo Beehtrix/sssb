@@ -7,7 +7,9 @@ import { embeddedServerLog, SERVER_LOG_TAIL, startContractServer } from './contr
 // embedded-postgres keeps its child process) that the test can make exit.
 const embedded = vi.hoisted(() => ({
     options: undefined as { onLog?: (message: string) => void } | undefined,
-    process: undefined as { emit(event: 'exit', code: number | null, signal: string | null): boolean } | undefined,
+    process: undefined as { emit(event: 'close', code: number | null, signal: string | null): boolean } | undefined,
+    stops: 0,
+    crashed: false,
     startFails: true,
     startLogs: true,
 }))
@@ -30,7 +32,10 @@ vi.mock('embedded-postgres', () => ({
             return Promise.resolve()
         }
         stop() {
-            this.process?.emit('exit', 0, null)
+            embedded.stops++
+            // A server that already exited never exits again: the real stop would wait for good.
+            if (embedded.crashed) return new Promise<void>(() => undefined)
+            this.process?.emit('close', 0, null)
             return Promise.resolve()
         }
         private log(message: string) {
@@ -47,7 +52,7 @@ describe('the embedded server log', () => {
         error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
         vi.stubEnv('CONTRACT_DATABASE_URL', '')
         vi.stubEnv('SSSB_CONTRACT_PG_LOG', '')
-        Object.assign(embedded, { startFails: true, startLogs: true })
+        Object.assign(embedded, { startFails: true, startLogs: true, stops: 0, crashed: false })
     })
     afterEach(() => {
         vi.unstubAllEnvs()
@@ -95,19 +100,34 @@ describe('the embedded server log', () => {
     it('prints the tail when the server exits before the suite stops it, and nothing when the suite stops it', async () => {
         embedded.startFails = false
         const crashing = await startContractServer('crash', { port: 54_329 })
-        embedded.process?.emit('exit', null, 'SIGKILL')
+        embedded.crashed = true
+        embedded.process?.emit('close', null, 'SIGKILL')
         expect(log).not.toHaveBeenCalled()
         expect(error).toHaveBeenCalledOnce()
         expect(String(error.mock.calls[0]?.[0])).toContain(
             "the contract suite's embedded Postgres (port 54329) exited before the suite stopped it (code null, signal SIGKILL); the last of its log:",
         )
         expect(String(error.mock.calls[0]?.[0])).toContain('FATAL:  could not bind IPv4 address')
+        // embedded-postgres's stop is not called on a server already gone, which it would wait on for good.
         await crashing.stop()
+        expect(embedded.stops).toBe(0)
 
         error.mockClear()
+        embedded.crashed = false
         const stopped = await startContractServer('stopped', { port: 54_329 })
         await stopped.stop()
+        expect(embedded.stops).toBe(1)
         expect(error).not.toHaveBeenCalled()
+    })
+
+    it('says nothing of an orderly shutdown the suite did not ask for (a Ctrl-C reaches the server too)', async () => {
+        embedded.startFails = false
+        const interrupted = await startContractServer('interrupted', { port: 54_329 })
+        embedded.crashed = true
+        embedded.process?.emit('close', 0, null)
+        await interrupted.stop()
+        expect(error).not.toHaveBeenCalled()
+        expect(embedded.stops).toBe(0)
     })
 
     it('echoes the server log under SSSB_CONTRACT_PG_LOG=1', async () => {
