@@ -15,9 +15,11 @@ import { type Kysely, sql } from 'kysely'
  *   writer's rate limit asks, before each such row, whether the token already has one in the last 15 minutes, and this
  *   answers from the refused tokens' rows alone, never by reading the tenant's trail.
  *
- * Plain `CREATE INDEX`, as 0029's (its header says why). Both are partial on a verb no row held before this release, so
- * they build at once. It names the objects it creates (the order-independence rule in ./index.ts). The proofs are
- * ../sign-ins-proofs.ts.
+ * Plain `CREATE INDEX`, as 0029's (its header says why). A partial index holds only its verb's rows, but building it
+ * still reads the whole of `audit_events`, and writes to the trail wait while each builds. SSSB wrote neither verb
+ * before this release; an app that wrote `sign-in.succeeded` itself, with one session twice in a team, fails the unique
+ * index (its release note says how to move such rows first). It names the objects it creates (the order-independence
+ * rule in ./index.ts). The proofs are ../sign-ins-proofs.ts.
  */
 export async function up(db: Kysely<unknown>): Promise<void> {
     await sql`

@@ -1,7 +1,6 @@
 ---
 '@sssb/kit': minor
 '@sssb/cdk': minor
-'@sssb/create': minor
 ---
 
 ### `params.audit.retentionDays`: the scheduled tick purges audit rows older than a period you set
@@ -24,12 +23,12 @@ The tick's answer says what it did (`auditRetention`), and `TickBudget` takes `m
 request is open or has a run due, since SSSB reads them as the request's state; the erasure log, the personal-data
 requests and the agreement acceptances are not touched. Left undefined, nothing changes.
 
-**To adopt.** `audit` is now a group of `params` that `SssbApp` reads, and it refuses any key in it but
-`retentionDays` at synth (`SssbApp: params.audit has no <key> (it takes retentionDays)`): an app that kept settings of
-its own under `params.audit` moves them to a group of another name before it upgrades. Add
-`audit: { retentionDays: undefined as number | undefined }` to `apps/<app>/config/params.ts` (the starter has it, so an
-app `@sssb/create` generates has it too), and set the number for a deployment that keeps its trail for a period. A deployment not built by `SssbApp`
-sets `AUDIT_RETENTION_DAYS` itself; a value outside the bounds purges nothing and logs an error on every tick.
+**To adopt.** `audit` is now a group of `params` that `SssbApp` reads, and it refuses any key in it but `retentionDays`
+at synth (`SssbApp: params.audit has no <key> (it takes retentionDays)`): an app that kept settings of its own under
+`params.audit` moves them to a group of another name before it upgrades. Add the group to `apps/<app>/config/params.ts`
+(the entry "`config/params.ts` declares how long the audit trail is kept", under Scaffold changes), and set the number
+for a deployment that keeps its trail for a period. A deployment not built by `SssbApp` sets `AUDIT_RETENTION_DAYS`
+itself; a value outside the bounds purges nothing and logs an error on every tick.
 
 **Now deletable.** A database role of the app's own with DELETE on `audit_events`, the migration that grants it, a
 scheduled purge of the trail, and the contract test that proved it.
