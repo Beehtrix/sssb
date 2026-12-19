@@ -1,5 +1,14 @@
 # @sssb/cdk
 
+## 0.35.0
+
+### Minor Changes
+
+- `params.audit.retentionDays`: the scheduled tick purges audit rows older than a period you set
+- A longer server timeout is one parameter, and the tick's windows follow it
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.35.0/docs/releases/v0.35.0.md
+
 ## 0.34.0
 
 No changes in this release.
