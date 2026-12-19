@@ -37,6 +37,7 @@ export function PersonalTokensSection({
     onMint,
     onRevoke,
     header = 'x-sssb-token',
+    nowMs,
 }: {
     tokens: readonly PersonalTokenRow[]
     /** Makes a token and resolves to its text, which is shown once. */
@@ -44,6 +45,11 @@ export function PersonalTokensSection({
     onRevoke: (id: string) => Promise<void>
     /** The request header a command-line tool sends the token in. */
     header?: string
+    /**
+     * The time a row's status is judged by, in milliseconds: when the host's clock is not the browser's (the static
+     * demo's world clock). Left out, the time the section was drawn.
+     */
+    nowMs?: number
 }) {
     const t = useTranslations('personalTokens')
     const locale = useLocale()
@@ -57,7 +63,8 @@ export function PersonalTokensSection({
 
     const trimmed = label.trim()
     // When the list was drawn: a token that lapses meanwhile shows as expired at the next refresh.
-    const [now] = useState(() => Date.now())
+    const [drawnAt] = useState(() => Date.now())
+    const now = nowMs ?? drawnAt
 
     async function mint() {
         setBusy(true)

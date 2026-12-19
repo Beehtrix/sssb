@@ -119,6 +119,17 @@ describe('PersonalTokensSection', () => {
         expect(screen.all('personal-tokens-revoke')).toHaveLength(1)
     })
 
+    it("judges a row's status by `nowMs` when the host gives one, else by when it was drawn", async () => {
+        const lapsesIn2030 = row('a', { expiresAt: '2030-01-01T00:00:00Z' })
+        const states = async (nowMs?: number) =>
+            (await mount([lapsesIn2030], nowMs === undefined ? {} : { nowMs }))
+                .all('personal-tokens-row')
+                .map((r) => r.dataset['state'])
+        expect(await states()).toEqual(['active'])
+        expect(await states(Date.parse('2031-01-01T00:00:00Z'))).toEqual(['expired'])
+        expect(await states(Date.parse('2029-01-01T00:00:00Z'))).toEqual(['active'])
+    })
+
     it('says the specific reason when a mint is refused with a known code', async () => {
         const screen = await mount([], { onMint: vi.fn(() => Promise.reject(new Error('too-many'))) })
         await screen.fillAndCreate('x')
