@@ -84,8 +84,9 @@ export interface DemoSecondFactors {
     /**
      * When the demo's session of `personId` last passed a second factor (epoch milliseconds), or null: its sign-in's
      * second step (`verifySignIn`), a step-up (`client(...).verify`), the code a removal or a renewal takes, and the
-     * Simulator's `standIn` set it; `endSession` (which its host calls at sign-in and sign-out) and `forget` clear it. The twin of the fake session's `sf` claim and
-     * of Clerk's `fva`.
+     * Simulator's `standIn` set it (for a person who has a factor); `endSession` (which its host calls at sign-in and
+     * sign-out), `standIn` for a person with none, and `forget` clear it. The twin of the fake session's `sf` claim and of
+     * Clerk's `fva`.
      */
     passedAt(personId: string): number | null
     /**
@@ -419,9 +420,10 @@ export function createDemoSecondFactors(
         setupCode,
         passedAt: (personId) => passed.get(personId) ?? null,
         standIn(personId) {
+            // A new session, as the fake's world sign-in writes one: nothing the last one passed carries over.
             firstFactorAt.set(personId, now())
-            if (!entries.get(personId)?.secret) return
-            passed.set(personId, now())
+            passed.delete(personId)
+            if (entries.get(personId)?.secret) passed.set(personId, now())
             changed()
         },
         endSession(personId) {

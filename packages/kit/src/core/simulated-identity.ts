@@ -31,9 +31,9 @@ export function simulatedPassword(personId: string): string {
 }
 
 /**
- * Whether a session must prove it is the person again before a set-up: its last check (sign-in, a password, or a code,
- * whichever is latest; epoch milliseconds, or undefined when it says none) is older than `windowMinutes`. A session
- * that names no check is asked.
+ * Whether a session must prove it is the person again before a set-up: its last check of the person's first factor
+ * (sign-in or a password, whichever is later; epoch milliseconds, or undefined when it says none) is older than
+ * `windowMinutes`. A session that names no check is asked.
  */
 export function reverificationDue(lastCheckMs: number | undefined, nowMs: number, windowMinutes: number): boolean {
     return lastCheckMs === undefined || nowMs - lastCheckMs > windowMinutes * 60_000

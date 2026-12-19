@@ -68,13 +68,13 @@ export async function writeSession(
     personId: string,
     orgSlug: string,
     secondFactorAt?: number,
-    session: SimulatedSession = newSession(),
+    session: SimulatedSession | null = newSession(),
     firstFactorAt?: number,
 ): Promise<void> {
     const token = await new SignJWT({
         org: orgSlug,
-        sid: session.id,
-        sst: session.startedAt,
+        // `null` is a cookie written before sessions had ids, rewritten as it was: no new session, no new window.
+        ...(session === null ? {} : { sid: session.id, sst: session.startedAt }),
         ...(secondFactorAt === undefined ? {} : { sf: secondFactorAt }),
         ...(firstFactorAt === undefined ? {} : { ff: firstFactorAt }),
     })

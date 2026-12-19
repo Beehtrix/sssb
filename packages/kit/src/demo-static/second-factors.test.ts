@@ -722,3 +722,21 @@ describe('the reverification table, which the fake and the real client walk the 
         expect(walked).toEqual({ asked: row.asks, ended: 'done' })
     })
 })
+
+describe("the Simulator's stand-in is a new session", () => {
+    it('carries nothing a removal left: a person with no factor has passed none, and sets one up pending', async () => {
+        const s = setup()
+        const { secret } = await enrol(s)
+        nextStep(s)
+        const removal = await s.client.removeAuthenticator()
+        if (removal.status !== 'confirm') throw new Error('expected a confirm')
+        await removal.confirm({ code: totpCode(secret, s.clock.now) })
+        expect(s.store.passedAt('ana')).toBe(s.clock.now)
+        s.store.standIn('ana')
+        expect(s.store.passedAt('ana')).toBeNull()
+        await enrol(s)
+        expect(s.store.passedAt('ana')).toBeNull()
+        s.store.standIn('ana')
+        expect(s.store.passedAt('ana')).toBe(s.clock.now)
+    })
+})

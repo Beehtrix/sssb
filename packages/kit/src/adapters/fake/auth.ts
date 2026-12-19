@@ -353,7 +353,7 @@ async function readSession(): Promise<{
 export async function markSessionSecondFactorPassed(personId: string): Promise<boolean> {
     const session = await readSession()
     if (!session || session.person.id !== personId) return false
-    await writeSession(personId, session.orgSlug, nowSeconds(), session.session, session.firstFactorAt)
+    await writeSession(personId, session.orgSlug, nowSeconds(), session.session ?? null, session.firstFactorAt)
     return true
 }
 
@@ -366,7 +366,7 @@ export async function markSessionSecondFactorPassed(personId: string): Promise<b
 export async function markSessionPasswordPassed(personId: string): Promise<boolean> {
     const session = await readSession()
     if (!session || session.person.id !== personId) return false
-    await writeSession(personId, session.orgSlug, session.secondFactorAt, session.session, nowSeconds())
+    await writeSession(personId, session.orgSlug, session.secondFactorAt, session.session ?? null, nowSeconds())
     return true
 }
 
@@ -701,7 +701,13 @@ export const fakeAuth: AuthPort = {
             throw new ForbiddenError(`no membership in org: ${orgSlug}`)
         }
         // The same session in another org: what it has passed, it keeps.
-        await writeSession(session.person.id, orgSlug, session.secondFactorAt, session.session, session.firstFactorAt)
+        await writeSession(
+            session.person.id,
+            orgSlug,
+            session.secondFactorAt,
+            session.session ?? null,
+            session.firstFactorAt,
+        )
         updatePersonState(`person:${session.person.id}`, { activeOrgSlug: orgSlug })
     },
 
