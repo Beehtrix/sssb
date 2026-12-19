@@ -7,8 +7,9 @@ import { family } from '../../db/family'
 import type { DbPort } from '../../ports/db'
 import { worldNow } from './clock'
 import { dataDir } from './data-dir'
-import { declaredFakes } from './declared'
+import { fakeEmail } from './email'
 import { openPglite, PGliteDialect, pgliteReady } from './pglite-dialect'
+import { fakeStorage } from './storage'
 import { demoWorldBudgetPlugin, exemptFromDemoWorldBound } from './world-budget'
 
 // Survive Next dev hot-reload: keep the single pglite instance on globalThis. The raw client is
@@ -33,12 +34,10 @@ function instance() {
         const ready = pgliteReady(client, directory)
             // A fresh world must always open: a hosted demo's size bound (./world-budget.ts) never refuses these.
             .then(() => exemptFromDemoWorldBound(() => migrateToLatest(db)))
-            .then(() => {
-                // The storage and email the app declares (./declared.ts): a seed cannot furnish what the deployment
-                // keeps nowhere.
-                const { storage, email } = declaredFakes()
-                return exemptFromDemoWorldBound(() => seedDb(db, { storage, email }))
-            })
+            // The fakes whatever the app declares (./declared.ts): a seed is the simulated world's own fixture, which a
+            // deployment never runs, and a world that failed to boot over it would serve nothing at all. What it
+            // stores under storage `none` is out of every route's reach, since the registry hands out the absent port.
+            .then(() => exemptFromDemoWorldBound(() => seedDb(db, { storage: fakeStorage, email: fakeEmail })))
         globalStore.__appFakeDb = { db, ready, client, dialect }
     }
     return globalStore.__appFakeDb

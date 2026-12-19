@@ -57,7 +57,7 @@ function mockServerOnlyWorld(): void {
         auth: (await import('../../adapters/fake/simulated-auth')).simulatedAuth(),
         db: (await import('../../adapters/fake/db')).fakeDb,
         // The registry's own choice: the fake, or the absent port where the app declares email `none`.
-        email: (await import('../../adapters/simulated-ports')).simulatedPorts().email,
+        email: (await import('../../adapters/fake/declared')).declaredFakes().email,
         analytics: (await import('../../adapters/fake/analytics')).fakeAnalytics,
     }))
     vi.doMock('next-intl/server', () => ({

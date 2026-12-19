@@ -21,10 +21,10 @@ export const simulatedAbsent = absentPorts(
 
 /**
  * The storage, email and model a simulated world serves, as the app declares them: the fake, or the absent port where
- * the app declares it `none`. Everything in the simulated world that hands a port on reads it here (the registry,
- * ../simulated-ports.ts; the job runner's handler context and notification deps, ./jobs.ts; the seeder, ./db.ts), so
- * none of them serves what the deployment will not. The jobs port is ../simulated-ports.ts's, since the fake runner
- * imports this module.
+ * the app declares it `none`. What in the simulated world hands a port on reads it here (the registry,
+ * ../simulated-ports.ts; the job runner's handler context and notification deps, ./jobs.ts; the conformance suite's
+ * preset replay), so none of them serves what the deployment will not. The seeder is the exception (./db.ts says why).
+ * The jobs port is ../simulated-ports.ts's, since the fake runner imports this module.
  */
 export function declaredFakes(declared: DeclaredPorts = declaredPorts()): {
     storage: StoragePort
