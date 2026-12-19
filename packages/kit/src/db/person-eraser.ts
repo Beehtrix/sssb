@@ -121,7 +121,6 @@ export const FRAMEWORK_PERSON_TABLES: readonly string[] = [
     'personal_data_replay_scans',
     'personal_data_replay_targets',
     'personal_data_requests',
-    'second_factor_sweep',
     'service_keys',
     'tenants',
     'webhook_deliveries',
