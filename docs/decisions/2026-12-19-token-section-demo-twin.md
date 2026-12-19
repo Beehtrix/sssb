@@ -29,8 +29,8 @@
   loads the `server-only` adapter registry), and `token-twin.test.ts` compares them to `PERSONAL_TOKENS_MAX_LIVE`,
   `PERSONAL_TOKENS_MAX_DAILY` and `PERSONAL_TOKEN_MAX_DAYS`. The label rule is copied too (`personalTokenLabel` lives in
   a `server-only` module), and the same test runs both over a list of labels (blank, 100 and 101 characters, astral
-  characters, control and format characters, a line separator, non-strings). Each guard was seen to fail when its mirror
-  was changed, but for the paragraph separator: no sample holds one, so dropping `\p{Zp}` from the twin's rule passes.
+  characters, control and format characters, a line and a paragraph separator, non-strings). Each guard was seen to fail
+  when its mirror was changed.
 - **Member removal is modelled.** `removeMember` revokes the person's live tokens in the team (reason `member-removed`,
   an expired one left as it is), with one `personal-token.revoked` row each, the manager as actor and detail
   `{ owner, reason }`, as the server's `revokePersonalTokensInTeam` writes.

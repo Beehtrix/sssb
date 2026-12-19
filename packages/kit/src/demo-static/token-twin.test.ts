@@ -67,6 +67,7 @@ describe('the demo twin of personal API tokens', () => {
             'tab\there',
             'zero​width',
             'line sep',
+            'para\u2029sep',
             42,
             null,
             undefined,
