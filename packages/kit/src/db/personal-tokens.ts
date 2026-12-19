@@ -503,6 +503,9 @@ export async function revokeLivePersonalToken(
     })
 }
 
+/** Audit rows per statement: about eight parameters each, well inside Postgres's 65,535 a statement. */
+const AUDIT_ROWS_PER_INSERT = 1_000
+
 /**
  * Revokes every live token of the tenant, each with its audit row, in the transaction `trx` (the restore guard's,
  * ../server-lib/personal-token-restore-guard.ts), and returns how many.
@@ -522,21 +525,24 @@ export async function revokeEveryLivePersonalTokenIn(
         .where((eb) => eb.or([eb('expires_at', 'is', null), eb('expires_at', '>', family.currentTime())]))
         .returning(['id', 'org_id', 'user_id'])
         .execute()
-    // One statement for every audit row: a tenant may hold thousands of live tokens, and a row each would be as many
-    // round trips (an HTTP call each on the RDS Data API) inside the transaction.
-    await recordAuditEventsIn(
-        db,
-        trx,
-        revoked.map((row) => ({
-            orgId: row.org_id,
-            actorUserId: by.actorUserId,
-            credential: by.credential ?? null,
-            action: 'personal-token.revoked',
-            subjectType: 'PersonalToken',
-            subjectId: row.id,
-            detail: { owner: row.user_id, reason },
-        })),
-    )
+    // A statement per AUDIT_ROWS_PER_INSERT audit rows: a tenant may hold thousands of live tokens, and a row each would
+    // be as many round trips (an HTTP call each on the RDS Data API) inside the transaction, while one statement for all
+    // of them would pass Postgres's bound on a statement's parameters.
+    for (let at = 0; at < revoked.length; at += AUDIT_ROWS_PER_INSERT) {
+        await recordAuditEventsIn(
+            db,
+            trx,
+            revoked.slice(at, at + AUDIT_ROWS_PER_INSERT).map((row) => ({
+                orgId: row.org_id,
+                actorUserId: by.actorUserId,
+                credential: by.credential ?? null,
+                action: 'personal-token.revoked',
+                subjectType: 'PersonalToken',
+                subjectId: row.id,
+                detail: { owner: row.user_id, reason },
+            })),
+        )
+    }
     return revoked.length
 }
 

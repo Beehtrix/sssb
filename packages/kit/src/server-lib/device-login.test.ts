@@ -157,6 +157,39 @@ describe('the device login, end to end', () => {
         expect(await errorOf(await poll(started.deviceCode))).toBe('invalid_grant')
     })
 
+    test('the token carries whether the approving session had passed a second factor (safeinsights/sssb#985)', async () => {
+        const marks: boolean[] = []
+        const plain = h.user!
+        const enrolled = { factors: ['authenticator' as const], backupCodes: false }
+        for (const user of [
+            plain,
+            // A check the provider counts that is no factor of theirs (an emailed code for a new device): no mark.
+            { ...plain, sessionSecondFactor: { ageMinutes: 1 } },
+            { ...plain, secondFactor: enrolled, sessionSecondFactor: { ageMinutes: 1 } },
+        ]) {
+            h.user = user
+            const started = await start()
+            const decided = await decide({
+                userCode: started.userCode,
+                approve: true,
+                label: 'sandbox',
+                expiresInDays: 30,
+                team: 'depot',
+            })
+            expect(decided.status).toBe(200)
+            await rewind(started.deviceCode)
+            const { row } = (await (await poll(started.deviceCode)).json()) as { row: { id: string } }
+            const stored = await fakeDb
+                .getDb()
+                .selectFrom('personal_tokens')
+                .select('second_factor')
+                .where('id', '=', row.id)
+                .executeTakeFirstOrThrow()
+            marks.push(stored.second_factor)
+        }
+        expect(marks).toEqual([false, false, true])
+    })
+
     test('polling within the interval is slow_down', async () => {
         const started = await start()
         expect(await errorOf(await poll(started.deviceCode))).toBe('authorization_pending')

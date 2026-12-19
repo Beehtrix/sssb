@@ -338,6 +338,11 @@ describe('a token at a route (requirePersonCaller with personalTokens)', () => {
             coverage.answer = () => Promise.reject(new Error('throttled'))
             clock.mockReturnValue(start + 14 * 60_000)
             expect((await requirePersonCaller(call(token), personalTokens)).actor.userId).toBe(who)
+            // A failed ask waits a minute before the next: the provider is not asked on every use while it fails.
+            const asked = coverage.asked.length
+            clock.mockReturnValue(start + 14 * 60_000 + 30_000)
+            expect((await requirePersonCaller(call(token), personalTokens)).actor.userId).toBe(who)
+            expect(coverage.asked).toHaveLength(asked)
             clock.mockReturnValue(start + 16 * 60_000)
             await expect(requirePersonCaller(call(token), personalTokens)).rejects.toBeInstanceOf(AuthRequiredError)
             expect((await tokens.listOwnPersonalTokens(harbor, who)).map((t) => t.revokedAt)).toEqual([null])

@@ -332,18 +332,26 @@ describe('the restore guard', () => {
         expect([...store.objects.keys()].sort()).toEqual(
             [restoreGuardObjectKey(harbor), restoreGuardObjectKey(lakeside)].sort(),
         )
-        // It takes at most two seconds, and never more than half of what is left of its window; each step here costs a
-        // second of the fake clock. Then the rest wait, in a new order each tick.
+        // It takes at most two seconds of its window, and never more than half of what is left; the first round of
+        // eight starts whatever the clock says. Each step here costs a second of the fake clock; with twelve tenants,
+        // the first round alone runs past the slice, and the other four wait, in a new order each tick.
+        for (let i = 0; i < 10; i++) {
+            await world.db
+                .insertInto('tenants')
+                .values({ slug: `extra-${i}-${n++}`, name: 'Extra' })
+                .execute()
+        }
         let now = 0
         const clock = () => now
         const stepping = { ...store.log, key: async () => ((now += 1_000), KEY) }
         expect(
-            await runPersonalTokenRestoreGuard(world.port, stepping, { maxItems: 1, deadline: 10_000, clock }),
-        ).toMatchObject({ tenants: 2, deferred: 0 })
+            await runPersonalTokenRestoreGuard(world.port, stepping, { maxItems: 1, deadline: 100_000, clock }),
+        ).toMatchObject({ tenants: 8, deferred: 4 })
         now = 0
         expect(
-            await runPersonalTokenRestoreGuard(world.port, stepping, { maxItems: 1, deadline: 2_000, clock }),
-        ).toMatchObject({ tenants: 1, deferred: 1 })
+            // Steps that cost nothing all fit in the slice.
+            await runPersonalTokenRestoreGuard(world.port, store.log, { maxItems: 1, deadline: 100_000, clock }),
+        ).toMatchObject({ tenants: 12, deferred: 0 })
         const firsts = new Set<string>()
         for (const draw of [0, 0.99]) {
             now = 0
@@ -361,19 +369,19 @@ describe('the restore guard', () => {
             }
             await runPersonalTokenRestoreGuard(world.port, watching, {
                 maxItems: 1,
-                deadline: 2_000,
+                deadline: 100_000,
                 clock,
                 random: () => draw,
             })
             firsts.add(order[0]!)
         }
         expect(firsts.size).toBe(2)
-        // Past its deadline it starts no tenant.
+        // Past its deadline, only the first round starts.
         expect(await runPersonalTokenRestoreGuard(world.port, store.log, { maxItems: 1, deadline: 0 })).toEqual({
-            tenants: 0,
+            tenants: 8,
             restored: 0,
             failed: 0,
-            deferred: 2,
+            deferred: 4,
         })
     })
 })

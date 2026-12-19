@@ -160,16 +160,23 @@ export async function runPersonalTokenRestoreGuard(
     const result: RestoreGuardResult = { tenants: 0, restored: 0, failed: 0, deferred: 0 }
     const tenants = shuffled(await allTenantIds(db), bound, (tenant) => tenant.id)
     let next = 0
+    const running = new Set<Promise<void>>()
     const worker = async (): Promise<void> => {
         while (next < tenants.length) {
-            if (!beforeDeadline(bound)) return
+            // The first round always starts, so work that ran long before the guard (an export's copy) cannot leave it
+            // nothing: at most RESTORE_GUARD_CONCURRENCY steps, run at once, past its deadline.
+            if (next >= RESTORE_GUARD_CONCURRENCY && !beforeDeadline(bound)) return
             const { id } = tenants[next++]!
             try {
                 const step = await guardTenantPersonalTokens(db, log, id)
                 result.tenants++
                 if (step.kind === 'restored') {
                     result.restored++
-                    bound = given
+                    if (bound !== given) {
+                        bound = given
+                        // Workers that stopped at the slice's end start again, under the whole window.
+                        while (running.size < RESTORE_GUARD_CONCURRENCY && next < tenants.length) launch()
+                    }
                 }
             } catch (error) {
                 result.failed++
@@ -179,7 +186,12 @@ export async function runPersonalTokenRestoreGuard(
             }
         }
     }
-    await Promise.all(Array.from({ length: Math.min(RESTORE_GUARD_CONCURRENCY, tenants.length) }, worker))
+    const launch = (): void => {
+        const run: Promise<void> = worker().finally(() => running.delete(run))
+        running.add(run)
+    }
+    for (let i = 0; i < Math.min(RESTORE_GUARD_CONCURRENCY, tenants.length); i++) launch()
+    while (running.size > 0) await Promise.all([...running])
     result.deferred = tenants.length - next
     return result
 }
