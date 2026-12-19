@@ -95,29 +95,45 @@ async function loadEmbeddedPostgres() {
     }
 }
 
-/** How many of the embedded server's last log lines a failed start reports. */
+/** How many of the embedded server's last log lines a failed start, or a server that exits mid-run, reports. */
 export const SERVER_LOG_TAIL = 200
 
 /**
  * The embedded server's log, kept quiet. embedded-postgres hands it to `console.log` by default, and a contract run
  * provokes thousands of server ERRORs on purpose (every denial a proof expects), each printed with its statement
  * under the test's name: thousands of lines for a handful of tests, which buried a real failure. A failing proof
- * already reports the client's error, so the log is kept only for a server that fails to start (its last `keep`
- * lines, in the error). `SSSB_CONTRACT_PG_LOG=1` echoes all of it, as before.
+ * reports the client's error, so the log is kept, its last `keep` lines, only for a server that fails to start or
+ * exits before the suite stops it. `SSSB_CONTRACT_PG_LOG=1` echoes all of it, as before.
  */
 export function embeddedServerLog(echo: boolean, keep = SERVER_LOG_TAIL) {
     const lines: string[] = []
+    // The log arrives in stream chunks, which may end inside a line: the unfinished part waits for the next one.
+    let partial = ''
+    const keepLine = (line: string) => {
+        if (line.trim() === '') return
+        lines.push(line)
+        if (lines.length > keep) lines.shift()
+    }
     return {
         onLog(message: string) {
             if (echo) console.log(message)
-            for (const line of message.split('\n')) {
-                if (line.trim() === '') continue
-                lines.push(line)
-                if (lines.length > keep) lines.shift()
-            }
+            const split = (partial + message).split('\n')
+            partial = split.pop() ?? ''
+            split.forEach(keepLine)
         },
-        tail: (): string => lines.join('\n'),
+        // The last `keep` whole lines, then a line still unfinished, if there is one.
+        tail: (): string => [...lines, ...(partial.trim() === '' ? [] : [partial])].join('\n'),
     }
+}
+
+/** The tail, or a note that there is none, for a message. */
+const logTail = (tail: string): string => (tail === '' ? 'it logged nothing' : `the last of its log:\n${tail}`)
+
+/** embedded-postgres keeps its server's child process in a field its types call private: read it, or nothing. */
+type ExitWatch = { once(event: 'exit', listener: (code: number | null, signal: string | null) => void): unknown }
+const serverProcess = (server: object): ExitWatch | undefined => {
+    const child = (server as { process?: unknown }).process
+    return typeof child === 'object' && child !== null && 'once' in child ? (child as ExitWatch) : undefined
 }
 
 export async function startContractServer(label: string, options: ContractServerOptions = {}): Promise<ContractServer> {
@@ -140,12 +156,28 @@ export async function startContractServer(label: string, options: ContractServer
             await server.initialise()
             await server.start()
         } catch (error) {
+            const cause = error instanceof Error ? error.message : String(error)
             throw new Error(
-                `the contract suite's embedded Postgres (port ${port}) did not start; the last of its log:\n${log.tail()}`,
+                `the contract suite's embedded Postgres (port ${port}) did not start (${cause}); ${logTail(log.tail())}`,
                 { cause: error },
             )
         }
-        embedded = server
+        // A server that dies mid-run (a crash, an OOM kill, a full disk) fails the proofs with client errors only, so
+        // its own reason is printed here, from the log it kept.
+        let stopping = false
+        serverProcess(server)?.once('exit', (code, signal) => {
+            if (stopping) return
+            console.error(
+                `the contract suite's embedded Postgres (port ${port}) exited before the suite stopped it ` +
+                    `(code ${String(code)}, signal ${String(signal)}); ${logTail(log.tail())}`,
+            )
+        })
+        embedded = {
+            async stop() {
+                stopping = true
+                await server.stop()
+            },
+        }
         serverUrl = `postgres://postgres:postgres@localhost:${port}/postgres`
     }
 
