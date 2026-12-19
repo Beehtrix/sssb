@@ -28,6 +28,7 @@ import type { PersonalDataRunDeps } from './personal-data'
 import type { ErasureReplayResult } from './personal-data-replay'
 import { runPersonalDataTick } from './personal-data-tick'
 import { type AuditRetentionResult, runAuditRetention } from './audit-retention'
+import type { RestoreGuardResult } from './personal-token-restore-guard'
 import { dispatchWebhook } from './webhook-dispatch'
 
 /**
@@ -132,6 +133,12 @@ export interface ScheduledTickResult {
      * deployment sets a period (`AUDIT_RETENTION_DAYS`) and the purge ran.
      */
     auditRetention?: AuditRetentionResult
+    /**
+     * What the personal API tokens' restore guard did in this tick (safeinsights/sssb#991,
+     * ./personal-token-restore-guard.ts): present only where storage keeps the erasure log, beside which it keeps its
+     * counter, and the guard ran.
+     */
+    tokenRestoreGuard?: RestoreGuardResult
 }
 
 /** The parts of a tick, in the order it runs them. */
@@ -445,6 +452,9 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
             erasures: drainBudget(budget.maxPersonalData, budget.personalDataWindowMs),
             replay: drainBudget(budget.maxErasureReplay, budget.erasureReplayWindowMs),
             exports: drainBudget(budget.maxPersonalDataExports, budget.personalDataExportsWindowMs),
+            // The tokens' restore guard, after the exports, in the audit purge's window (which counts from the tick's
+            // start and is not moved): it never takes the erasures' time.
+            tokenRestoreGuard: { maxItems: 1, deadline: startedAt + budget.auditRetentionWindowMs, clock, ...random },
         },
     )
     // Last, on whatever time the rest left: the audit purge, where the deployment keeps its trail for a period
@@ -470,6 +480,7 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
         personalDataShiftMs: shift,
         wakeMs,
         ...(auditRetention && { auditRetention }),
+        ...(personal.tokenRestoreGuard && { tokenRestoreGuard: personal.tokenRestoreGuard }),
     }
 
     // A drain that stopped on its window having started nothing, after a wake that waited for the database.

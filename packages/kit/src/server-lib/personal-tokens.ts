@@ -99,6 +99,8 @@ const uncoveredUntil = new Map<string, number>()
  */
 const UNCOVERED_STALE_MS = 15 * 60 * 1_000
 const FAILED_ASK_BACKOFF_MS = 60 * 1_000
+/** Whether the missing coverage read has been said once, in this process. */
+let warnedNoAccountCheck = false
 /** `<tenant id> <user id>` → when the provider last said a factor is not required of them. */
 const uncoveredAt = new Map<string, number>()
 
@@ -107,7 +109,16 @@ const uncoveredAt = new Map<string, number>()
  * asked of the auth port and remembered for {@link UNCOVERED_RECHECK_MS} when it does not. Throws what the port throws.
  */
 async function secondFactorNowRequired(tenantId: string, userId: string): Promise<boolean> {
-    if (!auth.secondFactorCoversAccount) return false
+    if (!auth.secondFactorCoversAccount) {
+        if (!warnedNoAccountCheck) {
+            warnedNoAccountCheck = true
+            console.warn(
+                'SSSB personal tokens: the auth port has no secondFactorCoversAccount, so a token minted without a second ' +
+                    'factor is never revoked when one becomes required (safeinsights/sssb#985)',
+            )
+        }
+        return false
+    }
     const key = `${tenantId} ${userId}`
     const now = Date.now()
     if ((uncoveredUntil.get(key) ?? 0) > now) return false

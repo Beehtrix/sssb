@@ -1,7 +1,7 @@
 import type { Transaction } from 'kysely'
 import type { Credential } from '../core/abilities'
 import type { DbPort } from '../ports/db'
-import { recordAuditEventIn } from './audit'
+import { recordAuditEventIn, recordAuditEventsIn } from './audit'
 import { family } from './family'
 import type { DB } from './schema'
 
@@ -522,7 +522,21 @@ export async function revokeEveryLivePersonalTokenIn(
         .where((eb) => eb.or([eb('expires_at', 'is', null), eb('expires_at', '>', family.currentTime())]))
         .returning(['id', 'org_id', 'user_id'])
         .execute()
-    for (const row of revoked) await recordRevocation(db, trx, row, reason, by, row.user_id)
+    // One statement for every audit row: a tenant may hold thousands of live tokens, and a row each would be as many
+    // round trips (an HTTP call each on the RDS Data API) inside the transaction.
+    await recordAuditEventsIn(
+        db,
+        trx,
+        revoked.map((row) => ({
+            orgId: row.org_id,
+            actorUserId: by.actorUserId,
+            credential: by.credential ?? null,
+            action: 'personal-token.revoked',
+            subjectType: 'PersonalToken',
+            subjectId: row.id,
+            detail: { owner: row.user_id, reason },
+        })),
+    )
     return revoked.length
 }
 

@@ -130,18 +130,23 @@ export interface RestoreGuardResult {
 }
 
 /**
- * The most of a tick the guard takes, and never more than half of what is left of its window: the rest goes to the
- * erasures behind it. Once it detects a restore it takes the whole window, since every tenant was restored.
+ * The most of a tick the guard takes, and never more than half of what is left of the window it is given: the rest
+ * goes to the audit purge behind it. Once it detects a restore it takes the whole window, since a restore is the whole
+ * database's and every tenant has tokens to revoke.
  */
 const RESTORE_GUARD_SLICE_MS = 2_000
 
+/** How many tenants' steps run at once: each is mostly a storage read and a short transaction, waited on. */
+const RESTORE_GUARD_CONCURRENCY = 8
+
 /**
- * The guard over every tenant, for the scheduled tick (./personal-data-tick.ts), where storage keeps the erasure log.
- * Each tenant's step is one storage read, one short transaction and, when something moved, one write (two reads then).
- * It takes at most {@link RESTORE_GUARD_SLICE_MS} of the window it is given, so the erasures that share it keep the
- * rest, and steps the tenants in a new random order each tick (`shuffled`), so a deployment with more tenants than one
- * slice reaches each of them in turn. The deadline is checked before each tenant; past it, the rest are
- * `deferred`. A tenant's failure is a warning, and the others go on.
+ * The guard over every tenant, for the scheduled tick (./scheduled-tick.ts), which runs it after the personal-data work
+ * in the audit purge's window, where storage keeps the erasure log. Each tenant's step is one storage read, one short
+ * transaction and, when something moved, a second read and a write. It takes at most {@link RESTORE_GUARD_SLICE_MS} of
+ * the window it is given, runs {@link RESTORE_GUARD_CONCURRENCY} tenants' steps at once, and takes the tenants in a new
+ * random order each tick (`shuffled`), so a deployment with more tenants than one slice steps reaches each in turn. The
+ * deadline is checked before each tenant's step starts; past it, the rest are `deferred`. A tenant's failure is a
+ * warning, and the others go on.
  */
 export async function runPersonalTokenRestoreGuard(
     db: DbPort,
@@ -154,25 +159,27 @@ export async function runPersonalTokenRestoreGuard(
     let bound: DrainBudget = { ...given, deadline: Math.min(given.deadline, start + share) }
     const result: RestoreGuardResult = { tenants: 0, restored: 0, failed: 0, deferred: 0 }
     const tenants = shuffled(await allTenantIds(db), bound, (tenant) => tenant.id)
-    for (const [index, { id }] of tenants.entries()) {
-        if (!beforeDeadline(bound)) {
-            result.deferred = tenants.length - index
-            break
-        }
-        try {
-            const step = await guardTenantPersonalTokens(db, log, id)
-            result.tenants++
-            if (step.kind === 'restored') {
-                result.restored++
-                // A restore is the whole database's: every tenant has tokens to revoke, so the slice is lifted.
-                bound = given
+    let next = 0
+    const worker = async (): Promise<void> => {
+        while (next < tenants.length) {
+            if (!beforeDeadline(bound)) return
+            const { id } = tenants[next++]!
+            try {
+                const step = await guardTenantPersonalTokens(db, log, id)
+                result.tenants++
+                if (step.kind === 'restored') {
+                    result.restored++
+                    bound = given
+                }
+            } catch (error) {
+                result.failed++
+                console.warn(
+                    `SSSB personal tokens: the restore guard's step failed in tenant ${id}: ${error instanceof Error ? error.message : String(error)}`,
+                )
             }
-        } catch (error) {
-            result.failed++
-            console.warn(
-                `SSSB personal tokens: the restore guard's step failed in tenant ${id}: ${error instanceof Error ? error.message : String(error)}`,
-            )
         }
     }
+    await Promise.all(Array.from({ length: Math.min(RESTORE_GUARD_CONCURRENCY, tenants.length) }, worker))
+    result.deferred = tenants.length - next
     return result
 }

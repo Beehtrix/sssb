@@ -77,11 +77,17 @@ export async function down(db: Kysely<unknown>): Promise<void> {
     // 0039's list has neither new reason: such tokens read `standing` (they stopped for a reason of SSSB's), with the
     // trigger that keeps a revoked token as it is set aside for that one statement.
     await sql`ALTER TABLE public.personal_tokens DROP CONSTRAINT personal_tokens_revoked_check`.execute(db)
+    // The policy is lifted for that statement too: a migrating role that is neither a superuser nor BYPASSRLS would
+    // otherwise see no rows (no tenant is set), change none, and the CHECK below would refuse them.
     await sql`ALTER TABLE public.personal_tokens DISABLE TRIGGER personal_tokens_stay_revoked`.execute(db)
+    await sql`ALTER TABLE public.personal_tokens NO FORCE ROW LEVEL SECURITY`.execute(db)
+    await sql`ALTER TABLE public.personal_tokens DISABLE ROW LEVEL SECURITY`.execute(db)
     await sql`
         UPDATE public.personal_tokens SET revoked_reason = 'standing'
         WHERE revoked_reason IN ('restore', 'second-factor')
     `.execute(db)
+    await sql`ALTER TABLE public.personal_tokens ENABLE ROW LEVEL SECURITY`.execute(db)
+    await sql`ALTER TABLE public.personal_tokens FORCE ROW LEVEL SECURITY`.execute(db)
     await sql`ALTER TABLE public.personal_tokens ENABLE TRIGGER personal_tokens_stay_revoked`.execute(db)
     await sql
         .raw(
