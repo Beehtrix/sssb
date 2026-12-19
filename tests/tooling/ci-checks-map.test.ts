@@ -16,7 +16,11 @@ const ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const read = (file: string) => readFileSync(path.join(ROOT, file), 'utf8')
 
 /** The workflows a pull request is judged on, each a section of the map. */
-const WORKFLOWS = ['.github/workflows/app-checks.yml', '.github/workflows/checks.yml'] as const
+const WORKFLOWS = [
+    '.github/workflows/app-checks.yml',
+    '.github/workflows/checks.yml',
+    '.github/workflows/changeset.yml',
+] as const
 
 /** The other workflow files, each with why it is not mapped. */
 const NOT_MAPPED: Record<string, string> = {

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The "changeset required" gate (checks.yml, job `changeset-required`; .changeset/README.md says what a changeset is).
+# The "changeset required" gate (changeset.yml, job `changeset-required`; .changeset/README.md says what a changeset is).
 #
 # A PR that changes what SSSB hands an adopter must add a changeset: a markdown file in .changeset/. A file holding
 # only `---` and `---` is the explicit "no adopter-visible effect" answer. Changesets' own `changeset status` cannot

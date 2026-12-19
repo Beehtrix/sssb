@@ -34,6 +34,8 @@ const read = (file: string) => parse(readFileSync(path.join(ROOT, '.github/workf
 
 const reusable = read('app-checks.yml')
 const checks = read('checks.yml')
+/** The changeset gate, a workflow of its own that only pull requests start. */
+const changeset = read('changeset.yml')
 
 /** The reusable workflow's jobs with a docs-only fast path, and the step each runs instead of its work. */
 const FAST = ['contract', 'e2e', 'demo-static', 'synth']
@@ -792,6 +794,7 @@ describe('the check names the rulesets require', () => {
         }
         expect(generic.sort()).toEqual([...PER_APP].sort())
         names.push(...REHEARSAL_UNIT)
+        names.push(...Object.entries(changeset.jobs).map(([id, job]) => job.name ?? id))
         const expected = [
             ...FIXED,
             ...ADVISORY,
@@ -821,6 +824,13 @@ describe('the check names the rulesets require', () => {
             const names = Object.entries(workflow.jobs).map(([id, job]) => job.name ?? id)
             expect(names, file).not.toContain('changeset-required')
         }
+        // Where it does live: one job, unconditional, in a workflow that pull requests alone start.
+        expect(changeset.on).toEqual({ pull_request: null })
+        expect(Object.keys(changeset.jobs)).toEqual(['changeset-required'])
+        expect(changeset.jobs['changeset-required']).not.toHaveProperty('if')
+        expect(changeset.jobs['changeset-required']?.steps?.at(-1)?.run).toBe(
+            'bash .github/scripts/require-changeset.sh',
+        )
     })
 
     // In SSSB's own tree the per-app names are pinned literally too: the rulesets require them by name, and a renamed
