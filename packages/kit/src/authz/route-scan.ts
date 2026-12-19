@@ -1434,8 +1434,8 @@ class RootScanner {
      * The key (`kitCalleeKey`) of the kit's function `callee` calls, or undefined where it calls none: its head must be
      * a value import (named, default, or a namespace import whose first member is the export) whose module lands, by the
      * rule `sameModule` applies, on a file of `@sssb/kit`'s package directory as the app resolves it (`kitFileOf`, so not
-     * the app's own code unless `insideKit`), outside any `node_modules` in it. A relative specifier (the kit's own
-     * source, `./cli-login`) lands by its own path (`lexicalFile`); a bare one only when it names `@sssb/kit` and
+     * the app's own code unless `insideKit`), outside any `node_modules` in it. A relative specifier counts only written
+     * in a file of that directory (the kit's own source, `./cli-login`), and lands by its own path (`lexicalFile`); a bare one only when it names `@sssb/kit` and
      * resolves through its `exports` map to the file it lands on from the app (`importedFile`), so an unpublished module
      * is reached only from inside the kit. The name is the one the file exports, whatever the local alias; a barrel that
      * re-exports it is the barrel (safeinsights/sssb#1001).
@@ -1455,16 +1455,20 @@ class RootScanner {
         if (name === undefined) return undefined
         const root = this.kitFileOf('@sssb/kit/package.json')
         if (root === undefined) return undefined
+        const kitDir = path.dirname(root)
         let file: string | undefined
-        if (RELATIVE_SPECIFIER.test(imported.module)) file = lexicalFile(src.fileName, imported.module)
-        else if (packageNameOf(imported.module) === '@sssb/kit') {
+        // A relative specifier counts only from the kit's own source: an app's relative path into the kit's files
+        // (through its node_modules) would reach a module the kit does not publish without being the kit's handler.
+        if (RELATIVE_SPECIFIER.test(imported.module)) {
+            const importer = canonicalPath(src.fileName) ?? src.fileName
+            file = isWithin(importer, kitDir) ? lexicalFile(src.fileName, imported.module) : undefined
+        } else if (packageNameOf(imported.module) === '@sssb/kit') {
             const target = this.kitFileOf(imported.module)
             file =
                 target !== undefined && this.importedFile(src.fileName, imported.module, target) === target
                     ? target
                     : undefined
         }
-        const kitDir = path.dirname(root)
         if (file === undefined || !isWithin(file, kitDir)) return undefined
         const rel = path.relative(kitDir, file).split(path.sep)
         if (rel.includes('node_modules')) return undefined

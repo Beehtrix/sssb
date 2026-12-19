@@ -6817,6 +6817,15 @@ describe("a framework calls gate is the kit's function, by the file its import l
         expect(verdictAt('cli-login/token/route.ts', { 'route.ts': route })).toMatch(GATE_FAILS)
     })
 
+    it("fails an app's relative path into the kit's unpublished module: only the kit's own source reaches it", () => {
+        // The case sits at SCRATCH/case-N, the scratch kit at SCRATCH/node_modules/@sssb/kit.
+        const route = guarded(
+            "import { redeemCliLoginCode } from '../node_modules/@sssb/kit/src/server-lib/cli-login'\n",
+            "await redeemCliLoginCode({ code: 'fixture-code' })",
+        )
+        expect(verdictAt('cli-login/token/route.ts', { 'route.ts': route })).toMatch(GATE_FAILS)
+    })
+
     it("fails the kit's own port through a barrel of the app's, which is the barrel", () => {
         const files = {
             'ports.ts': "export { auth } from '@sssb/kit/adapters/index'\n",
