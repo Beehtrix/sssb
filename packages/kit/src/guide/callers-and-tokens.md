@@ -37,10 +37,10 @@ Read this before accepting a personal API token, a service key, a machine upload
   (OAuth's device authorization grant): the CLI asks for a device code and a short user code, shows the person the
   page's address and the code, and polls; the person opens the page anywhere, types the code, and approves from their
   session. Mount the kit's four handlers, one line each, from `@sssb/kit/server-lib/device-login-handlers`, under
-  `src/app/api/cli-login/device/`: `route.ts` re-exports `startDeviceLoginPOST` and `token/route.ts`
+  `src/app/api/`: `cli-login/device/route.ts` re-exports `startDeviceLoginPOST` and `cli-login/device/token/route.ts`
   `deviceLoginTokenPOST` (the CLI's two, which act as nobody and pass the authorization check only by SSSB's exemptions
-  for those paths, so mount them there), `lookup/route.ts` `deviceLoginLookupPOST` and `decide/route.ts`
-  `deviceLoginDecidePOST`, each as POST. Render `DeviceApproval` (`@sssb/kit/components/cli-login/device-approval`) from a
+  for those paths, so mount them there), `cli-login/device/lookup/route.ts` `deviceLoginLookupPOST` and
+  `cli-login/device/decide/route.ts` `deviceLoginDecidePOST`, each as POST. Render `DeviceApproval` (`@sssb/kit/components/cli-login/device-approval`) from a
   page at `device/` under your locale segment, with the session's team and lookup and decide calls (the decision made
   through the step-up hook), outside a layout that drops the page's address on sign-in, and framed by no other origin.
   The page must never read a code from its address: the person types it, so a link someone sends cannot pre-fill it.
