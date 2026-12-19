@@ -34,7 +34,7 @@ interface DemoDriverDeps {
     log: ActorLog
     /** What the world emits once a job this driver completed is completed, as the server route this driver stands
      *  in for does: the service actor's, the job.status_changed webhook; the builder's, the webhook and the admin
-     *  notification. */
+     *  notification. The hop into running emits through `onRunning`, below. */
     onCompleted: (job: DemoJob) => void
     /** What the world emits as a job this driver moves to `running` gets there: the job.status_changed webhook the
      *  server's recordJobStatus emits for that hop too. */

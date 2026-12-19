@@ -8,7 +8,7 @@ import { erasureOf } from './personal-data-twin'
 
 /**
  * The static demo's erasure (`erasureOf`, ./personal-data-twin.ts, run by the world's `runDuePersonalData`) stands in
- * for `sssb_erase_person`, the database function every migration since 0021 has redefined. Each of the function's
+ * for `sssb_erase_person`, the database function migration 0023 defined and later ones redefine. Each of the function's
  * steps, a DELETE or an UPDATE of one table, read from the function as the framework's migrations leave it, is named
  * here: what the twin does for it, or why the demo has nothing to do. A step a later migration adds fails this file
  * until the twin takes it or it is named as not in the demo.

@@ -4,7 +4,7 @@
  * `fetch` refuses, whose host is not `localhost` (or a name under it) nor an IP literal a delivery may not reach. What
  * only DNS can tell, a name that resolves to such an address or to nothing, is the server's alone
  * (`../server-lib/webhook-target.ts`, `checkWebhookTarget` in `../server-lib/webhook-dispatch.ts`): the demo, which has
- * no resolver, accepts any other name, as a simulated server does.
+ * no resolver, accepts any other name, as the server does in simulated mode.
  *
  * The networks refused are those `../server-lib/webhook-target.ts` documents: loopback, private and shared networks,
  * link-local (the cloud metadata service's 169.254.169.254 among them), unique-local IPv6, unspecified, multicast,

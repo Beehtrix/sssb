@@ -36,7 +36,7 @@ const NOT_IN_THE_DEMO: Partial<Record<FrameworkAuditAction, string>> = {
     'personal-data.erasure-stuck': "the demo's erasure runs in one step, which cannot fail",
     'personal-data.export-cancelled': 'the demo makes a copy at once, so none is ever open to cancel',
     'personal-data.export-expired':
-        "the demo's copy reads as expired past its 7 days, with no drain to delete it and record that",
+        'the demo expires a copy without recording it: an earlier one when a newer is made, one past its 7 days as it is read',
 }
 
 /** The demo's own source (not its tests), as one text: where each verb it writes is named. */
