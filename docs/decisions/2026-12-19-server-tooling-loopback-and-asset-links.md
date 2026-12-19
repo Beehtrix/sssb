@@ -46,3 +46,34 @@ Two findings of the whole-branch review of the int-p2-wave2 branch, fixed togeth
   first name and the final file's are tested), a hard link, a directory named `.env` (a Python virtual environment, say), and a secret under another name, `.env-production` and `.env~` included. A link from
   `public/` to another secret-bearing part of the app (`.git`, `.next/standalone`, a key file) is published too, since
   the boundary is the app's directory; safeinsights/sssb#1031 files the follow-up.
+- **A link into the repository, the build output or a credential file is refused too** (safeinsights/sssb#1031,
+  `fix/package-server-secret-links`). The boundary stays the app's directory (above), so a denylist covers what in the
+  app must not be served. **Judged on what a link finally stands for** (the native real path, so a chain is followed),
+  and on everything reached through a linked directory, never on what was put in `public/` itself: a file placed there
+  is the adopter's own act, and a public certificate named `site.pem` is theirs to publish; a link is where the
+  adopter's eye is not. A `public` or `.next/static` that is itself a link is the adopter's own directory under another
+  path: its contents count as placed, and only where it leads, and any link inside it, are judged. Two rules, both on
+  the target:
+    - **By path, relative to the app:** anything under `.next` except `.next/static` (the standalone tree, the server's
+      chunks with server-side values in them, the cache), judged where `.next` really is, so a `.next` that is a link
+      into the app is no way round it; and any directory, at any depth and in any letter case, named `.git`, `.ssh`,
+      `.aws`, `.azure`, `.gnupg`, `.kube`, `.docker`, `.terraform`, `.secrets`, `secrets`, `cdk.out` (CDK's output
+      directory, where it stages what it deploys) or `.data` (SSSB's local world).
+    - **By name, of the file it stands for, in any letter case:** `.npmrc`, `.yarnrc`, `.yarnrc.yml`, `.netrc`,
+      `.pypirc`, `.git-credentials`, `.pgpass`, `.htpasswd`, `.dockercfg`, `.envrc`, `.sentryclirc`, `.terraformrc`,
+      `.dev.vars`; `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519` and their `_sk` and suffixed forms, but not `*.pub`;
+      `*.pem`, `*.key`, `*.p8`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `*.ppk`, `*.kdbx`; `credentials` and
+      `credentials.json`; `service-account*.json` and `application_default_credentials.json`; `secret.*` and
+      `secrets.*` (`json`, `yml`, `yaml`, `toml`, `txt`); `*.tfstate`, `*.tfvars` and their `.backup`. A public
+      certificate that is a link is copied into `public/` under its own name instead; the message says so.
+      Refused, as the rest are, whole and before `out` is emptied. Every directory name, every alternative of every
+      pattern and each of these structural rules was removed in turn and a test failed. **Accepted gaps, explicit:** a link
+      to `node_modules` is allowed (a package's assets are a legitimate thing to publish; its `.cache` is published with
+      it); a link to source directories (`src`) is allowed, since source is not a credential, though it is not for the
+      bucket either; a credential under any other name, a hard link, and a file or directory put in `public/` itself are
+      not seen; the lists are the likely names, not all of them. A link from `public/` to an alias of something already
+      inside `public/` is judged too, so `latest.pem -> certs/v2.pem` is refused though `certs/v2.pem` is published.
+      **Not a defence against** a file swapped for a link while the command runs. Whether this denylist should instead be
+      an allowlist (a link may stand only for something under `public/`, `.next/static` or a directory the app names) is
+      open: it would close source, `node_modules` and the unlisted names at the cost of a setting, and it reverses the
+      rule above that any link inside the app is copied; filed as safeinsights/sssb#1041.
