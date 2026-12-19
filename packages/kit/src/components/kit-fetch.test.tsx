@@ -560,6 +560,27 @@ describe('an offline read, a slow read and the abort listeners (#1014)', () => {
         expect(fetchMock).toHaveBeenCalledTimes(6)
     })
 
+    test('a cut between network failures starts their count again too', async () => {
+        vi.useFakeTimers()
+        vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
+        const outcomes = ['fail', 'fail', 'hang', 'fail', 'fail', 'answer']
+        const fetchMock = vi.fn(
+            (_input: string, init?: RequestInit) =>
+                new Promise<Response>((resolve, reject) => {
+                    const next = outcomes.shift()
+                    if (next === 'fail') return reject(new TypeError('Failed to fetch'))
+                    if (next === 'answer') return resolve(json(200, { ok: true }))
+                    init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason as Error), { once: true })
+                }),
+        )
+        vi.stubGlobal('fetch', fetchMock)
+        const timerSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+        const done = kitFetch('/api/items', undefined, { ...options, sleep: timerSleep, attemptTimeoutMs: 5_000 })
+        await act(async () => vi.advanceTimersByTimeAsync(40_000))
+        expect((await done).status).toBe(200)
+        expect(fetchMock).toHaveBeenCalledTimes(6)
+    })
+
     test('a cut attempt is asked again with twice the time, so a slow read the server answers is cut only once', async () => {
         vi.useFakeTimers()
         const signals: AbortSignal[] = []
