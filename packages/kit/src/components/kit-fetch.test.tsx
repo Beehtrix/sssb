@@ -236,6 +236,21 @@ describe('a gateway error, a timeout or a dropped connection (#989)', () => {
         },
     )
 
+    // A write sent once has no attempt to cut, so the option is unused there and nothing to refuse.
+    test.each([Number.NaN, 0])(
+        'sends a write that is not repeatable whatever attemptTimeoutMs says (%s)',
+        async (attemptTimeoutMs) => {
+            const fetchMock = answering(json(200, {}))
+            const response = await kitFetch(
+                '/api/items',
+                { method: 'POST', body: '{}' },
+                { ...options, attemptTimeoutMs },
+            )
+            expect(response.status).toBe(200)
+            expect(fetchMock).toHaveBeenCalledTimes(1)
+        },
+    )
+
     test('by default an attempt is cut only past the 30 s a server function may run', async () => {
         vi.useFakeTimers()
         const { signals } = hanging()

@@ -66,3 +66,28 @@ seen red on the code before it.
   falling back to the default: a caller's mistake should be seen where it is made.
 - **Changesets.** Each fix has its own, all Kind none, so the wave's existing ones, which the notes branch edits, are
   left alone.
+- **The branch's Fable look (fixed on the same branch, each seen red first):**
+    - **F1, one /64 could lock its /48 out.** Counting the /48 first, refused or not, let one /64 sending past 120 starts
+      a minute use the /48's whole budget (reproduced: its neighbour got 429). Now one transaction
+      (`hitDeviceLoginRateWithin`, `db/device-logins.ts`) READS the /48's window first and refuses, writing nothing,
+      when it is full; then counts the /64 and refuses past its 30 without touching the /48; then counts the /48 only
+      for a start the /64 let through. One /64 uses at most its own 30 of the /48's 120, and a full /48 still writes no
+      new /64 row. Hits at the same instant can pass the /48's read by a few, which leaves the bound "about 120". A proof
+      on both drivers (`device-logins-proofs.ts`) pins the counts.
+    - **F3, the userinfo cut over-cut.** It ran from `//` to the last `@` before the next `/`, so
+      `https://app.example?email=ann@gmail.com` became `https://gmail.com`, and `webpack://@acme/…` lost its `@`. It now
+      looks only in the authority, `//` to the first `/`, `?` or `#`, takes the last `@` there, and needs a non-empty
+      user name. So a password holding a raw `?` or `#` is cut only up to it, as one holding a raw `/` was: those are
+      percent-encoded in any valid URL, and nothing can tell where such an authority ends without also taking a query's
+      `@` for a host's. `https://example.com,me@x.com` still loses its host: a `,` is a valid userinfo character.
+    - **F2, part.** A word whose part before its first `/`, `?` or `#` holds a `:` before its last `@` loses everything
+      from the user name's start to that `@`: a scheme-less connection string (`user:pass@proxy:8080`,
+      `app:pass@tcp(db:3306)/app`) and `https:u:p@host`. An address has no `:` before its `@`, and `mailto:` is excepted;
+      a word like `user:ann@x.test` loses text, never a secret. `https:/u:p@host` (one slash) and a password with
+      whitespace are still kept; a URL key's object key is still on the file-for-later list. Timed on 1 MB crafted
+      inputs: at most 17 ms for one word, 55 ms for 175,000 short words.
+    - **F4**: the lint rule follows each `const` once (a visited set), so `const p = a ? canReadAuditList(u) : p` is
+      reported instead of overflowing the stack.
+    - **F8**: `kitFetch`'s `RangeError` is thrown only for a call the attempt timeout applies to (a read or a repeatable
+      write); a write sent once is sent whatever the option says.
+    - F5 (the tour verdict's timing against `walkTour`'s own timeout), F6 and F7 are left for issues.

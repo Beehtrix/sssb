@@ -76,7 +76,8 @@ export interface KitFetchOptions {
     readonly repeatable?: boolean | undefined
     /**
      * The longest the first attempt of a read may take before it is aborted and asked again (32 s); each attempt after a
-     * cut may take twice as long as the one before, within the cap. Above 0: NaN, zero or less is a RangeError.
+     * cut may take twice as long as the one before, within the cap. Above 0: NaN, zero or less is a RangeError, for a
+     * call it applies to (a read, or a repeatable write).
      */
     readonly attemptTimeoutMs?: number | undefined
     /** Overrides, for tests: the most to wait in all, when the notice shows, how to wait, and how to leave the page. */
@@ -273,8 +274,9 @@ export async function kitFetch(
     // before it is refused), and the sleeps too, for a clock a test does not move.
     const deadline = now() + maxWaitMs
     const attemptTimeoutMs = options.attemptTimeoutMs ?? KIT_FETCH_ATTEMPT_TIMEOUT_MS
-    // NaN, zero or a negative number would be a timer of no time (`Math.max` of NaN is NaN), cutting every attempt.
-    if (!(attemptTimeoutMs > 0)) {
+    // NaN, zero or a negative number would be a timer of no time (`Math.max` of NaN is NaN), cutting every attempt. Only
+    // where there are attempts to cut: a write sent once never uses it.
+    if (repeatable && !(attemptTimeoutMs > 0)) {
         throw new RangeError(
             `kitFetch: attemptTimeoutMs must be a number of milliseconds above 0 (got ${attemptTimeoutMs})`,
         )
