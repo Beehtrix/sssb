@@ -522,7 +522,9 @@ describe('deleting an account', () => {
             orgSlug: 'depot',
             acceptPageUrl: 'http://localhost:3000/en/accept-invite',
         })
-        const { id } = await acceptInvite(invite.id, { name: 'Newcomer' })
+        const accepted = await acceptInvite(invite.id, { name: 'Newcomer' })
+        if (accepted.status !== 'complete') throw new Error(`not accepted: ${accepted.status}`)
+        const { id } = accepted
         mkdirSync(dataDir('auth'), { recursive: true })
         const file = `${dataDir('auth')}/second-factor.json`
         const store = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>) : {}
@@ -743,7 +745,7 @@ describe('team management (safeinsights/sssb#123)', () => {
             acceptPageUrl: 'http://localhost:3000/en/accept-invite',
         })
         const accepted = await acceptInvite(invite.id, { name: 'Someone Else' })
-        expect(accepted.id).toBe('fixture-crew')
+        expect(accepted).toMatchObject({ status: 'complete', id: 'fixture-crew', tenantSlug: 'harbor' })
         // Never a second account of one address.
         expect(listAllPeople().filter((p) => p.email === 'cy.rigger@example.test')).toHaveLength(1)
         expect((await fakeAuth.getMember('annex', 'fixture-crew'))?.role).toBe('guest')
@@ -757,7 +759,10 @@ describe('team management (safeinsights/sssb#123)', () => {
             orgSlug: 'annex',
             acceptPageUrl: 'http://localhost:3000/en/accept-invite',
         })
-        expect((await acceptInvite(again.id, { name: 'Cy Rigger' })).id).toBe('fixture-crew')
+        expect(await acceptInvite(again.id, { name: 'Cy Rigger' })).toMatchObject({
+            status: 'complete',
+            id: 'fixture-crew',
+        })
         expect((await fakeAuth.getMember('annex', 'fixture-crew'))?.role).toBe('member')
     })
 })
@@ -781,5 +786,108 @@ describe('the session a sign-in starts (safeinsights/sssb#959)', () => {
         const second = (await fakeAuth.getCurrentUser())?.session
         expect(second?.id).toMatch(/^sess_sim_/)
         expect(second?.id).not.toBe(first?.id)
+    })
+})
+
+describe('acceptInvite — an existing account is a sign-in as it (safeinsights/sssb#194)', () => {
+    const T = Date.now()
+    const invited = async (email: string, orgSlug = 'steward') => {
+        const { fakeAuth } = await import('./auth')
+        return fakeAuth.createInvite({
+            email,
+            role: 'member',
+            orgSlug,
+            acceptPageUrl: 'http://localhost:3000/en/accept-invite',
+        })
+    }
+    const pending = async (id: string) => (await import('./auth')).findInvite(id) !== undefined
+
+    async function enrol(personId: string): Promise<{ secret: string; backupCodes: string[] }> {
+        const { rmSync } = await import('node:fs')
+        const { dataDir } = await import('./data-dir')
+        rmSync(`${dataDir('auth')}/second-factor.json`, { force: true })
+        const { startAuthenticator, confirmAuthenticator } = await import('./second-factor-store')
+        const { totpCode } = await import('../../core/totp')
+        const started = await startAuthenticator(personId, `${personId}@example.test`)
+        if (started.status !== 'done') throw new Error('start refused')
+        const confirmed = await confirmAuthenticator(personId, totpCode(started.value.secret, T))
+        if (confirmed.status !== 'done') throw new Error('confirm refused')
+        return { secret: started.value.secret, backupCodes: confirmed.value.backupCodes }
+    }
+
+    test('asks an account with a second factor for a code, and changes nothing without one', async () => {
+        const { secret } = await enrol('fixture-hand')
+        const { acceptInvite, fakeAuth } = await import('./auth')
+        const { totpCode } = await import('../../core/totp')
+        const invite = await invited('bo.deckhand@example.test')
+        cookieStore.clear()
+
+        expect(await acceptInvite(invite.id, { name: 'Bo' })).toEqual({
+            status: 'needs-second-factor',
+            factors: ['authenticator', 'backup'],
+        })
+        expect(cookieStore.size).toBe(0)
+        expect(await pending(invite.id)).toBe(true)
+        expect(await fakeAuth.getMember('steward', 'fixture-hand')).toBeNull()
+
+        expect(await acceptInvite(invite.id, { name: 'Bo' }, { code: '000000' })).toEqual({
+            status: 'refused',
+            reason: 'invalid-code',
+        })
+        expect(cookieStore.size).toBe(0)
+        expect(await pending(invite.id)).toBe(true)
+
+        expect(await acceptInvite(invite.id, { name: 'Bo' }, { code: totpCode(secret, T + 30_000) })).toEqual({
+            status: 'complete',
+            id: 'fixture-hand',
+            tenantSlug: 'harbor',
+        })
+        expect(await pending(invite.id)).toBe(false)
+        expect((await fakeAuth.getMember('steward', 'fixture-hand'))?.role).toBe('member')
+        const user = await fakeAuth.getCurrentUser()
+        expect(user).toMatchObject({ id: 'fixture-hand', orgSlug: 'steward' })
+        // The session passed the factor it was asked for, as `devSignIn`'s does.
+        expect(user?.sessionSecondFactor).toBeDefined()
+    })
+
+    test('takes a backup code too, once', async () => {
+        const { backupCodes } = await enrol('fixture-lead')
+        const { acceptInvite } = await import('./auth')
+        const first = await invited('ada.keeper@example.test')
+        expect(await acceptInvite(first.id, { name: 'Ada' }, { code: backupCodes[0]!, kind: 'backup' })).toMatchObject({
+            status: 'complete',
+            id: 'fixture-lead',
+        })
+        await (
+            await import('./auth')
+        ).fakeAuth.removeMember({
+            orgSlug: 'steward',
+            userId: 'fixture-lead',
+            actorUserId: 'fixture-steward',
+        })
+        const second = await invited('ada.keeper@example.test')
+        expect(await acceptInvite(second.id, { name: 'Ada' }, { code: backupCodes[0]!, kind: 'backup' })).toEqual({
+            status: 'refused',
+            reason: 'invalid-code',
+        })
+        expect(await pending(second.id)).toBe(true)
+    })
+
+    test('an account of another tenant gains the membership and keeps its own tenant: never a second account', async () => {
+        const { rmSync } = await import('node:fs')
+        const { dataDir } = await import('./data-dir')
+        rmSync(`${dataDir('auth')}/second-factor.json`, { force: true })
+        const { acceptInvite, fakeIdentitySource, listAllPeople } = await import('./auth')
+        // `fixture-limited` is lakeside's; `depot` is harbor's.
+        const invite = await invited('Eli.Landsman@example.test', 'depot')
+        expect(await acceptInvite(invite.id, { name: 'Eli Again' })).toEqual({
+            status: 'complete',
+            id: 'fixture-limited',
+            tenantSlug: 'harbor',
+        })
+        expect(listAllPeople().filter((p) => p.email.toLowerCase() === 'eli.landsman@example.test')).toHaveLength(1)
+        // Its claim still names its own tenant, as a Clerk account's does: under a multi tenancy it acts in no team
+        // of the invitation's tenant (the configured port's binding and claim checks).
+        expect((await fakeIdentitySource.account('fixture-limited'))?.tenantClaim).toBe('lakeside')
     })
 })

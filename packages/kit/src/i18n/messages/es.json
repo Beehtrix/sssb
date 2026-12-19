@@ -479,6 +479,7 @@
         "acceptButton": "Aceptar invitación",
         "agreementsNotice": "Al unirte, aceptas también los términos y políticas vigentes de este sitio — aparecen en tu perfil, y se te pedirá aceptarlos de nuevo aquí si cambian.",
         "acceptError": "Algo salió mal al aceptar esta invitación. Inténtalo de nuevo.",
+        "tooManyAttempts": "Demasiados códigos incorrectos. Espera unos minutos y vuelve a aceptar la invitación.",
         "invalidTitle": "Invitación no encontrada",
         "invalidBody": "Este enlace de invitación no es válido o ya se ha utilizado.",
         "backToSignIn": "Volver a iniciar sesión",

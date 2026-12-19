@@ -10,11 +10,11 @@ import { dataDir } from './data-dir'
 import { readSimulatorState, writeViewpointCookie } from './simulator'
 
 /**
- * The fake identity provider's session cookie: how a simulated sign-in is written, shared by the checked sign-in
- * (`devSignIn` in ./auth.ts), the simulated world's own controls (./world-sign-in.ts), and the session changes of
- * ./auth.ts that sign in no existing person without a session (`acceptInvite`, a person who did not exist before;
- * `setActiveOrg`, the session's own person). INTERNAL: no `exports` entry, so an app writes a session only through
- * those exported functions and a demo preset's replay (`@sssb/kit/server-lib/demo-presets`), never directly.
+ * The fake identity provider's session cookie: how a simulated sign-in is written, shared by the checked sign-ins
+ * of ./auth.ts (`devSignIn`, and `acceptInvite`, which signs in a person who did not exist before, or an existing
+ * account under `devSignIn`'s second-step rule), the simulated world's own controls (./world-sign-in.ts), and
+ * `setActiveOrg`, which keeps the session's own person. INTERNAL: no `exports` entry, so an app writes a session only
+ * through those exported functions and a demo preset's replay (`@sssb/kit/server-lib/demo-presets`), never directly.
  */
 export const SESSION_COOKIE = `${APP_SLUG}_session`
 export const SESSION_ISSUER = `${APP_SLUG}-fake-auth`

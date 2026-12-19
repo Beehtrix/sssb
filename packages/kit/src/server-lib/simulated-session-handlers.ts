@@ -60,7 +60,11 @@ export async function devSignInPOST(request: Request): Promise<Response> {
 /**
  * Accepting an invitation in the simulated world (mount as `POST` at `src/app/api/auth/accept-invite/route.ts`):
  * `{ inviteId, name, locale? }` from the accept page. The new person is signed in, or an account that already holds the
- * invited address joins the team, and the agreements the page showed are recorded as accepted.
+ * invited address joins the team, and the agreements the page showed are recorded as accepted: 200 `{ ok: true }`.
+ * An existing account with a second factor is signed in only with its code, as `devSignInPOST` asks: 401
+ * `{ status: 'needs-second-factor', factors }` without one (the page then asks for it and posts again with
+ * `{ code, kind? }`), 401 `{ status: 'refused', reason }` for a code that was not taken, 429 for too many wrong codes.
+ * Until it completes, nothing is joined or recorded, and the invitation stays pending.
  */
 export async function acceptInvitePOST(request: Request): Promise<Response> {
     if (!isSimulated) return new Response(null, { status: 404 })
@@ -69,7 +73,12 @@ export async function acceptInvitePOST(request: Request): Promise<Response> {
         if (wrong) return wrong
         const accepted = acceptInviteRequest(await readJsonObject(request))
         if (!accepted) return Response.json({ error: 'invalid request' }, { status: 400 })
-        await recordJoinAcceptances(await acceptInvite(accepted.inviteId, accepted.profile))
-        return Response.json({ ok: true })
+        const result = await acceptInvite(accepted.inviteId, accepted.profile, accepted.proof)
+        if (result.status === 'complete') {
+            await recordJoinAcceptances(result)
+            return Response.json({ ok: true })
+        }
+        const tooMany = result.status === 'refused' && result.reason === 'too-many-attempts'
+        return Response.json(result, { status: tooMany ? 429 : 401 })
     })
 }
