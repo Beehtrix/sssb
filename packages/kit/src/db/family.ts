@@ -79,8 +79,8 @@ export interface DbFamily {
      */
     idKeyedTables(trx: Transaction<DB>, tables: readonly string[]): Promise<Set<string>>
     /**
-     * Deletes at most `limit` of the tenant's audit rows older than `cutoff`, the oldest first, and returns how many it
-     * deleted in each org (safeinsights/sssb#982): in Postgres the `SECURITY DEFINER` function
+     * Deletes at most `limit` of the tenant's audit rows older than `cutoff`, the oldest first (sparing those of a
+     * personal-data request still open or due), and returns how many it deleted in each org (safeinsights/sssb#982): in Postgres the `SECURITY DEFINER` function
      * `sssb_purge_audit_events` (migration 0037), which only its owner may execute. So `db` is the raw handle, the
      * owner's connection, never a `withTenant` one: the transaction names the tenant without switching to `app_user`,
      * who may not call it. `then` runs in the same transaction after the delete, with the counts, so the purge's own
@@ -90,8 +90,14 @@ export interface DbFamily {
         db: Kysely<DB>,
         tenantId: string,
         batch: AuditPurgeBatch,
-        then: (trx: Transaction<DB>, deletedByOrg: ReadonlyMap<string, number>) => Promise<void>,
-    ): Promise<ReadonlyMap<string, number>>
+        then: (trx: Transaction<DB>, deletedByOrg: ReadonlyMap<string, AuditPurgeCount>) => Promise<void>,
+    ): Promise<ReadonlyMap<string, AuditPurgeCount>>
+}
+
+/** What one call of the audit purge deleted in one org: every row, and those that were not `audit.purged` rows. */
+export interface AuditPurgeCount {
+    readonly deleted: number
+    readonly others: number
 }
 
 /** One call of the audit purge: rows written before `cutoff`, at most `limit` of them (1 to 10,000). */
@@ -179,19 +185,28 @@ const postgresFamily: DbFamily = {
         }),
 }
 
-/** The purge's counts by org, as the function returns them: a JSON object of org ids to counts (the Data API's text too). */
-function deletedByOrgOf(raw: unknown): ReadonlyMap<string, number> {
+/** The purge's counts by org, as the function returns them: org ids to `{ deleted, others }` (the Data API's text too). */
+function deletedByOrgOf(raw: unknown): ReadonlyMap<string, AuditPurgeCount> {
     const value: unknown = typeof raw === 'string' ? JSON.parse(raw) : raw
-    const counts = new Map<string, number>()
+    const counts = new Map<string, AuditPurgeCount>()
     if (typeof value !== 'object' || value === null || Array.isArray(value)) {
         throw new Error('SSSB db: sssb_purge_audit_events returned no object of counts')
     }
-    for (const [orgId, count] of Object.entries(value)) {
-        const n = typeof count === 'string' ? Number(count) : count
+    const countOf = (field: unknown): number => {
+        const n = typeof field === 'string' ? Number(field) : field
         if (typeof n !== 'number' || !Number.isInteger(n) || n < 0) {
-            throw new Error(`SSSB db: sssb_purge_audit_events returned a count that is not one for an org`)
+            throw new Error('SSSB db: sssb_purge_audit_events returned a count that is not one for an org')
         }
-        if (n > 0) counts.set(orgId, n)
+        return n
+    }
+    for (const [orgId, entry] of Object.entries(value)) {
+        if (typeof entry !== 'object' || entry === null) {
+            throw new Error('SSSB db: sssb_purge_audit_events returned a count that is not one for an org')
+        }
+        const deleted = countOf((entry as Record<string, unknown>)['deleted'])
+        const others = countOf((entry as Record<string, unknown>)['others'])
+        if (others > deleted) throw new Error('SSSB db: sssb_purge_audit_events counted more others than rows')
+        if (deleted > 0) counts.set(orgId, { deleted, others })
     }
     return counts
 }

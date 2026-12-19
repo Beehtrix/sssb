@@ -150,6 +150,28 @@ describe('the audit purge', () => {
         expect(third).toMatchObject({ deleted: 0, tenantsPurged: 0, more: false })
     })
 
+    it('records nothing for a batch that held only its own earlier rows, so they do not keep it recording', async () => {
+        const { tenantId, orgId } = tenants.harbor
+        await database
+            .insertInto('audit_events')
+            .values({
+                tenant_id: tenantId,
+                org_id: orgId,
+                actor_user_id: AUDIT_RETENTION_ACTOR,
+                action: 'audit.purged',
+                subject_type: 'AuditEvent',
+                detail: JSON.stringify({ deleted: 5, retentionDays: 30 }),
+                at: daysAgo(31).toISOString(),
+            })
+            .execute()
+        vi.spyOn(console, 'info').mockImplementation(() => {})
+        expect(await runAuditRetention(db, { retentionDays: 30, now: NOW })).toMatchObject({
+            deleted: 1,
+            tenantsPurged: 1,
+        })
+        expect(await rowsOf('harbor')).toEqual([])
+    })
+
     it('logs nothing when nothing was old enough', async () => {
         await seed('harbor', [3])
         const info = vi.spyOn(console, 'info').mockImplementation(() => {})

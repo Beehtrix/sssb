@@ -10,7 +10,14 @@ import { type Kysely, sql } from 'kysely'
  *
  * - deletes, in the tenant the transaction names (`app.current_tenant`, as `withTenant` sets it, and as the tick sets
  *   it without switching role), at most `p_limit` of its rows whose `at` is before `p_cutoff`, the oldest first, and
- *   returns how many it deleted in each org, `{ "<org id>": <count> }` (`{}` for none);
+ *   returns, for each org it deleted from, how many rows (`deleted`) and how many of them were not themselves
+ *   `audit.purged` rows (`others`): `{ "<org id>": { "deleted": 3, "others": 2 } }` (`{}` for none). The tick records a
+ *   purge only where `others` is above zero, so the purge's own rows, which age out too, never keep it recording;
+ * - spares the rows about a personal-data request (`subject_type` `PersonalDataRequest`, `subject_id` its id) that is
+ *   still open, or finished with a run still due (an export's copy waiting to expire, an ended one's cleanup): the
+ *   personal-data service reads a request's own events as its state (`../personal-data-lookups.ts`: whether its hold
+ *   was announced, its start recorded, what a replay found), so deleting them under a long hold would restart the hold
+ *   at every run. They go at their age once the request has nothing left to run;
  * - refuses with no tenant set, a null cut-off, and a limit outside 1 to 10,000, so one call is one bounded statement;
  * - skips a row another transaction holds (`FOR UPDATE SKIP LOCKED`: an erasure rewriting it, or a second tick purging
  *   the same tenant), which a later call takes, so two overlapping ticks never wait on each other nor count a row twice;
@@ -62,6 +69,13 @@ export async function up(db: Kysely<unknown>): Promise<void> {
             WITH doomed AS (
                 SELECT e.id FROM public.audit_events e
                 WHERE e.tenant_id = v_tenant AND e.at < p_cutoff
+                  -- A personal-data request reads its own events as state (its hold announced, its start recorded, a
+                  -- replay's findings): they stay while the request is open or still has a run due.
+                  AND NOT (e.subject_type = 'PersonalDataRequest' AND EXISTS (
+                      SELECT 1 FROM public.personal_data_requests r
+                      WHERE r.tenant_id = v_tenant AND r.id::text = e.subject_id
+                        AND (r.state IN ('requested', 'held', 'paused', 'running', 'settling', 'blocked')
+                             OR r.next_run_at IS NOT NULL)))
                 ORDER BY e.at, e.id
                 LIMIT p_limit
                 FOR UPDATE SKIP LOCKED
@@ -69,10 +83,13 @@ export async function up(db: Kysely<unknown>): Promise<void> {
                 DELETE FROM public.audit_events e
                 USING doomed d
                 WHERE e.id = d.id AND e.tenant_id = v_tenant AND e.at < p_cutoff
-                RETURNING e.org_id
+                RETURNING e.org_id, e.action
             )
-            SELECT COALESCE(pg_catalog.jsonb_object_agg(c.org_id::text, c.n), '{}'::jsonb) INTO v_counts
-            FROM (SELECT g.org_id, pg_catalog.count(*) AS n FROM gone g GROUP BY g.org_id) c;
+            SELECT COALESCE(pg_catalog.jsonb_object_agg(c.org_id::text,
+                       pg_catalog.jsonb_build_object('deleted', c.n, 'others', c.others)), '{}'::jsonb) INTO v_counts
+            FROM (SELECT g.org_id, pg_catalog.count(*) AS n,
+                         pg_catalog.count(*) FILTER (WHERE g.action <> 'audit.purged') AS others
+                  FROM gone g GROUP BY g.org_id) c;
 
             RETURN v_counts;
         END

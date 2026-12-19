@@ -19,8 +19,10 @@ import type { DbPort } from '../ports/db'
  *
  * Each tenant's turn is one transaction over the raw handle, the database owner the server connects as: the family's
  * `purgeAuditEvents` names the tenant, calls `sssb_purge_audit_events` (migration 0037), which deletes at most
- * `AUDIT_RETENTION_BATCH` of the tenant's oldest rows past the cut-off, and records, in the same transaction, one
- * `audit.purged` row in each org it purged, by `system:audit-retention`, saying how many and the period. `app_user`
+ * `AUDIT_RETENTION_BATCH` of the tenant's oldest rows past the cut-off (sparing those of a personal-data request still
+ * open or due), and records, in the same transaction, one `audit.purged` row in each org it purged, by
+ * `system:audit-retention`, saying how many and the period, but where all it deleted there were earlier
+ * `audit.purged` rows. `app_user`
  * cannot call the function, so no request transaction can purge anything: this is the only caller.
  *
  * The tenants go in a fresh random order each tick, one batch each, until the window closes or `maxItems` tenants had
@@ -110,7 +112,10 @@ export async function runAuditRetention(
                 tenant.id,
                 { cutoff, limit: batch },
                 async (trx, byOrg) => {
-                    for (const [orgId, deleted] of byOrg) {
+                    for (const [orgId, { deleted, others }] of byOrg) {
+                        // Only where something besides the purge's own earlier rows went: otherwise each purge row,
+                        // aging out, would write the next, and the team's trail would keep one per period forever.
+                        if (others === 0) continue
                         await recordAuditEventIn(db, trx, {
                             orgId,
                             actorUserId: AUDIT_RETENTION_ACTOR,
@@ -123,7 +128,7 @@ export async function runAuditRetention(
                 },
             )
             let deleted = 0
-            for (const count of deletedByOrg.values()) deleted += count
+            for (const count of deletedByOrg.values()) deleted += count.deleted
             result.deleted += deleted
             if (deleted > 0) result.tenantsPurged += 1
             if (deleted >= batch) result.more = true
