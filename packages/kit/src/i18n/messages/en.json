@@ -711,7 +711,9 @@
         "revokedReason": {
             "owner": "Revoked by you",
             "standing": "Revoked: you no longer have access",
-            "member-removed": "Revoked: you left the team"
+            "member-removed": "Revoked: you left the team",
+            "restore": "Revoked: the app's data was restored from a backup",
+            "second-factor": "Revoked: made without a second factor, which is now required"
         },
         "revoke": "Revoke",
         "revokeAria": "Revoke the token {label}",
