@@ -34,6 +34,12 @@ password.
 - **A wrong password is refused as a wrong code is (`invalid-code`), and not counted towards the lockout.** Clerk's
   lockout is an instance setting whose counts are not recorded in the repository, so the fake keeps its own, for codes
   only, rather than invent one for passwords.
+- **The static demo holds a person pending as the server does**: unless their session passed a second factor AND they
+  still hold one (the configured auth port's rule); it used to read the session's check alone, which a removal's code
+  now refreshes. The Simulator's stand-in is a new session in the twin, as the fake's world sign-in writes one: it
+  carries nothing the last one passed. Accepting an invitation as an existing account starts a session too, so in a
+  demo that requires a factor such a person lands pending and gives their code on the security page, where the server
+  asks it at accept (the twin's missing code step there is safeinsights/sssb#1066).
 - **The lockout and the window live in one module**, `packages/kit/src/core/simulated-identity.ts`, which the fake's
   store and the static demo's twin both import, where the twin used to mirror them by hand (R3); a test holds them.
 - **One table of scenarios** (`packages/kit/src/adapters/reverification.test.table.ts`) is walked by the simulated
