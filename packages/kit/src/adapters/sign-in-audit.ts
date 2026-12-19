@@ -19,8 +19,9 @@ import { describeFailure, type SeenSession, unavailable } from './people-directo
  * - **What.** The row names the person and a hash of the session's id (the first 16 hex digits of its SHA-256), never
  *   the id, and when the session began where the adapter says (./../db/sign-ins.ts writes it).
  * - **Once.** Migration 0041's partial unique index holds one row per tenant, team and session hash, however many
- *   servers see the session first at the same moment. A process remembers the keys it has settled (written, or already
- *   there), at most {@link REMEMBERED} of them before it forgets them all, so a session costs one write per team per
+ *   servers see the session first at the same moment. A process remembers the keys it has settled (written, already
+ *   there, or declined for an erasure of the person), never one the database found past its deadline nor, under the
+ *   provider's organizations, a session with no standing in a bound team, at most {@link REMEMBERED} of them before it forgets them all, so a session costs one write per team per
  *   process, and no database call after it.
  * - **Never the request's cost.** A write holds the request at most {@link WRITE_BUDGET_MS}, then lets it go on; the
  *   write may still land within two minutes of the request, by the database's clock. One that fails or runs over is
@@ -108,12 +109,15 @@ export function signInAudit(db: DbPort, options: SignInAuditOptions): SignInAudi
         const deadline = new Date(wallClock() + WRITE_DEADLINE_MS)
         const team = await teamOf(session)
         if (team === null) {
-            if (epoch() === startedIn) remember(key)
+            // Under the provider's organizations the session's own facts decide, at no database cost, so the next
+            // request looks again (the person may have gained standing). Under a fixed org source the two lookups
+            // that found no home org cost calls, so that answer is remembered.
+            if (options.fixed && epoch() === startedIn) remember(key)
             return
         }
         const { user } = session
         const startedAt = user.session?.startedAt
-        await recordSessionSignIn(
+        const outcome = await recordSessionSignIn(
             db,
             {
                 tenantId: team.tenantId,
@@ -124,9 +128,9 @@ export function signInAudit(db: DbPort, options: SignInAuditOptions): SignInAudi
             },
             deadline,
         )
-        // Written, already there, or declined by the database (an erasure of the person under way, or late by its
-        // clock): settled for this process either way.
-        if (epoch() === startedIn) remember(key)
+        // Written, already there, or declined for an erasure of the person under way: settled for this process. One
+        // the database found past its deadline is not, so the session's next request tries again.
+        if (outcome !== 'late' && epoch() === startedIn) remember(key)
     }
 
     const remember = (key: string) => {

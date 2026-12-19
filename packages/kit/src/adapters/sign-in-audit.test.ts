@@ -195,6 +195,55 @@ describe('the sign-in recorder', () => {
         expect(await rows()).toHaveLength(1)
     })
 
+    it('does not remember a write the database found past its deadline, so the next request tries again', async () => {
+        let wall = Date.now() - 10 * 60_000
+        const recorder = signInAudit(counted(), { fixed: false, wallClock: () => wall })
+        await recorder.seen(inTeam(CY, ids.depot))
+        expect(writes).toBe(1)
+        expect(await rows()).toEqual([])
+        wall = Date.now()
+        await recorder.seen(inTeam(CY, ids.depot))
+        expect(writes).toBe(2)
+        expect(await rows()).toHaveLength(1)
+        await recorder.seen(inTeam(CY, ids.depot))
+        expect(writes).toBe(2)
+    })
+
+    it('remembers a sign-in the database declined for an erasure of the person', async () => {
+        const db = fakeDb.getDb()
+        const [erasure] = await db
+            .insertInto('personal_data_requests')
+            .values({
+                tenant_id: ids.tenantId,
+                kind: 'erase',
+                state: 'running',
+                subject_user_id: CY.id,
+                subject_emails: [CY.email],
+                requested_by: CY.id,
+            })
+            .returning('id')
+            .execute()
+        try {
+            const recorder = signInAudit(counted(), { fixed: false })
+            await recorder.seen(inTeam(CY, ids.depot))
+            await recorder.seen(inTeam(CY, ids.depot))
+            expect(writes).toBe(1)
+            expect(await rows()).toEqual([])
+        } finally {
+            await db.deleteFrom('personal_data_requests').where('id', '=', erasure!.id).execute()
+        }
+    })
+
+    it('does not remember a session first seen in a team with no standing, so it is recorded once it has some', async () => {
+        const recorder = signInAudit(counted(), { fixed: false })
+        await recorder.seen({ user: CY, org: null })
+        await recorder.seen(inTeam({ ...CY, role: 'none' }, ids.depot))
+        expect(writes).toBe(0)
+        await recorder.seen(inTeam(CY, ids.depot))
+        expect(writes).toBe(1)
+        expect(await rows()).toHaveLength(1)
+    })
+
     it('forgets what it settled when the Simulator resets the world, and past its bound', async () => {
         const recorder = signInAudit(counted(), { fixed: false })
         await recorder.seen(inTeam(CY, ids.depot))

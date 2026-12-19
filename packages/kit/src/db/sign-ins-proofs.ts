@@ -36,15 +36,15 @@ export const signInsProofs: RlsProofSuite = async (context) => {
     try {
         // ---- sign-in.succeeded: once per tenant, team and session ----
         const sighting = { tenantId: alphaTenantId, orgId: alphaOrgId, userId: person, session }
-        expect(await recordSessionSignIn(dbPort, sighting, deadline())).toBe(true)
-        expect(await recordSessionSignIn(dbPort, sighting, deadline())).toBe(false)
+        expect(await recordSessionSignIn(dbPort, sighting, deadline())).toBe('written')
+        expect(await recordSessionSignIn(dbPort, sighting, deadline())).toBe('exists')
         expect(
             await recordSessionSignIn(dbPort, { ...sighting, startedAt: new Date().toISOString() }, deadline()),
-        ).toBe(false)
-        expect(await recordSessionSignIn(dbPort, { ...sighting, orgId: otherOrg!.id }, deadline())).toBe(true)
+        ).toBe('exists')
+        expect(await recordSessionSignIn(dbPort, { ...sighting, orgId: otherOrg!.id }, deadline())).toBe('written')
         expect(
             await recordSessionSignIn(dbPort, { ...sighting, tenantId: demoTenantId, orgId: demoOrgId }, deadline()),
-        ).toBe(true)
+        ).toBe('written')
         const signedIn = (await rows()).filter((row) => row.action === 'sign-in.succeeded')
         expect(signedIn.length).toBe(3)
         expect(signedIn.filter((row) => row.tenant_id === alphaTenantId && row.org_id === alphaOrgId).length).toBe(1)
@@ -57,8 +57,12 @@ export const signInsProofs: RlsProofSuite = async (context) => {
             .returning('id')
             .executeTakeFirstOrThrow()
         expect(await recordSessionSignIn(dbPort, { ...sighting, orgId: late.id }, new Date(Date.now() - 1_000))).toBe(
-            false,
+            'late',
         )
+        // A deadline further ahead than the lead the database allows is late too.
+        expect(
+            await recordSessionSignIn(dbPort, { ...sighting, orgId: late.id }, new Date(Date.now() + 10 * 60_000)),
+        ).toBe('late')
         // Nor while an erasure of the person runs.
         const [erasure] = await db
             .insertInto('personal_data_requests')
@@ -72,7 +76,7 @@ export const signInsProofs: RlsProofSuite = async (context) => {
             })
             .returning('id')
             .execute()
-        expect(await recordSessionSignIn(dbPort, { ...sighting, orgId: late.id }, deadline())).toBe(false)
+        expect(await recordSessionSignIn(dbPort, { ...sighting, orgId: late.id }, deadline())).toBe('erasing')
         await db
             .updateTable('personal_data_requests')
             .set({ state: 'cancelled' })

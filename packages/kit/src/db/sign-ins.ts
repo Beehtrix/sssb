@@ -1,3 +1,4 @@
+import type { ExpressionBuilder } from 'kysely'
 import type { DbPort } from '../ports/db'
 import { recordAuditEventIn } from './audit'
 import { family } from './family'
@@ -32,20 +33,28 @@ export interface SessionSighting {
     startedAt?: string
 }
 
+/** What {@link recordSessionSignIn} did, and when it wrote nothing, why. */
+export type SessionSignInOutcome = 'written' | 'exists' | 'erasing' | 'late'
+
 /**
  * Records `sign-in.succeeded` for a session in a team, in ONE statement, at most once: the partial unique index of
  * migration 0041 (`audit_events_sign_in_session_key`) holds one row per tenant, team and session hash, and the insert
  * does nothing on a conflict. The row's time is the world clock where there is one (`DbPort.now`), else the database's
  * own; its actor and subject are the person, its credential the session (with no id: the hash is in the detail).
  *
- * It returns true when it wrote the row, and false when it did not: the session's row was already there; an erasure of
- * the person in the tenant is running or settling (a session that outlives the erasure's start must not add a row
- * naming them after its pass); or `deadline` has passed by the database's clock, or is more than three minutes ahead of
- * it, so a write held up (a server function frozen mid-write) never lands late. The same statement sets
+ * It says what became of the sighting: `written`; `exists` (the session's row was already there); `erasing` (an erasure
+ * of the person in the tenant is running or settling, and a session that outlives the erasure's start must not add a row
+ * naming them after its pass); or `late` (`deadline` has passed by the database's clock, or is more than three minutes
+ * ahead of it, so a write held up, as by a server function frozen mid-write, never lands late). Only when the insert
+ * wrote nothing, a second read in the same transaction tells the three apart; `late` is the one a caller may try again. The same statement sets
  * `idle_in_transaction_session_timeout` for its own transaction, so one left open after it is ended within seconds, as
  * the people directory's sightings are (./people-directory.ts).
  */
-export async function recordSessionSignIn(db: DbPort, sighting: SessionSighting, deadline: Date): Promise<boolean> {
+export async function recordSessionSignIn(
+    db: DbPort,
+    sighting: SessionSighting,
+    deadline: Date,
+): Promise<SessionSignInOutcome> {
     const { tenantId, orgId, userId, session, startedAt } = sighting
     if (!SESSION_HASH.test(session)) throw new Error('recordSessionSignIn: the session must be 16 lowercase hex digits')
     if (userId === '' || userId.includes(':')) throw new Error("recordSessionSignIn: the user id must be a person's")
@@ -78,17 +87,7 @@ export async function recordSessionSignIn(db: DbPort, sighting: SessionSighting,
                     ),
                 ),
             )
-            .where((eb) => eb(family.writeTime(), '<', eb.cast<string>(eb.val(deadline.toISOString()), 'timestamptz')))
-            .where((eb) =>
-                eb(
-                    family.writeTime(),
-                    '>',
-                    eb.cast<string>(
-                        eb.val(new Date(deadline.getTime() - DEADLINE_LEAD_MAX_MS).toISOString()),
-                        'timestamptz',
-                    ),
-                ),
-            )
+            .where(withinDeadline(deadline))
             .where((eb) =>
                 eb(
                     eb.fn('set_config', [eb.val('idle_in_transaction_session_timeout'), eb.val('10s'), eb.lit(true)]),
@@ -114,8 +113,39 @@ export async function recordSessionSignIn(db: DbPort, sighting: SessionSighting,
             // random uuid), whose expression column Kysely's builder cannot name.
             .onConflict((oc) => oc.doNothing())
             .executeTakeFirst()
-        return Number(result.numInsertedOrUpdatedRows ?? 0) > 0
+        if (Number(result.numInsertedOrUpdatedRows ?? 0) > 0) return 'written'
+        const erasing = await trx
+            .selectFrom('personal_data_requests')
+            .select('id')
+            .where('tenant_id', '=', tenantId)
+            .where('kind', '=', 'erase')
+            .where('state', 'in', ['running', 'settling'])
+            .where('subject_user_id', '=', userId)
+            .limit(1)
+            .executeTakeFirst()
+        if (erasing !== undefined) return 'erasing'
+        const inTime = await trx
+            .selectNoFrom((eb) => eb.val(1).as('ok'))
+            .where(withinDeadline(deadline))
+            .executeTakeFirst()
+        return inTime === undefined ? 'late' : 'exists'
     })
+}
+
+/** The two conditions that keep a write inside its deadline: before it, and not more than the lead's maximum ahead. */
+function withinDeadline(deadline: Date) {
+    return <DB, TB extends keyof DB>(eb: ExpressionBuilder<DB, TB>) =>
+        eb.and([
+            eb(family.writeTime(), '<', eb.cast<string>(eb.val(deadline.toISOString()), 'timestamptz')),
+            eb(
+                family.writeTime(),
+                '>',
+                eb.cast<string>(
+                    eb.val(new Date(deadline.getTime() - DEADLINE_LEAD_MAX_MS).toISOString()),
+                    'timestamptz',
+                ),
+            ),
+        ])
 }
 
 /** Why a personal API token that matched its row was refused: the detail's `reason`. */
