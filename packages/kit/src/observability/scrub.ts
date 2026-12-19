@@ -98,15 +98,39 @@ const URL_KEY = /^(?:url\.full|http\.url|http\.target|url|from|to|filename|abs_p
 // whitespace in its last segment (`/a b?t=…`). One pass over each word, so a long string costs time in its length.
 const WORD = /\S+/g
 
-// A URL's user name and password (`postgres://app:<password>@db/app`, `https://u:p@h/`, `//u:p@h/`), any scheme: from
-// a `//` to the last `@` before the next `/` or whitespace, so a password holding a raw `@`, `?` or `#` goes whole. A
-// driver's or a proxy's error text carries one. A `//` inside a path that is followed by an `@` before the next `/`
-// loses what is between them too, which costs text, never a secret. The class stops at `/` and whitespace, so each
-// `//` is scanned at most to the next one: a long string costs time in its length.
-const USERINFO = /\/\/[^/\s]*@/g
+// A URL's user name and password (`postgres://app:<password>@db/app`, `https://u:p@h/`, `//u:p@h/`), any scheme: they
+// sit in the authority, from a `//` to the first `/`, `?` or `#` after it, so the cut runs to the LAST `@` there (a
+// password holding a raw `@` goes whole) and never past it. An `@` in a query or a path is no credential
+// (`https://h?email=ann@x.test` keeps its host), nor an empty user name (`webpack://@scope/…`, `//@ts-check`). A raw
+// `/`, `?` or `#` in a password is no valid URL (they are percent-encoded), and nothing can tell where such an authority
+// ends, so what follows one is kept. The class stops at `/`, `?`, `#` and whitespace, so each `//` is scanned at most
+// to the next of them: a long string costs time in its length.
+const USERINFO = /\/\/[^/?#\s]+@/g
+// What may precede a user name's `:` in one written with no `//` (`user:pass@host`): its own characters, never a quote,
+// a bracket or the `=` of `url=…`, so those are kept.
+const USER_CHAR = /[A-Za-z0-9._~%+-]/
+
+/**
+ * A word without a user name and password written with no `//` before them: a connection string as a Redis or MySQL
+ * client takes it (`user:pass@proxy:8080`, `app:pass@tcp(db:3306)/app`), or `https:u:p@host`, which a URL parser reads
+ * as credentials. Only where the word, up to its first `/`, `?` or `#`, holds a `:` before its last `@`: an address
+ * (`ann@x.test`) has none, and `mailto:ann@x.test` is left as it is. From the user name's start (or the scheme's, for
+ * `https:u:p@`) to that `@`. Found with `search`, `indexOf` and `lastIndexOf`, and one walk back over the user name.
+ */
+function withoutBareUserinfo(word: string): string {
+    const end = word.search(/[/?#]/)
+    const head = end < 0 ? word : word.slice(0, end)
+    const at = head.lastIndexOf('@')
+    const colon = head.indexOf(':')
+    if (at < 0 || colon < 0 || colon > at) return word
+    let start = colon
+    while (start > 0 && USER_CHAR.test(word[start - 1]!)) start--
+    if (word.slice(start, colon).toLowerCase() === 'mailto') return word
+    return word.slice(0, start) + word.slice(at + 1)
+}
 
 function withoutUserinfo(text: string): string {
-    return text.includes('@') ? text.replace(USERINFO, '//') : text
+    return text.includes('@') ? text.replace(USERINFO, '//').replace(WORD, withoutBareUserinfo) : text
 }
 
 /** A URL without its user name and password, query string or fragment. */

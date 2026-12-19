@@ -290,12 +290,36 @@ describe('withoutQueries', () => {
     test("removes a URL's user name and password, whatever its scheme, and keeps its host", () => {
         expect(
             withoutQueries(
-                'connect postgres://app:p@ss?w#rd@db.internal:5432/app?sslmode=require failed via ' +
+                'connect postgres://app:p@ss@db.internal:5432/app?sslmode=require failed via ' +
                     'https://u:s@h.test/p?x=1 redis://:s@cache:6379/0 //u:s@cdn.test/a.js user@example.test',
             ),
         ).toBe(
             'connect postgres://db.internal:5432/app failed via https://h.test/p redis://cache:6379/0 ' +
                 '//cdn.test/a.js user@example.test',
+        )
+    })
+
+    // The user name and password sit in the authority, between `//` and the first `/`, `?` or `#`: an `@` after that is
+    // a query's or a path's, never a host's, and an empty user name (`webpack://@scope/…`) is no credential.
+    test("keeps a URL's host when the only @ is in its query or path, and a scoped package's @", () => {
+        expect(withoutQueries('https://app.example?email=ann@gmail.com https://h.test/@ann/x')).toBe(
+            'https://app.example https://h.test/@ann/x',
+        )
+        expect(withoutQueries('webpack://@acme/web/./src/x.ts //@ts-check')).toBe(
+            'webpack://@acme/web/./src/x.ts //@ts-check',
+        )
+    })
+
+    // A connection string written with no `//` (a Redis or MySQL client's `user:pass@host`, `https:u:p@host`).
+    test('removes a name:secret@ before a host that has no // before it, and leaves an address alone', () => {
+        expect(
+            withoutQueries(
+                'auth user:s@proxy.test:8080 and "app:s@tcp(db.test:3306)/harbor" via https:u:s@h.test/x ' +
+                    "url=app:s@cache.test pw:p@s@h.test 'u:s@h.test'",
+            ),
+        ).toBe('auth proxy.test:8080 and "tcp(db.test:3306)/harbor" via h.test/x url=cache.test h.test \'h.test\'')
+        expect(withoutQueries('ann@gmail.com mailto:ann@gmail.com Error: ann@x.test a:b c@d')).toBe(
+            'ann@gmail.com mailto:ann@gmail.com Error: ann@x.test a:b c@d',
         )
     })
 
@@ -311,6 +335,10 @@ describe('withoutQueries', () => {
             '//a'.repeat(340 * 1024),
             `a${'://'.repeat(340 * 1024)}`,
             `${'a'.repeat(1024 * 1024)}:`,
+            `${'a:'.repeat(512 * 1024)}@`,
+            `${'a'.repeat(1024 * 1024)}:@`,
+            ':@'.repeat(512 * 1024),
+            `//${'a@'.repeat(512 * 1024)}/`,
         ]) {
             expect(withoutQueries(hostile).length).toBeLessThanOrEqual(hostile.length)
         }
