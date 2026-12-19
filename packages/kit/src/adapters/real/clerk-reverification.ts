@@ -3,8 +3,8 @@
  * repository). A step-up (`requireRecentSecondFactor`) proves only that the session passed a second factor recently;
  * that the factor is the person's own is Clerk's to keep. Clerk asks a session for a recent check of its strongest
  * factor before it adds or removes a second factor, a passkey, an email address or an external account, but only where
- * the instance has reverification on: Clerk turned it on for applications created from 2025-03-31, and an older one
- * has it off until it is switched on in Clerk's dashboard. With it off, someone holding a stolen session can add their
+ * the instance has reverification on: Clerk's changelog (2025-03-31) says it is on for new applications, and that an
+ * existing one activates it on the dashboard's Updates page. With it off, someone holding a stolen session can add their
  * own authenticator app and pass every step-up.
  *
  * So the real auth adapter reads the instance's Frontend API environment (`GET https://<frontend API>/v1/environment`,
@@ -22,7 +22,7 @@ const READ_TIMEOUT_MS = 5_000
 /** The log line an operator alerts on. */
 export const REVERIFICATION_OFF =
     'SSSB auth: Clerk reverification is off on this instance, so a stolen session can add its own authenticator app ' +
-    "and pass every step-up. Turn it on in Clerk's dashboard (an application created before 2025-03-31 has it off), " +
+    "and pass every step-up. Activate it on Clerk's dashboard (Updates page; an older application may not have it), " +
     'then walk cutover row auth-second-factor'
 
 /** The Frontend API host a publishable key names (`pk_test_` or `pk_live_`, then base64 of `<host>$`), or null. */

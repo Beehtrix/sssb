@@ -13,12 +13,13 @@ seen. To do that, SSSB recorded each account's factors in its Clerk private meta
 0.33.0 swept every user of the Clerk instance to record them. Both are gone, and SSSB reads and writes nothing in a
 user's metadata for second factors.
 
-Stopping a session from adding its own factor is Clerk's job. Clerk refuses to add or remove an authenticator app, a
+Stopping a session from adding its own factor is Clerk's job. Where the instance has reverification on (below), Clerk
+refuses to add or remove an authenticator app, a
 phone, backup codes, a passkey or an email address unless the session checked its strongest factor within the
 instance's reverification window (`session_reverification_required`). Within that window a session passes a step-up
 anyway. So the guard stopped nothing Clerk does not, and it cost:
 
-- Clerk calls on every request;
+- a Clerk session read for each session on each server;
 - writes to every user's metadata;
 - refusals of people who had had a factor for weeks.
 
@@ -41,8 +42,8 @@ to `RealSecondFactorClientBridge`, a `signInAgain` passed to `useSecondFactorSte
 catalog keys from your `messages/*.json`, or the `i18n-partition` check names it. If your glue calls `useStepUp`,
 nothing changes there.
 
-Clerk turned reverification on for applications created from 2025-03-31. An older application has it off until you
-switch it on in Clerk's dashboard, and each instance (development, production) has its own setting. The real auth
+Clerk's changelog (2025-03-31) says reverification is on for new applications, and that an existing one activates it
+on the dashboard's Updates page; each instance (development, production) has its own setting. The real auth
 adapter now reads the setting once per server process and logs `SSSB auth: Clerk reverification is off` when it is
 off: alert on that line. Keep the instance's reverification window (10 minutes by default) at or below the smallest
 `maxAgeMinutes` your routes ask for, since inside it a stolen session can change the account's factors and password.

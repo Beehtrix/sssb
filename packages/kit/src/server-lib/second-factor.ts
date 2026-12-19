@@ -18,8 +18,8 @@ const MAX_STEP_UP_MINUTES = 24 * 60
  *
  * It reads only the session (`AuthUser.sessionSecondFactor`, Clerk's `fva`), never what the person has set up alone, so
  * a fresh password is never a fresh second factor. Whether a factor on the account is the person's own is the identity
- * provider's to keep: Clerk asks a session for a recent check of its strongest factor before it adds or removes one
- * (its reverification; cutover row `auth-second-factor`).
+ * provider's to keep: where the instance has reverification on, Clerk asks a session for a recent check of its strongest
+ * factor before it adds or removes one (cutover row `auth-second-factor`).
  *
  * @throws Error (a programming error, a 500, never a 403) when `maxAgeMinutes` is not a whole number from 0 to 1440.
  */

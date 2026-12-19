@@ -66,8 +66,8 @@ Read this before touching sign-in, the security page, the second-factor setting,
   reverification window (10 minutes by default), before it adds or removes a second factor, a passkey, an email address
   or an external account, or sets a password. Outside the window someone holding only a stolen session cannot add their
   own authenticator app; inside it they can change the account's factors and password, so keep the window at or below
-  the smallest `maxAgeMinutes` your routes ask for. Clerk has it on for applications created from 2025-03-31, and off
-  on an older one until it is switched on in Clerk's dashboard: confirm it on each instance before you go live (cutover
+  the smallest `maxAgeMinutes` your routes ask for. Clerk has it on for new applications, and an existing one
+  activates it on the dashboard's Updates page: confirm it on each instance before you go live (cutover
   row `auth-second-factor`). The real auth adapter logs `SSSB auth: Clerk reverification is off` when the instance says
   so: alert on it.
 - Turning the setting on revokes no token minted before, and credentials with no session, personal tokens and inbound

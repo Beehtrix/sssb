@@ -24,8 +24,8 @@ writes into Clerk at all, when Clerk handles second factors itself.
       `session_reverification_required`. That hook is how Clerk's own components wrap calls such as `createTOTP`, so the
       refusal comes from Clerk's server, not from its UI.
     - Neither has been seen live. The instance type also has an instance-wide `authConfig.reverification` flag. Clerk's
-      changelog (2025-03-31) says reverification is on for applications created from then on, and that an older one
-      turns it on in the dashboard. So it can be off. The cutover row `auth-second-factor` is now a go-live gate, to be
+      changelog (2025-03-31) says reverification is on for new applications, and that an existing one activates it on
+      the dashboard's Updates page. So it can be off. The cutover row `auth-second-factor` is now a go-live gate, to be
       walked on each instance: the flag is on, and a session past its window is refused each of these calls.
 - **An instance with reverification off is reported, not refused** (the security review, on Fable, raised it). The real
   auth adapter reads the Frontend API's `/v1/environment` once per server process
