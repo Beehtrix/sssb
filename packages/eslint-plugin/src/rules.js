@@ -249,6 +249,112 @@ const directMkdtemp = {
     },
 }
 
+// AN AUDIT-LIST CHECK IS AWAITED (safeinsights/sssb#1012). `canReadAuditList(user)` from `@sssb/kit/server-lib/audit-list`
+// answers with a promise, since the server seam it judges is loaded with `import()`. TypeScript flags a promise
+// tested bare (`if (canReadAuditList(user))`, a ternary, `&&`: TS2801) and nothing else: `!canReadAuditList(user)` and a
+// stored value tested later compile, and a promise is always truthy, so a page
+// written `if (!canReadAuditList(user)) redirect(…)` never redirects and shows a screen that then fails. The type
+// cannot be made to refuse `!`, and the preset has no type-aware linting, so this rule reads the call: it must be
+// awaited, returned, handed to Promise.all/allSettled/race/any, or chained with then/catch/finally.
+//
+// The callee is followed to its import (a scope lookup, so a local of the same name is no finding): the named import
+// under any local name, or the member of a namespace import. Deliberately narrow, like sssb/no-direct-mkdtemp: a call
+// through a destructured `import()`, a re-export of the helper under another module, a function the helper was
+// assigned to, and what a caller does with a promise it was returned (a `.filter` callback's, say) are outside its
+// reach. The route's own `authorize(...)` is what keeps this a usability bug, never a bypass.
+const ASYNC_CHECKS = new Map([['@sssb/kit/server-lib/audit-list', new Set(['canReadAuditList'])]])
+const PROMISE_COMBINATORS = new Set(['all', 'allSettled', 'race', 'any'])
+const PROMISE_CHAIN = new Set(['then', 'catch', 'finally'])
+const TS_WRAPPERS = new Set(['TSNonNullExpression', 'TSAsExpression', 'TSSatisfiesExpression', 'TSTypeAssertion'])
+
+/** The import binding `name` resolves to at `node`, or null for a local, a global or an unresolved name. */
+function importBindingOf(sourceCode, node, name) {
+    for (let scope = sourceCode.getScope(node); scope; scope = scope.upper) {
+        const variable = scope.set.get(name)
+        if (variable) {
+            const def = variable.defs[0]
+            return def?.type === 'ImportBinding' ? def.node : null
+        }
+    }
+    return null
+}
+
+/** Whether a promise-returning call at `node` is consumed as one: awaited, returned, combined or chained. */
+function isConsumedAsPromise(node) {
+    let child = node
+    while (TS_WRAPPERS.has(child.parent?.type)) child = child.parent
+    const parent = child.parent
+    switch (parent?.type) {
+        case 'AwaitExpression':
+        case 'ReturnStatement':
+            return true
+        case 'ArrowFunctionExpression':
+            return parent.body === child
+        case 'MemberExpression':
+            return (
+                parent.object === child &&
+                !parent.computed &&
+                PROMISE_CHAIN.has(parent.property.name) &&
+                parent.parent?.type === 'CallExpression' &&
+                parent.parent.callee === parent
+            )
+        case 'ArrayExpression': {
+            const call = parent.parent
+            return (
+                call?.type === 'CallExpression' &&
+                call.arguments[0] === parent &&
+                call.callee.type === 'MemberExpression' &&
+                !call.callee.computed &&
+                call.callee.object.type === 'Identifier' &&
+                call.callee.object.name === 'Promise' &&
+                PROMISE_COMBINATORS.has(call.callee.property.name)
+            )
+        }
+        default:
+            return false
+    }
+}
+
+/** @type {import('eslint').Rule.RuleModule} */
+const awaitAuditListCheck = {
+    meta: {
+        type: 'problem',
+        docs: { description: 'canReadAuditList(user) answers with a promise: await it.' },
+        schema: [],
+        messages: {
+            unawaited:
+                '`{{name}}()` answers with a promise, which is always truthy: a page that tests it un-awaited ' +
+                "(`if (!{{name}}(user))`) never redirects. Write `await {{name}}(user)` (SSSB's guide, topic `teams-and-audit`).",
+        },
+    },
+    create(context) {
+        const { sourceCode } = context
+        /** The helper's name when the call is to one of the async checks, else null. */
+        const checkOf = (callee, call) => {
+            const named = (module, name) => ASYNC_CHECKS.get(module)?.has(name)
+            if (callee.type === 'Identifier') {
+                const binding = importBindingOf(sourceCode, call, callee.name)
+                if (binding?.type !== 'ImportSpecifier') return null
+                const imported = binding.imported.name ?? binding.imported.value
+                return named(binding.parent.source.value, imported) ? imported : null
+            }
+            if (callee.type === 'MemberExpression' && !callee.computed && callee.object.type === 'Identifier') {
+                const binding = importBindingOf(sourceCode, call, callee.object.name)
+                if (binding?.type !== 'ImportNamespaceSpecifier') return null
+                return named(binding.parent.source.value, callee.property.name) ? callee.property.name : null
+            }
+            return null
+        }
+        return {
+            CallExpression(node) {
+                const name = checkOf(node.callee, node)
+                if (name !== null && !isConsumedAsPromise(node))
+                    context.report({ node, messageId: 'unawaited', data: { name } })
+            },
+        }
+    },
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // SSSB-INTERNAL FENCES: rules SSSB's own repository enables over packages/kit. They ship in the same object (see
 // the top of this file); no preset enables them.
@@ -1383,6 +1489,7 @@ export const rules = {
     'no-jsx-literals': jsxLiterals,
     'no-raw-db-handle': rawDbHandle,
     'no-direct-mkdtemp': directMkdtemp,
+    'await-audit-list-check': awaitAuditListCheck,
     'no-path-into-kit': pathIntoKit,
     'no-unfenced-import': unfencedImport,
     // SSSB-internal: SSSB's own repository enables these over packages/kit

@@ -104,6 +104,7 @@ const CASES: Case[] = [
                         action: 'org.renamed',
                         which: null,
                         actor: { kind: 'person', label: 'Ada' },
+                        credentialKind: null,
                     },
                 ]}
                 query={{}}

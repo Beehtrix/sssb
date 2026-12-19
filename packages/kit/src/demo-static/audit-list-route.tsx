@@ -70,7 +70,7 @@ export function AuditListRoute({
     // The team's rows, an entry with no team left out, in the list's shape: the demo's rows are keyed by slugs.
     const rows: AuditListRow[] = entries.flatMap((entry) =>
         entry.tenantSlug === tenantSlug && entry.orgSlug === orgSlug
-            ? [{ ...entry, orgId: orgSlug, subjectId: entry.subjectId }]
+            ? [{ ...entry, orgId: orgSlug, subjectId: entry.subjectId, credentialKind: null }]
             : [],
     )
     const listed = filterAuditRowsInMemory(rows, { orgId: orgSlug }, {})

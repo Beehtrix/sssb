@@ -433,6 +433,13 @@ export async function appConfig(plugin, options = /** @type {any} */ ({})) {
             plugins: sssb,
             rules: { 'sssb/no-path-into-kit': 'error' },
         }),
+        // An audit-list check is awaited (safeinsights/sssb#1012): `canReadAuditList(user)` answers with a promise, which
+        // `!` and a callback's return test as truthy without a word from the compiler. Every module of src/ and config/.
+        at('await-audit-list-check', {
+            files: files('src', 'config'),
+            plugins: sssb,
+            rules: { 'sssb/await-audit-list-check': 'error' },
+        }),
         // No raw mkdtemp in tests: every unit test, and everything under tests/ (Playwright's default testMatch picks
         // up `.spec.mjs` and `.test.js`, and a support helper can be either).
         at('no-direct-mkdtemp', {
