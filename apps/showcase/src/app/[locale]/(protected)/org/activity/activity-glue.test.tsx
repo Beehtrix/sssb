@@ -1,3 +1,4 @@
+import { NextIntlClientProvider } from 'next-intl'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -11,6 +12,7 @@ const h = vi.hoisted(() => ({
     replace: vi.fn(),
     push: vi.fn(),
     urls: [] as string[],
+    signals: [] as Array<AbortSignal | undefined>,
 }))
 vi.mock('@sssb/kit/components/audit-list-screen', () => ({
     AuditListScreen: (props: Record<string, unknown>) => {
@@ -41,11 +43,13 @@ beforeEach(() => {
     h.replace.mockReset()
     h.push.mockReset()
     h.urls = []
+    h.signals = []
     vi.stubGlobal(
         'fetch',
-        (url: string) =>
+        (url: string, init?: RequestInit) =>
             new Promise<Response>((resolve) => {
                 h.urls.push(url)
+                h.signals.push(init?.signal ?? undefined)
                 waiting.push(resolve)
             }),
     )
@@ -60,7 +64,13 @@ const C2 = 'MjAyNi0xMi0xMFQwOTowMDowMi4wMDAwMDBafDAwMDAwMDAwLTAwMDAtNDAwMC04MDAw
 
 async function mount(position: { cursor?: string; back?: string[] } = {}, query: object = {}) {
     const root = createRoot(document.createElement('div'))
-    await act(async () => root.render(<ActivityGlue query={query} position={position} />))
+    await act(async () =>
+        root.render(
+            <NextIntlClientProvider locale="en" messages={{}}>
+                <ActivityGlue query={query} position={position} />
+            </NextIntlClientProvider>,
+        ),
+    )
     unmounts.push(() => root.unmount())
 }
 
@@ -140,5 +150,15 @@ describe('ActivityGlue', () => {
         await answer(page(['b'], null))
         await answer(page(['z'], null))
         expect(rows()).toEqual(['z'])
+    })
+
+    it('reads through kitFetch, which a newer read and leaving the page abort', async () => {
+        await mount()
+        await applySame()
+        // kitFetch cuts each attempt of a read with a signal of its own, which follows the glue's.
+        expect(h.signals[0]?.aborted).toBe(true)
+        expect(h.signals[1]?.aborted).toBe(false)
+        for (const unmount of unmounts.splice(0)) act(unmount)
+        expect(h.signals[1]?.aborted).toBe(true)
     })
 })
