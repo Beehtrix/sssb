@@ -152,7 +152,24 @@ describe('ActivityGlue', () => {
         expect(rows()).toEqual(['z'])
     })
 
-    it('reads through kitFetch, which a newer read and leaving the page abort', async () => {
+    it('reads through kitFetch, which asks again after a waking database answers 503', async () => {
+        await mount()
+        await answer(
+            new Response(JSON.stringify({ error: 'database-unavailable' }), {
+                status: 503,
+                headers: { 'content-type': 'application/json', 'retry-after': '1' },
+            }),
+        )
+        // Plain `fetch` would show the 503 as a failure; kitFetch waits the second and asks again.
+        expect(h.props!['failed']).toBe(false)
+        await vi.waitFor(() => expect(h.urls).toHaveLength(2), { timeout: 3_000 })
+        expect(h.urls[1]).toBe(h.urls[0])
+        await answer(page(['a'], null))
+        expect(rows()).toEqual(['a'])
+        expect(h.props!['failed']).toBe(false)
+    })
+
+    it('aborts a read that a newer read replaces, and the read in flight when the page goes', async () => {
         await mount()
         await applySame()
         // kitFetch cuts each attempt of a read with a signal of its own, which follows the glue's.
