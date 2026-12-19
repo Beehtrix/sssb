@@ -4,6 +4,7 @@ import type { Route } from 'next'
 import { usePathname, useRouter } from 'next/navigation'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AuditListScreen } from '@sssb/kit/components/audit-list-screen'
+import { useKitFetch } from '@sssb/kit/components/kit-fetch'
 import { useDisplayTimeZone } from '@sssb/kit/components/time-zone'
 import {
     type AuditGroup,
@@ -38,6 +39,8 @@ export function ActivityGlue({ query, position }: { query: AuditListQuery; posit
     const router = useRouter()
     const pathname = usePathname()
     const zone = useDisplayTimeZone()
+    // `fetch` that rides out a waking database and sends a refused session to sign in (`@sssb/kit/components/kit-fetch`).
+    const fetchJson = useKitFetch()
     const filters = auditListQueryString(query)
     const cursor = position.cursor ?? null
     // What the rows on screen answer: the filters, the page's start and the zone its days are read in.
@@ -52,9 +55,14 @@ export function ActivityGlue({ query, position }: { query: AuditListQuery; posit
     const actorsRead = useRef(false)
     // Bumped by every load, so an answer for an older page is dropped, never shown for the newer one.
     const sequence = useRef(0)
+    // The read in flight, aborted by the next one and when the page goes, so an older read stops waiting with it.
+    const inFlight = useRef<AbortController | null>(null)
 
     const load = useCallback(async () => {
         const mine = ++sequence.current
+        inFlight.current?.abort()
+        const controller = new AbortController()
+        inFlight.current = controller
         setReading(true)
         const params = new URLSearchParams(filters)
         // Days are the days of the zone the screen shows times in: the display zone, else the browser's.
@@ -64,10 +72,11 @@ export function ActivityGlue({ query, position }: { query: AuditListQuery; posit
         if (cursor !== null && !actorsRead.current) params.set('actors', '1')
         let page: Page | null = null
         try {
-            const response = await fetch(`/api/audit?${params.toString()}`)
+            const response = await fetchJson(`/api/audit?${params.toString()}`, { signal: controller.signal })
             if (response.ok) page = (await response.json()) as Page
         } catch {
-            // Offline, or the server could not be reached: said as a refusal is.
+            // Offline past the waits, the server could not be reached, or a newer read aborted this one: said as a
+            // refusal is (an aborted read's answer is dropped below).
         }
         if (mine !== sequence.current) return
         setReading(false)
@@ -86,13 +95,14 @@ export function ActivityGlue({ query, position }: { query: AuditListQuery; posit
             setActors(page.actors)
         }
         setView({ key, rows: page.items, nextCursor: page.nextCursor, failed: false })
-    }, [key, filters, cursor, zone])
+    }, [key, filters, cursor, zone, fetchJson])
 
     useEffect(() => {
         // `load` sets state only once the response lands: syncing with an external system, as the dashboard's refreshers.
         // eslint-disable-next-line react-hooks/set-state-in-effect
         void load()
     }, [load])
+    useEffect(() => () => inFlight.current?.abort(), [])
 
     /** The URL for filters and a page of them, without the page for the first. */
     const href = (nextQuery: AuditListQuery, nextPosition: AuditListPosition = {}) => {

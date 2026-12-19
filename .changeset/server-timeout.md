@@ -1,13 +1,13 @@
 ---
-'@sssb/cdk': patch
-'@sssb/kit': patch
+'@sssb/cdk': minor
+'@sssb/kit': minor
 ---
 
 ### A longer server timeout is one parameter, and the tick's windows follow it
 
 **Kind.** operator
 
-**Action.** optional
+**Action.** required
 
 **What changed.** `params.server.timeoutSeconds` in `config/params.ts` (a whole number of seconds from 30 to 180, 30
 when left out) is the server function's timeout: `SssbApp` sets it on the function, passes it to the server as
@@ -23,8 +23,10 @@ requests through the distribution still get CloudFront's 30 seconds to answer, w
 out of bounds fails the synth, and on the server a malformed `SERVER_TIMEOUT_SECONDS` fails what reads it (the tick,
 inbound mail's intake, a personal-data run), naming the variable.
 
-**To adopt.** An app whose in-process jobs need more than 30 seconds inside the tick sets the limit in
-`config/params.ts`:
+**To adopt.** `server` is now a group of `params` that `SssbApp` reads, and it refuses any key in it but
+`timeoutSeconds` at synth (`SssbApp: params.server has no <key> (it takes timeoutSeconds)`): an app that kept settings
+of its own under `params.server` moves them to a group of another name before it upgrades. An app whose in-process jobs
+need more than 30 seconds inside the tick sets the limit in `config/params.ts`:
 
 ```ts
 server: {

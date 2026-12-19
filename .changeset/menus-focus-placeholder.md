@@ -4,7 +4,7 @@
 
 ### SSSB's menus pass axe when open, and the notification bell is a dialog
 
-**Kind.** scaffold
+**Kind.** seam
 
 **Action.** optional
 
