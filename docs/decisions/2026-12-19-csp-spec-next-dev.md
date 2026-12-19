@@ -9,14 +9,16 @@ the request's nonce, on two scripts the dev server adds:
 - `_next/static/chunks/[turbopack]_browser_dev_hmr-client_hmr-client_ts_….js`, nonce `""`;
 - an empty inline script, nonce `""`.
 
-The test never reached its violation check. The hydration test, which watches the same page under `next dev`, saw no
-violation: `'strict-dynamic'` lets the nonced scripts load the dev server's.
+Neither is in the server's HTML, whose scripts all carry the nonce: the dev client inserts both. The test never reached
+its violation check. The hydration test, which watches the same page under `next dev`, saw no violation: a nonced
+script loads the HMR client, which `'strict-dynamic'` allows, and an inline script with no source text runs nothing and
+is never checked.
 
 ## What was decided
 
 - **Split the test, and skip only the script-level check under `next dev`.** The first test now checks the policy's
   header, that a second request gets another nonce, and that the policy refuses nothing, under `next dev` and the
-  production build alike. A new test, "every script the server rendered carries the nonce", runs only where
+  production build alike. A new test, "every script on the page carries the nonce", runs only where
   `E2E_BUILD=1` (`test.skip(!production, …)`), which is CI's e2e. So the violation check now runs under `next dev`
   too, which it never reached before.
 - **Rejected: tolerating the dev server's scripts by name.** The HMR client's chunk name is Turbopack's and changes
