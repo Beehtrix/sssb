@@ -1,16 +1,17 @@
 import type { ProofNeeded, SecondFactorClient, SecondFactorOutcome, SecondFactorProof } from '../ports/second-factor'
 
 /**
- * ONE table of reverification scenarios, which both second-factor clients must walk the same way: the simulated one
- * over the fake's routes (`../server-lib/simulated-second-factor.test.ts`) and the real one over a Clerk whose rule is
- * modelled (`./real/security-form.test.tsx`). Test-only (its name keeps it out of the package and out of Vitest's
+ * ONE table of reverification scenarios, which three second-factor clients must walk the same way: the simulated one
+ * over the fake's routes (`../server-lib/simulated-second-factor.test.ts`), the real one over a Clerk whose rule is
+ * modelled (`./real/security-form.test.tsx`), and the static demo's twin (`../demo-static/second-factors.test.ts`). Test-only (its name keeps it out of the package and out of Vitest's
  * collection).
  *
- * THE EXPECTATIONS ARE SSSB'S MODEL OF CLERK, NOT CLERK'S MEASURED BEHAVIOUR: once a session's last check is older than
- * the reverification window (10 minutes by default), Clerk asks for a fresh one before `createTOTP`, `disableTOTP` and
- * `createBackupCode`, at the person's strongest factor (a password for a person with no second factor, a code for one
- * with an app), and a check passed refreshes the session's. SSSB's real screen also asks a code itself before every
- * removal and renewal, which refreshes it, so the window changes only a set-up. Cutover row `auth-second-factor` asks
+ * THE EXPECTATIONS ARE SSSB'S MODEL OF CLERK, NOT CLERK'S MEASURED BEHAVIOUR: once the session's last check of the
+ * person's strongest factor (a code for a person with an app; the first factor, sign-in or password, for one with none)
+ * is older than the reverification window (10 minutes by default), Clerk asks for a fresh one before `createTOTP`,
+ * `disableTOTP` and `createBackupCode`, and a check passed refreshes the session's at its level. SSSB's real screen also
+ * asks a code itself before every removal and renewal, which refreshes it, so the window changes only a set-up, a
+ * set-up after a removal included (the code does not refresh the first factor's check). Cutover row `auth-second-factor` asks
  * for these levels on a live instance; once recorded, the rows here follow what was recorded, and the fake with them.
  */
 

@@ -9,12 +9,12 @@ import {
     secondFactorState,
     type SecondFactorState,
 } from '../../core/second-factor'
+import { DEFAULT_REVERIFICATION_MINUTES, LOCKOUT_MS, MAX_FAILED_ATTEMPTS } from '../../core/simulated-identity'
 import { base32Decode, generateTotpSecret, hotp, otpauthUri, totpCode, totpStep, verifyTotp } from '../../core/totp'
 import type { SecondFactorProof } from '../../ports/second-factor'
 import { writeJsonAtomic } from './atomic-write'
 import { dataDir } from './data-dir'
 
-import { DEFAULT_REVERIFICATION_MINUTES, LOCKOUT_MS, MAX_FAILED_ATTEMPTS } from '../../core/simulated-identity'
 /**
  * The fake identity provider's second factors: what a simulated world's people have set up, kept in
  * `<data dir>/auth/second-factor.json` beside the invitations and the dynamic people (./auth.ts), as the same

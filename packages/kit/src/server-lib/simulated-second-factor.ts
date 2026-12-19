@@ -28,11 +28,12 @@ import type { SecondFactorProof } from '../ports/second-factor'
  * - GET `second-factor/state`: `{ factors, backupCodes }`.
  * - POST `second-factor/start` `{ proof? }`: a new pending authenticator secret, `{ status: 'done', value: { secret, uri } }`.
  *   Clerk's reverification, as SSSB models it: a person with no second factor whose session's last check of their first
- *   factor (its sign-in, or a password it proved since; a code does not count) is older than the window (`reverificationWindowMinutes`, 10 minutes by
- *   default) is first asked for their password, `{ status: 'confirm', needs: ['password'] }`, and sets up once
- *   `{ proof: { password } }` is their simulated password (`simulatedPassword`), which the session's `ff` claim then
- *   records. A wrong one is `invalid-code`, as the real client reports Clerk's, and is not counted towards a lockout (Clerk's
- *   policy for passwords is unverified, so the fake keeps its own, for codes only).
+ *   factor (its sign-in, or a password it proved since; a code does not count) is older than the window
+ *   (`reverificationWindowMinutes`, 10 minutes by default) is first asked for their password,
+ *   `{ status: 'confirm', needs: ['password'] }`, and sets up once `{ proof: { password } }` is their simulated password
+ *   (`simulatedPassword`), which the session's `ff` claim then records. A wrong one is `invalid-code`, as the real client
+ *   reports Clerk's (`form_password_incorrect`), and is not counted towards a lockout (Clerk's policy for passwords is
+ *   unverified, so the fake keeps its own, for codes only).
  * - POST `second-factor/confirm` `{ code }`: sets it up, answering the backup codes once.
  * - POST `second-factor/remove` and `second-factor/backup-codes`: without a proof, `{ status: 'confirm', needs: ['code'] }`
  *   (or a refusal when the change cannot start), whatever the session's age, as the real screen asks for a fresh check

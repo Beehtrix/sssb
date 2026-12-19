@@ -14,15 +14,16 @@ export const MAX_FAILED_ATTEMPTS = 5
 export const LOCKOUT_MS = 5 * 60_000
 
 /**
- * How long after its last check a session may set up a second factor without proving it is the person again, in
- * minutes: Clerk's reverification window, 10 minutes by default (the `second-factor` guide topic). The server's simulated world
- * takes another from `SIMULATED_REVERIFICATION_MINUTES`; the static demo keeps this one.
+ * How long after its last first-factor check (sign-in or password) a session of a person with no second factor may set
+ * one up without proving it is them again, in minutes: Clerk's reverification window, 10 minutes by default (the
+ * `second-factor` guide topic). The server's simulated world takes another from `SIMULATED_REVERIFICATION_MINUTES`; the
+ * static demo keeps this one.
  */
 export const DEFAULT_REVERIFICATION_MINUTES = 10
 
 /**
  * The password a simulated person's account has, for the one place the simulated world asks for it: proving it is them
- * again before a set-up, once the session's last check is past the window. Signing in asks for none (the simulated
+ * again before a set-up, once the session's last first-factor check is past the window. Signing in asks for none (the simulated
  * world signs anyone in with one click), so it guards nothing: it is there so the reverification step can be walked,
  * and the demo fill types it.
  */
