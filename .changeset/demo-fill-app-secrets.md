@@ -20,8 +20,9 @@
   Hand the kinds to `SimulatorHost` and `DemoShell` as `demoFill`.
 - **Save offer.** `<DemoFill … offerToSave={value} />` offers to save a new secret.
 - **Own frame.** `frame` draws the control in a frame of the app's own.
-- **New check.** The new conformance check `simulated-only` fails a routing file under `src/app`, or `src/proxy`,
-  `src/middleware` or `src/instrumentation*`, that reaches a simulated-only module of SSSB's by a static import:
+- **New check.** The new conformance check `simulated-only` fails a routing file under `src/app`, `src/proxy`,
+  `src/middleware`, `src/instrumentation*`, or a seam module SSSB loads (the top of `src/app-config`, and its
+  `db/migrations`, `db/rls-proofs` and `db/schema`), that reaches a simulated-only module of SSSB's by a static import:
   `@sssb/kit/components/simulator/*`, `@sssb/kit/demo-static/*` (but its `tour/start-tour` slot and its contracts)
   or `@sssb/kit/components/demo-fill/app-kinds`.
 

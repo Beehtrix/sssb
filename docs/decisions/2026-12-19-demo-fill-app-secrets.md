@@ -32,9 +32,11 @@ would ride into every real build; and a seam module cannot reach the static demo
 `entry` must read. Each host's entry is written once, by the app: a server's asks a route of its own under
 `src/app/api/simulator/` (404 outside a simulated world); a static demo's reads its world.
 
-`defineDemoFillKinds`, from a new published subpath, `@sssb/kit/components/demo-fill/app-kinds`, is the only way to
-make the value the hosts take, which is a branded type. It checks each name, keeper and function. It also marks the
-module that defines an app's demo sources, which is what lets a check find that module.
+`defineDemoFillKinds`, from a new published subpath, `@sssb/kit/components/demo-fill/app-kinds`, makes the value the
+hosts take, a branded type that nothing else makes short of a cast. It checks each name, keeper and function, and the
+provider checks again, dropping any entry that is not `app:<name>` with a keeper SSSB names, so a cast or plain
+JavaScript cannot stand an app's entry in for one of SSSB's kinds. Importing it also marks the module that defines an
+app's demo sources, which is what lets a check find that module.
 
 **Save, then fill.** A field offers to keep a new secret with `<DemoFill secret={…} offerToSave={value} />`. The control
 offers that only for a kind whose source can `save`. Today none of SSSB's own kinds saves: its codes come from the
@@ -43,9 +45,10 @@ person's password, and its `save` will keep the one they set.
 
 **Show, Copy and Fill.** In fill mode the person's entry is masked until Show. Show, Copy and Fill each ask the source
 afresh: an authenticator's code changes, and a secret may have been saved since. A value with line breaks, such as a
-PEM key, is shown with them, and Fill hands it over unchanged. One action runs at a time. An answer that arrives after
-the field has gone is dropped. What the source cannot give is said in a status line: nothing saved, no new code yet, or
-a failure.
+PEM key, is shown with them, and Fill hands it over unchanged. One action runs at a time, a save included: a new value offered while one is being kept waits
+for it. Save reads "Saved" only while the value offered is the one it kept, so a new value offers Save again. An answer
+that arrives after the field has gone is dropped. What the source cannot give is said in a status line: nothing saved,
+no new code yet, or a failure, and a shown value it can no longer give (a spent code) is hidden.
 
 **SSSB's default framing: a stand-in named for the product it plays, not a "Demo:" button.** The control is headed
 "In Ana's authenticator app" (or "password manager"). Under the heading, one line says it is a demo stand-in, outside
@@ -64,17 +67,24 @@ and an id for labelling. The app draws them in a frame of its own, such as its o
 the heading and the stand-in line, which say what plays the keeper.
 
 **The guard, on the app's side.** 4a's kit test reads the kit's own import graph. A new conformance check,
-`simulated-only` (`packages/kit/src/testing/conformance/simulated-only.ts`), reads the app's. It starts from the files
-Next loads in a real build: every routing file under `src/app`, and `src/proxy`, `src/middleware` and
-`src/instrumentation*`. It follows the app's own imports, and fails if a file so reached loads a simulated-only module:
+`simulated-only` (`packages/kit/src/testing/conformance/simulated-only.ts`), reads the app's. It starts from the files a
+real build loads:
+
+- every routing file under `src/app`, and `src/proxy`, `src/middleware` and `src/instrumentation*`, which Next loads;
+- the seam modules SSSB's own real-build code loads by name: every module at the top of `src/app-config`, and
+  `db/migrations`, `db/rls-proofs` and `db/schema`. A deeper file there, such as a preset operation's static half,
+  which only the static demo loads, is judged only if one of these reaches it.
+
+It follows the app's own imports, and fails if a file so reached loads a simulated-only module:
 
 - `@sssb/kit/components/simulator/*`;
 - `@sssb/kit/demo-static/*`, except `tour/start-tour` (a slot made for a real build) and the contract modules, which
   hold only types;
 - `@sssb/kit/components/demo-fill/app-kinds`, which every module defining an app's kinds imports.
 
-An `import()` is not followed, since it is how a module is kept to simulated mode. The check cannot tell whether that
-`import()` sits behind `isSimulated`, and says so. Both of SSSB's apps pass. Its first run on the showcase flagged
+An `import()` is not followed, since it is how a module is kept to simulated mode. It cannot read whether that
+`import()` sits behind `isSimulated`, a type import written with only inline `type` names under
+`verbatimModuleSyntax`, a path alias but `@/`, or a workspace package, and its comment says so. Both of SSSB's apps pass. Its first run on the showcase flagged
 `start-tour`, which is the reason for the exception above. It was seen to fail: a static import of `SimulatorHost` in
 the starter's locale layout turned the starter's suite red, naming the layout, and it went green once restored. The
 kit's own test now counts `app-kinds` too. A re-export of it from the sign-in code step turned that test red.

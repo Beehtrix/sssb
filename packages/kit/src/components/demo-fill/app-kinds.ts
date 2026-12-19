@@ -5,9 +5,9 @@ export type { AppSecretKind, DemoFillSource } from './context'
 declare const appKindsBrand: unique symbol
 
 /**
- * An app's own kinds of secret for the demo fill, as `defineDemoFillKinds` made them: only that function makes one, so
- * a module that hands the hosts app kinds imports it, and the conformance suite's `simulated-only` check can see that
- * module is one no real build may load.
+ * An app's own kinds of secret for the demo fill, as `defineDemoFillKinds` made them: nothing else makes one short of
+ * a cast (which the provider guards against too), so a module that hands the hosts app kinds imports it, and the
+ * conformance suite's `simulated-only` check can see that module is one no real build may load.
  */
 export interface DemoFillAppKinds {
     readonly [appKindsBrand]: true
