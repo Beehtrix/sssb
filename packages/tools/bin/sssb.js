@@ -95,6 +95,11 @@ const COMMANDS = {
         summary:
             "write a new app into this workspace from SSSB's starter, with a port slot of its own, and name it in sssb.apps",
     },
+    'clear-second-factor-records': {
+        load: () => import('../src/commands/clear-second-factor-records.js'),
+        summary:
+            "remove the sssbSecondFactorsSeen key SSSB 0.32-0.33 wrote into Clerk users' private metadata (a dry run unless --apply)",
+    },
     ci: {
         load: () => import('../src/commands/ci.js'),
         summary:
