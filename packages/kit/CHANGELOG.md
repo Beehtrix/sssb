@@ -1,5 +1,35 @@
 # @sssb/kit
 
+## 0.36.0
+
+### Minor Changes
+
+- An un-awaited `canReadAuditList(user)` fails lint, and `credentialKind` is required on the audit list's rows
+- A framework exemption's `calls` gate counts only the kit's own function
+- A device login: a CLI with no browser gets a personal API token from the person's own session
+- Framework migration 0043 adds `device_logins` and `device_login_rates`, the store of a device login
+- The scheduled tick sweeps expired command-line login codes and device login requests
+- Framework migration 0044: personal tokens' second-factor mark and restore guard
+- Personal API tokens: revoked after a restore, a rejoin or a new second-factor requirement, and never listed by a token
+
+### Patch Changes
+
+- The contract runner's embedded Postgres keeps its server log out of the test output
+- The contract runner says its embedded Postgres exited before it was ready, not "undefined"
+- The device login's rate rows stay bounded for one holder of an IPv6 /48, and the login sweep keeps up with a burst
+- `kitFetch` refuses an `attemptTimeoutMs` that is no time
+- `kitFetch` fails fast offline, lets a slow read finish, and frees its abort listeners
+- Sentry no longer receives credential headers an app or provider names
+- Sentry no longer receives query strings, fragments, user names or session identities
+- Sentry no longer receives a URL's user name and password, nor the SDK's internal error events unscrubbed
+- The scheduled tick no longer spends its whole time limit waiting on a database that does not answer
+- The personal tokens section labels a token revoked after a restore or for a missing second factor
+- The static demo can show the personal API tokens section
+- A tour script press whose page never leaves is reported as the step's miss
+- A tour's script press whose page is slow to come is no longer called a miss after 15 seconds
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.36.0/docs/releases/v0.36.0.md
+
 ## 0.35.0
 
 ### Minor Changes

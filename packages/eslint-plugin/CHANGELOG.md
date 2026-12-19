@@ -1,5 +1,17 @@
 # @sssb/eslint-plugin
 
+## 0.36.0
+
+### Minor Changes
+
+- An un-awaited `canReadAuditList(user)` fails lint, and `credentialKind` is required on the audit list's rows
+
+### Patch Changes
+
+- `sssb/await-audit-list-check` passes React's `use` and a promise awaited later from a `const`
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.36.0/docs/releases/v0.36.0.md
+
 ## 0.35.0
 
 No changes in this release.

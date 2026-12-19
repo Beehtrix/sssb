@@ -1,5 +1,13 @@
 # @sssb/create
 
+## 0.36.0
+
+### Patch Changes
+
+- The generated `knip.json` no longer ignores `@sssb/app-config`
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.36.0/docs/releases/v0.36.0.md
+
 ## 0.35.0
 
 ### Minor Changes

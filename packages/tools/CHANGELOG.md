@@ -1,5 +1,19 @@
 # @sssb/tools
 
+## 0.36.0
+
+### Minor Changes
+
+- `sssb package-server` refuses a dotenv file in `public/` or `.next/static`, and a link to one
+- `sssb package-server` refuses a link from `public/` or `.next/static` into the repository, the build output or a credential file
+- `sssb check-server` listens on loopback only, and `sssb package-server` refuses a link out of the app
+
+### Patch Changes
+
+- `sssb package-server` refuses a `public` that is a file, and `sssb check-server` asks where it proved its port free
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.36.0/docs/releases/v0.36.0.md
+
 ## 0.35.0
 
 ### Minor Changes
