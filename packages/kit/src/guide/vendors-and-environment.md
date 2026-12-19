@@ -108,8 +108,9 @@ Read this before adding a vendor SDK, reading configuration or the environment, 
   provider in one of your own that relies on Clerk's internals. Without a policy the nonce is `undefined`, which
   changes nothing. SSSB's recipe on a strict Content-Security-Policy, in its repository, gives the proxy, the policy and a production-build test.
 - Three fakes are looser or stricter than the vendor they stand for. The fake model replays a recorded fixture keyed by
-  model, system prompt and messages, so `maxTokens` never cuts an answer and `timeoutMs` is checked but never trips:
-  test the cut and the deadline with a fixture entry that has a `failure`. A webhook target that is a host name is
-  accepted in dev without being resolved, where a deployment refuses a private or unresolvable one. A fake storage key is
-  a file path, so `a/../a` and `a//b` collapse and a key ending `.meta.json` or equal to `upload-secret` is refused:
-  keep keys off those shapes.
+  model, system prompt and messages (and a tool loop's tools), so `maxTokens` never cuts an answer and `timeoutMs` is
+  checked but never trips: test the deadline with a fixture entry whose `failure` is `timed-out`, and the cut with an
+  entry whose recorded answer is cut short (a deployment cuts at 1,024 tokens when `maxTokens` is unset). A webhook
+  target that is a host name is accepted in dev without being resolved, where a deployment refuses a private or
+  unresolvable one. A fake storage key is a file path, so `a/../a` and `a//b` collapse and a key ending `.meta.json` or
+  equal to `upload-secret` is refused: keep keys off those shapes.
