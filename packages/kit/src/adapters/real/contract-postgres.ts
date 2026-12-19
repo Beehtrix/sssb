@@ -156,7 +156,13 @@ export async function startContractServer(label: string, options: ContractServer
             await server.initialise()
             await server.start()
         } catch (error) {
-            const cause = error instanceof Error ? error.message : String(error)
+            // embedded-postgres's `start` rejects with nothing when the server exits before it says it is ready.
+            const cause =
+                error instanceof Error
+                    ? error.message
+                    : error === undefined
+                      ? 'it exited before it was ready'
+                      : String(error)
             throw new Error(
                 `the contract suite's embedded Postgres (port ${port}) did not start (${cause}); ${logTail(log.tail())}`,
                 { cause: error },
