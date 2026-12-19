@@ -776,7 +776,7 @@
             "too-many": "Demasiados intentos. Inténtelo más tarde.",
             "invalid-label": "Escriba un nombre de token de hasta 100 caracteres.",
             "invalid-expiry": "Ese vencimiento no está permitido.",
-            "team-changed": "El equipo cambió desde que se abrió esta página. Vuelve a buscar el código."
+            "team-changed": "Tu equipo cambió desde que se abrió esta página. Recárgala y vuelve a escribir el código."
         }
     },
     "personalDataRequests": {

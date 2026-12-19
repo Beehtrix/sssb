@@ -11,8 +11,12 @@ import type { DB } from './schema'
  * sees a code's text; here there are only hashes.
  */
 
-/** How many requests may wait at once from one network (an IPv4 address, an IPv6 /64) in a tenant. */
-const LIVE_PER_NETWORK = 5
+/**
+ * How many requests may wait at once from one network (an IPv4 address, an IPv6 /64) in a tenant: a backstop at the
+ * most its start rate lets in over a request's life, so a fleet of agents behind one gateway is held by the rate, and
+ * locking a network out takes sustained traffic rather than a handful of requests.
+ */
+const LIVE_PER_NETWORK = 300
 /**
  * How many requests from addresses the server cannot know may wait at once in a tenant: they have no network, so this
  * one ceiling holds them all (off `SssbApp`'s distribution only). Requests from known networks do not count against it.
@@ -149,6 +153,19 @@ export async function decideDeviceLogin(
             .where('approved_at', 'is', null)
             .where('denied_at', 'is', null)
             .where('expires_at', '>', family.currentTime())
+            // Not while an erasure of the person runs: an approval written after its step would name them again.
+            .where(({ not, exists, selectFrom }) =>
+                not(
+                    exists(
+                        selectFrom('personal_data_requests')
+                            .select('id')
+                            .where('tenant_id', '=', tenantId)
+                            .where('kind', '=', 'erase')
+                            .where('state', 'in', ['running', 'settling'])
+                            .where('subject_user_id', '=', decision.userId),
+                    ),
+                ),
+            )
             .returning('id')
             .executeTakeFirst()
         if (!row) return false
@@ -158,7 +175,8 @@ export async function decideDeviceLogin(
             credential: { kind: 'session', id: null },
             action: decision.approve ? 'device-login.approved' : 'device-login.denied',
             subjectType: 'PersonalToken',
-            detail: { owner: decision.userId },
+            // The request decided, so a token collected from it can be traced back to this decision.
+            detail: { owner: decision.userId, request: row.id },
         })
         return true
     })
@@ -205,6 +223,8 @@ export type DevicePoll =
     | { state: 'pending' | 'slow-down' | 'expired' | 'denied' | 'unknown' }
     | {
           state: 'approved'
+          /** The request's id, for `claimDeviceLogin`. */
+          id: string
           orgId: string
           userId: string
           tokenLabel: string
@@ -221,7 +241,7 @@ const SLOW_DOWN_SECONDS = 5
  * - `unknown`: no such request in the tenant;
  * - `expired`, `denied`: it ends, and the row is deleted;
  * - `slow-down`: polled again within its interval, which grows by five seconds (to at most sixty);
- * - `approved`: the decision, and the row is deleted, so a second poll finds nothing;
+ * - `approved`: the decision, left in place for `claimDeviceLogin`;
  * - `pending`: the person has not decided; its last poll is now.
  *
  * The row is read with a lock, so two polls of one code at once are judged one after the other.
@@ -258,9 +278,11 @@ export async function pollDeviceLoginRow(db: DbPort, tenantId: string, deviceHas
             return { state: 'denied' }
         }
         if (row.approved_at !== null && row.user_id !== null && row.org_id !== null && row.token_label !== null) {
-            await gone().execute()
+            // Answered, not yet taken: the caller checks the person's standing, then claims it (`claimDeviceLogin`), so a
+            // failure in between (the identity provider down) leaves the approval for the next poll.
             return {
                 state: 'approved',
+                id: row.id,
                 orgId: row.org_id,
                 userId: row.user_id,
                 tokenLabel: row.token_label,
@@ -288,5 +310,22 @@ export async function pollDeviceLoginRow(db: DbPort, tenantId: string, deviceHas
             .where('id', '=', row.id)
             .execute()
         return { state: 'pending' }
+    })
+}
+
+/**
+ * Takes an approved request, ONCE: deletes it and answers true, or false when another poll took it first. The device
+ * code collects once: of two polls that both saw the approval, one claims it.
+ */
+export async function claimDeviceLogin(db: DbPort, tenantId: string, id: string): Promise<boolean> {
+    return db.withTenant(tenantId, async (trx) => {
+        const row = await trx
+            .deleteFrom('device_logins')
+            .where('tenant_id', '=', tenantId)
+            .where('id', '=', id)
+            .where('approved_at', 'is not', null)
+            .returning('id')
+            .executeTakeFirst()
+        return row !== undefined
     })
 }

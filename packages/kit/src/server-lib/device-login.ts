@@ -3,6 +3,7 @@ import { isIP } from 'node:net'
 import { auth, db } from '../adapters/index'
 import { authSettings } from '../adapters/auth-tenancy'
 import {
+    claimDeviceLogin,
     decideDeviceLogin as decideRow,
     findWaitingDeviceLogin,
     hitDeviceLoginRate,
@@ -56,9 +57,9 @@ const INTERVAL_SECONDS = 5
 /** Polls of codes that name no request, per network per minute in a tenant. */
 const MISSES_PER_NETWORK_PER_MINUTE = 120
 /** Requests asked for per network (an IPv4 address, an IPv6 /64) per minute in a tenant. */
-const STARTS_PER_NETWORK_PER_MINUTE = 10
+const STARTS_PER_NETWORK_PER_MINUTE = 30
 /** Requests asked for per IPv6 /48 per minute in a tenant: looser, since one site holds many /64s. */
-const STARTS_PER_SITE_PER_MINUTE = 50
+const STARTS_PER_SITE_PER_MINUTE = 120
 /** The approval page's lookups and decisions per person per minute, right or wrong. */
 const LOOKUPS_PER_PERSON_PER_MINUTE = 20
 const MINUTE_MS = 60_000
@@ -377,8 +378,10 @@ export async function pollDeviceLogin(input: {
         case 'approved': {
             // Still a member of the team now: an approval made just before the person was removed mints nothing after it.
             const org = await orgIdentityForId(db, tenantId, polled.orgId)
-            if (!org || !(await auth.getMember(org.slug, polled.userId, { tenantId })))
-                return { error: 'access_denied' }
+            const member = org ? await auth.getMember(org.slug, polled.userId, { tenantId }) : null
+            // Claimed only now, so a failure above leaves the approval for the next poll; a refusal spends it.
+            if (!(await claimDeviceLogin(db, tenantId, polled.id))) return { error: 'invalid_grant' }
+            if (!member) return { error: 'access_denied' }
             const issued = await issuePersonalToken({
                 tenantId,
                 orgId: polled.orgId,

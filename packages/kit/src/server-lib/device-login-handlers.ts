@@ -51,7 +51,11 @@ async function sessionPerson(user: AuthUser): Promise<DeviceLoginPerson> {
 
 function refused(error: unknown): Response {
     if (error instanceof DeviceLoginRefusedError) {
-        return Response.json({ error: error.code }, { status: error.code === 'too-many' ? 429 : 400 })
+        if (error.code === 'too-many') {
+            // A fixed window of a minute: by then the count has started again.
+            return Response.json({ error: error.code }, { status: 429, headers: { 'retry-after': '60' } })
+        }
+        return Response.json({ error: error.code }, { status: 400 })
     }
     throw error
 }

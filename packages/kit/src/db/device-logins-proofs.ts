@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { sql } from 'kysely'
 import {
+    claimDeviceLogin,
     decideDeviceLogin,
     findWaitingDeviceLogin,
     hitDeviceLoginRate,
@@ -294,9 +295,8 @@ async function proveStore(
         intervalSeconds: 5,
         lifetimeMs: 10 * 60_000,
     })
-    // five may wait from one network; the sixth is refused, and a code's hash is never stored twice
+    // a network's waiting requests are capped (300, by count below), and a code's hash is never stored twice
     for (let i = 0; i < 5; i++) expect(await insertDeviceLogin(dbPort, login(`n${i}`))).toBe('stored')
-    expect(await insertDeviceLogin(dbPort, login('n5'))).toBe('too-many')
     expect(await insertDeviceLogin(dbPort, { ...login('n0'), networkKey: null })).toBe('taken')
     // an unknown address shares no network's bucket
     expect(await insertDeviceLogin(dbPort, { ...login('unknown'), networkKey: null })).toBe('stored')
@@ -334,9 +334,14 @@ async function proveStore(
         JSON.stringify([{ action: 'device-login.approved', credential_kind: 'session' }]),
     )
     const collected = await pollDeviceLoginRow(dbPort, alphaTenantId, deviceHash)
-    expect(JSON.stringify(collected)).toBe(
+    if (collected.state !== 'approved') throw new Error(`expected approved, got ${collected.state}`)
+    expect(JSON.stringify({ ...collected, id: undefined })).toBe(
         JSON.stringify({ state: 'approved', orgId, userId: person, tokenLabel: 'laptop', expiresInDays: 30 }),
     )
+    // Answered, not taken: a second poll sees it too, and of two claims one wins.
+    expect((await pollDeviceLoginRow(dbPort, alphaTenantId, deviceHash)).state).toBe('approved')
+    expect(await claimDeviceLogin(dbPort, alphaTenantId, collected.id)).toBe(true)
+    expect(await claimDeviceLogin(dbPort, alphaTenantId, collected.id)).toBe(false)
     expect((await pollDeviceLoginRow(dbPort, alphaTenantId, deviceHash)).state).toBe('unknown')
 
     // a denial ends the request at the next poll

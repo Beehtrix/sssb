@@ -158,6 +158,8 @@ export interface DeviceLogin {
     userCode: string
     /** The token once the person approves; rejects on a denial, an expiry, a refusal or `stop()`. */
     token: Promise<string>
+    /** The team the token acts in, once collected: show it, since whoever approved decided who the CLI acts as. */
+    team(): string | null
     stop(): void
 }
 
@@ -198,6 +200,7 @@ export async function startDeviceLogin(options: DeviceLoginOptions): Promise<Dev
     }
     const deviceCode = started.deviceCode
     let stopped = false
+    let team: string | null = null
     let timer: ReturnType<typeof setTimeout> | undefined
     const token = new Promise<string>((resolve, reject) => {
         let interval = started.interval ?? 5
@@ -205,8 +208,15 @@ export async function startDeviceLogin(options: DeviceLoginOptions): Promise<Dev
             if (stopped) return reject(new Error('stopped'))
             post('/api/cli-login/device/token', { deviceCode })
                 .then(async (answer) => {
-                    const body = (await answer.json().catch(() => ({}))) as { token?: string; error?: string }
-                    if (answer.ok && typeof body.token === 'string') return resolve(body.token)
+                    const body = (await answer.json().catch(() => ({}))) as {
+                        token?: string
+                        error?: string
+                        row?: { teamName?: string | null }
+                    }
+                    if (answer.ok && typeof body.token === 'string') {
+                        team = body.row?.teamName ?? null
+                        return resolve(body.token)
+                    }
                     if (body.error === 'authorization_pending' || body.error === 'slow_down') {
                         if (body.error === 'slow_down') interval += 5
                         timer = setTimeout(once, interval * 1_000)
@@ -214,7 +224,10 @@ export async function startDeviceLogin(options: DeviceLoginOptions): Promise<Dev
                     }
                     reject(new Error(`the device login ended: ${answer.status} ${body.error ?? ''}`.trim()))
                 })
-                .catch((error: unknown) => reject(error instanceof Error ? error : new Error(String(error))))
+                // A network hiccup is one missed poll, not the end of the login: the request lives on until it expires.
+                .catch(() => {
+                    timer = setTimeout(once, interval * 1_000)
+                })
         }
         timer = setTimeout(once, interval * 1_000)
     })
@@ -222,6 +235,7 @@ export async function startDeviceLogin(options: DeviceLoginOptions): Promise<Dev
         verificationUri: started.verificationUri,
         userCode: started.userCode,
         token,
+        team: () => team,
         stop: () => {
             stopped = true
             clearTimeout(timer)
@@ -230,12 +244,14 @@ export async function startDeviceLogin(options: DeviceLoginOptions): Promise<Dev
 }
 
 async function main(): Promise<void> {
-    const [origin, mode] = process.argv.slice(2)
-    if (!origin) throw new Error('usage: tsx scripts/cli-login.ts <app origin> [--device]')
+    const [origin, mode, tenant] = process.argv.slice(2)
+    if (!origin) throw new Error('usage: tsx scripts/cli-login.ts <app origin> [--device [tenant slug]]')
     if (mode === '--device') {
-        const device = await startDeviceLogin({ origin })
+        const device = await startDeviceLogin({ origin, ...(tenant === undefined ? {} : { tenant }) })
         process.stderr.write(`Open ${device.verificationUri} and type the code ${device.userCode}\n`)
-        process.stdout.write(`${await device.token}\n`)
+        const token = await device.token
+        process.stderr.write(`Signed in, acting in the team ${device.team() ?? '(unknown)'}.\n`)
+        process.stdout.write(`${token}\n`)
         return
     }
     const login = await startLoopbackLogin({ origin })

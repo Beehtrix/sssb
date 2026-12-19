@@ -776,7 +776,7 @@
             "too-many": "Too many attempts. Try again later.",
             "invalid-label": "Enter a token name of up to 100 characters.",
             "invalid-expiry": "That expiry is not allowed.",
-            "team-changed": "The team changed since this page opened. Look the code up again."
+            "team-changed": "Your team changed since this page opened. Reload the page and type the code again."
         }
     },
     "personalDataRequests": {

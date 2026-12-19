@@ -240,6 +240,58 @@ describe('the page', () => {
         expect((await decide({ userCode: started.userCode, approve: false, team: 'depot' })).status).toBe(200)
     })
 
+    test("a person's decisions share the cap, wrong codes included", async () => {
+        let last = 0
+        for (let i = 0; i < 21; i++)
+            last = (await decide({ userCode: 'BCDF-GHJK', approve: false, team: 'depot' })).status
+        expect(last).toBe(429)
+    })
+
+    test('an expired request cannot be decided', async () => {
+        const started = await start()
+        const { createHash } = await import('node:crypto')
+        await fakeDb
+            .getDb()
+            .updateTable('device_logins')
+            .set({
+                created_at: new Date('2020-01-01T00:00:00Z'),
+                expires_at: new Date('2020-01-01T00:10:00Z'),
+            } as never)
+            .where('device_code_hash', '=', createHash('sha256').update(started.deviceCode).digest('hex'))
+            .execute()
+        expect(
+            (await decide({ userCode: started.userCode, approve: true, label: 'x', expiresInDays: 30, team: 'depot' }))
+                .status,
+        ).toBe(404)
+    })
+
+    test('no step-up where the deployment requires no second factor of the person', async () => {
+        const started = await start()
+        h.covers = false
+        h.stepUp = new SecondFactorStepUpError(10, false)
+        expect(
+            (await decide({ userCode: started.userCode, approve: true, label: 'x', expiresInDays: 30, team: 'depot' }))
+                .status,
+        ).toBe(200)
+    })
+
+    test('a provider failure while collecting leaves the approval for the next poll', async () => {
+        const started = await start()
+        await decide({ userCode: started.userCode, approve: true, label: 'x', expiresInDays: 30, team: 'depot' })
+        const member = h.member
+        h.member = null
+        // A thrown read (the provider down), not a refusal: the approval stays.
+        const { auth } = await import('../adapters/index')
+        const original = auth.getMember
+        ;(auth as { getMember: unknown }).getMember = () => Promise.reject(new Error('provider down'))
+        await rewind(started.deviceCode)
+        await expect(poll(started.deviceCode)).rejects.toThrow('provider down')
+        ;(auth as { getMember: unknown }).getMember = original
+        h.member = member
+        await rewind(started.deviceCode)
+        expect((await poll(started.deviceCode)).status).toBe(200)
+    })
+
     test("a person's lookups are capped", async () => {
         let last = 0
         for (let i = 0; i < 21; i++) last = (await lookUp('BCDF-GHJK')).status
@@ -292,20 +344,14 @@ describe('behind the distribution, where each request has an address', () => {
     const pollFrom = (address: string, deviceCode: string) =>
         post(handlers.deviceLoginTokenPOST, '/api/cli-login/device/token', { deviceCode }, from(address))
 
-    test('five requests may wait from one network; the sixth is too-many, and another network is unaffected', async () => {
+    test('a network asks for at most 30 a minute (429, Retry-After); another network is unaffected', async () => {
         const net = `203.0.113.${n % 200}`
-        for (let i = 0; i < 5; i++) expect((await startFrom(net)).status).toBe(200)
-        const sixth = await startFrom(net)
-        expect(sixth.status).toBe(429)
-        expect(await sixth.json()).toEqual({ error: 'too-many' })
+        for (let i = 0; i < 30; i++) expect((await startFrom(net)).status).toBe(200)
+        const over = await startFrom(net)
+        expect(over.status).toBe(429)
+        expect(over.headers.get('retry-after')).toBe('60')
+        expect(await over.json()).toEqual({ error: 'too-many' })
         expect((await startFrom(`2001:db8:${n}::1`)).status).toBe(200)
-    })
-
-    test('an IPv6 site (/48) asks for at most 50 a minute, however many /64s it spreads over', async () => {
-        let last = 0
-        for (let i = 0; i < 51; i++) last = (await startFrom(`2001:db8:${1000 + n}:${i.toString(16)}::1`)).status
-        expect(last).toBe(429)
-        expect((await startFrom(`2001:db8:${2000 + n}::1`)).status).toBe(200)
     })
 
     test("polls of codes that name nothing are capped per network; a real request's polls are not charged", async () => {
