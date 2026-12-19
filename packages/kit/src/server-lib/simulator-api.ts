@@ -1,4 +1,5 @@
 import { findOrg } from '@sssb/app-config/seed'
+import { simulatedPassword } from '../core/simulated-identity'
 import { authSettings } from '../adapters/auth-tenancy'
 import { refuseNonLocalDevHost } from '../adapters/dev-host'
 import { addressedOrigin, publicOrigin } from '../adapters/edge-headers'
@@ -429,8 +430,11 @@ export interface SimulatorAuthenticatorCode {
     code: string | null
 }
 
-/** What `second-factor/code` types: the app's current code, a written-down backup code, or a set-up's first code. */
-export type SimulatorCodeKind = 'authenticator' | 'backup' | 'setup'
+/**
+ * What `second-factor/code` types: the app's current code, a written-down backup code, a set-up's first code, or the
+ * account's simulated password (for the reverification step).
+ */
+export type SimulatorCodeKind = 'authenticator' | 'backup' | 'setup' | 'password'
 
 /** The session's own person: signed in, or signed in but for a second factor the deployment requires. */
 async function sessionPersonId(): Promise<string | null> {
@@ -443,24 +447,26 @@ async function sessionPersonId(): Promise<string | null> {
  * GET `second-factor/code?kind=&person=`: what a simulated person would type into a second-factor field, `null` when
  * they have nothing to type. `kind` is `authenticator` (the default: the code their app shows now, which the fake
  * takes, `currentAuthenticatorCode`), `backup` (a backup code they wrote down and have not spent, `writtenBackupCode`)
- * or `setup` (the code their app shows for the secret they are setting up, `pendingAuthenticatorCode`).
+ * or `setup` (the code their app shows for the secret they are setting up, `pendingAuthenticatorCode`), or `password`
+ * (their account's simulated password, `simulatedPassword`, which the reverification step before a set-up asks for).
  *
  * `person=person:<id>` names whose: the People tab's readout, and the demo fill on a sign-in's code step, where the
  * person being signed in has no session yet. That is THE SIMULATED WORLD'S OWN CONTROL, as `viewpoint` ("become this
  * person") is, which already signs the operator in as anyone with no code at all. Without `person` it is the session's
- * own person, and nobody when signed out: the demo fill on the security screen and the step-up. A set-up is only ever
- * the session's own, so `setup` takes no `person`.
+ * own person, and nobody when signed out: the demo fill on the security screen and the step-up. A set-up, and the
+ * reverification before one, are only ever the session's own, so `setup` and `password` take no `person`.
  */
 async function authenticatorCode(request: Request): Promise<Response> {
     const params = new URL(request.url).searchParams
     const kind = params.get('kind') ?? 'authenticator'
-    if (kind !== 'authenticator' && kind !== 'backup' && kind !== 'setup') return badRequest('unsupported kind')
+    if (kind !== 'authenticator' && kind !== 'backup' && kind !== 'setup' && kind !== 'password')
+        return badRequest('unsupported kind')
     const person = params.get('person')
     let personId: string | null
     if (person === null) {
         personId = await sessionPersonId()
     } else {
-        if (kind === 'setup') return badRequest("a set-up is the session's own")
+        if (kind === 'setup' || kind === 'password') return badRequest("a set-up is the session's own")
         if (!person.startsWith('person:')) return badRequest('unsupported person key')
         personId = person.slice('person:'.length)
         if (!listAllPeople().some((candidate) => candidate.id === personId)) return badRequest('unknown person')
@@ -468,11 +474,13 @@ async function authenticatorCode(request: Request): Promise<Response> {
     const code =
         personId === null
             ? null
-            : kind === 'backup'
-              ? writtenBackupCode(personId)
-              : kind === 'setup'
-                ? pendingAuthenticatorCode(personId)
-                : currentAuthenticatorCode(personId)
+            : kind === 'password'
+              ? simulatedPassword(personId)
+              : kind === 'backup'
+                ? writtenBackupCode(personId)
+                : kind === 'setup'
+                  ? pendingAuthenticatorCode(personId)
+                  : currentAuthenticatorCode(personId)
     const body: SimulatorAuthenticatorCode = { code }
     return Response.json(body)
 }
