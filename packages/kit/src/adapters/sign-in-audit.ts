@@ -9,9 +9,8 @@ import {
     DECLINED_TTL_MS,
     describeFailure,
     RuleThrew,
-    ruleSaysUnavailable,
+    saysDatabaseUnavailable,
     type SeenSession,
-    unavailable,
 } from './people-directory'
 import { serverSeam } from './server-seam'
 
@@ -41,8 +40,9 @@ import { serverSeam } from './server-seam'
  * - **Never the request's cost.** A write holds the request at most {@link WRITE_BUDGET_MS}, then lets it go on; the
  *   write may still land within two minutes of the request, by the database's clock. One that fails or runs over is
  *   logged by its SQLSTATE alone, not remembered, so the session's next request tries again; after one the database
- *   could not take (no answer in time, a connection or resource error), nothing is tried in the process for
- *   {@link FAILED_PROCESS_MS}. It never throws.
+ *   could not take (a connection or resource SQLSTATE, a network errno, or the transport's `DatabaseUnavailableError`:
+ *   `saysDatabaseUnavailable`), nothing is tried in the process for {@link FAILED_PROCESS_MS}. One that only runs past
+ *   its second holds off nothing but itself. It never throws.
  */
 export interface SignInAudit {
     seen(session: SeenSession): Promise<void>
@@ -125,11 +125,14 @@ export function signInAudit(db: DbPort, options: SignInAuditOptions): SignInAudi
             // The app's code, not the write: the key is left alone a while, and the process only when the rule's own
             // error says the database could not answer. Its message is the app's, and may name the person: never logged.
             decline(key)
-            if (ruleSaysUnavailable(error.thrown)) pausedUntil = now() + FAILED_PROCESS_MS
+            if (saysDatabaseUnavailable(error.thrown)) pausedUntil = now() + FAILED_PROCESS_MS
             log(`[sign-in-audit] peopleDirectoryRecords threw: ${describeFailure(error.thrown)}`)
             return
         }
-        if (unavailable(error)) pausedUntil = now() + FAILED_PROCESS_MS
+        // Only a database that could not answer holds off the process. One key's write that ran past its second (the
+        // `timeout` the budget's race reports) is no sign of it: that key is not remembered, and its session's next
+        // request tries again.
+        if (saysDatabaseUnavailable(error)) pausedUntil = now() + FAILED_PROCESS_MS
         log(`[sign-in-audit] a sign-in's write failed or ran over: ${describeFailure(error)}`)
     }
 

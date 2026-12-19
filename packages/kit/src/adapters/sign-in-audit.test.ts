@@ -3,6 +3,7 @@ import { orgIdForSlug } from '../db/org-lookup'
 import { tenantIdForSlug } from '../db/tenant-lookup'
 import type { PeopleDirectoryRule } from '../core/people-directory'
 import type { AuthUser } from '../ports/auth'
+import { DatabaseUnavailableError } from '../ports/errors'
 import type { DbPort } from '../ports/db'
 import { makeTestTmpDir } from '../testing/tmp-dir'
 import { DECLINED_TTL_MS, type SeenSession } from './people-directory'
@@ -220,20 +221,17 @@ describe('the sign-in recorder', () => {
     })
 
     it('never holds a request past its second, nor fails it, and tries again on a later request', async () => {
-        let clock = 0
+        // The process's clock stands still, so a pause, had there been one, would still hold.
         const logged: string[] = []
-        const recorder = signInAudit(counted(), { fixed: false, now: () => clock, log: (line) => logged.push(line) })
+        const recorder = signInAudit(counted(), { fixed: false, now: () => 0, log: (line) => logged.push(line) })
         // A database that does not answer: the request goes on after a second.
         instead = () => new Promise<never>(() => undefined)
         const started = Date.now()
         await recorder.seen(inTeam(CY, ids.depot))
         expect(Date.now() - started).toBeLessThan(2_500)
         expect(logged).toEqual(["[sign-in-audit] a sign-in's write failed or ran over: no answer within 1000 ms"])
-        // Nothing is tried while the process holds off, then the session's next request writes it.
+        // One key's overrun holds off nothing but itself: the session's next request writes it, at once.
         instead = null
-        await recorder.seen(inTeam(CY, ids.depot))
-        expect(writes).toBe(1)
-        clock += FAILED_PROCESS_MS
         await recorder.seen(inTeam(CY, ids.depot))
         expect(writes).toBe(2)
         expect(await rows()).toHaveLength(1)
@@ -241,6 +239,30 @@ describe('the sign-in recorder', () => {
         for (const line of logged) {
             expect(line).not.toContain(SESSION_ID)
             expect(line).not.toContain(sessionHash(SESSION_ID))
+        }
+    })
+
+    it('holds off the process only when the database could not answer', async () => {
+        for (const unavailable of [
+            Object.assign(new Error('connection lost'), { code: '08006' }),
+            Object.assign(new Error('too many connections'), { code: '53300' }),
+            new DatabaseUnavailableError('resuming'),
+            Object.assign(new Error('wrapped'), { cause: Object.assign(new Error('reset'), { code: 'ECONNRESET' }) }),
+        ]) {
+            writes = 0
+            let clock = 0
+            const recorder = signInAudit(counted(), { fixed: false, now: () => clock, log: () => undefined })
+            instead = () => Promise.reject(unavailable)
+            await recorder.seen(inTeam(CY, ids.depot))
+            // Nothing is tried while the process holds off, by anyone, then the session's next request writes it.
+            instead = null
+            await recorder.seen(inTeam(CY, ids.depot))
+            await recorder.seen(inTeam({ ...CY, orgSlug: 'annex' }, ids.annex))
+            expect(writes, unavailable.message).toBe(1)
+            clock += FAILED_PROCESS_MS
+            await recorder.seen(inTeam(CY, ids.depot))
+            expect(writes, unavailable.message).toBe(2)
+            await fakeDb.getDb().deleteFrom('audit_events').where('action', '=', 'sign-in.succeeded').execute()
         }
     })
 

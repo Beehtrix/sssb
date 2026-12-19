@@ -78,14 +78,17 @@ it.
   unique key a new row can meet is its fresh random id. The insert is one statement that also declines while an erasure
   of the person runs or settles, and past a two-minute deadline by the database's clock (or one more than three minutes
   ahead of it), as the people directory's sightings do. It answers `written`, `exists`, `erasing` or `late`.
-- **A process remembers what it settled** (`written`, `exists`, `erasing`), at most 10,000 keys, then forgets them
-  all, so a session costs one write per team per process. A write holds the request at most a second; one that fails,
-  runs over or comes back `late` is not remembered, so the session's next request tries again, and one the database
-  could not take holds the process off for 30 seconds, as the directory does. A write still on its way when its second
-  runs out is let go, so a hung connection is not joined by every later request. Under the provider's organizations a
-  session with no standing in a bound team is not remembered either (the next request may have gained it; deciding
-  costs no database call); under a fixed org source, a session the rule declined (or threw for), or whose home org
-  cannot be found, is left alone for five minutes, then asked about again, as the directory asks again.
+- **A process remembers what it settled** (`written`, `exists`, `erasing`), at most 10,000 keys, then forgets them all,
+  so a session costs one write per team per process. A write holds the request at most a second; one that fails, runs
+  over or comes back `late` is not remembered, so the session's next request tries again, and one the database could not
+  take (a connection or resource SQLSTATE, a network errno, or the Data API transport's `DatabaseUnavailableError`)
+  holds the process off for 30 seconds. One key's write that only runs past its second holds off nothing else: the
+  review found that reading it as an unavailable database paused every sign-in in the process for 30 seconds over one
+  slow write. A write still on its way when its second runs out is let go, so a hung connection is not joined by every
+  later request. Under the provider's organizations a session with no standing in a bound team is not remembered either
+  (the next request may have gained it; deciding costs no database call); under a fixed org source, a session the rule
+  declined (or threw for), or whose home org cannot be found, is left alone for five minutes, then asked about again, as
+  the directory asks again.
 - **Clock skew pauses the writes.** A write that comes back `late` within its one-second budget was not held up, so the
   database's clock differs from the server's by more than the window, and every later write would meet the same: the
   process logs it once and tries nothing for 30 seconds, then tries again.
