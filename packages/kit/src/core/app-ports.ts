@@ -14,9 +14,7 @@ export const APP_PORT_CHOICES = {
 } as const
 
 export type AppPortName = keyof typeof APP_PORT_CHOICES
-/** An app's `params.ports`: each optional port's choice, a port left out taking its default. */
-export type AppPorts = { readonly [P in AppPortName]?: (typeof APP_PORT_CHOICES)[P][number] }
-/** {@link AppPorts} with every port's choice, defaults filled in. */
+/** An app's declared ports (`params.ports`), with every port's choice, a port left out taking its default. */
 export type DeclaredPorts = { readonly [P in AppPortName]: (typeof APP_PORT_CHOICES)[P][number] }
 
 /**

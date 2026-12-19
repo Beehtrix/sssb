@@ -1,6 +1,7 @@
 ---
 '@sssb/kit': minor
 '@sssb/create': minor
+'@sssb/tools': minor
 ---
 
 ### The simulated world leaves out every optional port the app declares `none`, as its deployment does
@@ -18,7 +19,8 @@ storage `none`, "Download a copy" is not offered on the server's profile or in t
 501 `export-unavailable` (the demo refuses it the same way), the personal tokens' restore guard does not run, and a call
 through an absent port throws `AbsentPortError`, naming the declaration. A new conformance check, `simulated-ports`,
 holds `params.ports` and the seam's `ports` equal and finds each `none` port absent in SSSB's registry in simulated mode.
-With no `ports` export, and no `none` in `params.ports`, nothing changes: every port is in use, as before.
+With no `ports` export, and no `none` in `params.ports`, nothing changes: every port is in use, as before. `sssb doctor`
+reads the storage declaration from `config/ports.ts` where the app has one, else from `config/params.ts` as before.
 
 **To adopt.** Move your `params.ports` object into `config/ports.ts` as `export const ports = { … }`, then in
 `config/params.ts` import it (`import { ports } from './ports'`) and write `ports,` in its place, and in

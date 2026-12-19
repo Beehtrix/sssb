@@ -1562,8 +1562,18 @@ describe('exportStorage: whether an app can give a person a copy of their data (
         ).toBe('stored')
     })
 
-    it("reads this repo's apps as their params say: the starter stores no files, the showcase does", () => {
-        const read = (app: string) => readFileSync(path.join(REPO, 'apps', app, 'config', 'params.ts'), 'utf8')
+    it('reads config/ports.ts, where an app declares its ports for its params and its identity seam', () => {
+        const ports = (storage: string) =>
+            `/** The ports. */\nexport const ports = {\n    llm: 'none' as 'anthropic' | 'none',\n${storage}}\n`
+        expect(exportStorage(ports("    storage: 'none' as 's3' | 's3-compatible' | 'none',\n"))).toBe('none')
+        expect(exportStorage(ports("    storage: 's3',\n"))).toBe('stored')
+        expect(exportStorage(ports(''))).toBe('unknown')
+        // `params.ts` holding it by name says nothing itself.
+        expect(exportStorage("import { ports } from './ports'\nexport const params = { ports }\n")).toBe('unknown')
+    })
+
+    it("reads this repo's apps as they declare: the starter stores no files, the showcase does", () => {
+        const read = (app: string) => readFileSync(path.join(REPO, 'apps', app, 'config', 'ports.ts'), 'utf8')
         expect(exportStorage(read('starter'))).toBe('none')
         expect(exportStorage(read('showcase'))).toBe('stored')
     })

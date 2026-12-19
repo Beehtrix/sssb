@@ -980,17 +980,20 @@ function shellSegments(command) {
 }
 
 /**
- * What an app's `config/params.ts` declares for `ports.storage`, read from its text (doctor loads no TypeScript): `none`,
- * where a person cannot be given a copy of their data (`requestExport` refuses, safeinsights/sssb#101); `stored`, any
- * other store; `unknown`, a params file in which no `storage: '<value>'` is found inside `ports`; null, no params file.
- * @param {string | null} params the text of the app's config/params.ts, null when it has none
+ * What an app declares for its storage port, read from the text of the file that declares its ports (doctor loads no
+ * TypeScript): `config/ports.ts` (`export const ports = { … }`, which `config/params.ts` holds as `ports`), or the
+ * `ports: { … }` block of an app's `config/params.ts` that keeps it inline. `none`, where a person cannot be given a copy
+ * of their data (`requestExport` refuses, safeinsights/sssb#101); `stored`, any other store; `unknown`, a file in which
+ * no `storage: '<value>'` is found inside `ports`; null, no file.
+ * @param {string | null} params the text of the app's config/ports.ts or config/params.ts, null when it has none
  * @returns {'none' | 'stored' | 'unknown' | null}
  */
 export function exportStorage(params) {
     if (params === null) return null
     const tokens = scriptTokens(params)
     const start = tokens.findIndex(
-        (token, at) => isName(token, 'ports') && tokens[at + 1]?.value === ':' && tokens[at + 2]?.value === '{',
+        (token, at) =>
+            isName(token, 'ports') && ':='.includes(tokens[at + 1]?.value ?? '-') && tokens[at + 2]?.value === '{',
     )
     if (start === -1) return 'unknown'
     // The block's own properties only (depth 1): a nested object's `storage` is not the port's.
