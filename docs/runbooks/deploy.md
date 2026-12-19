@@ -15,6 +15,17 @@
   function's environment, and a `run.sh` that exports another value (`sssb serve-standalone`'s `127.0.0.1`, say)
   breaks requests through the auth provider's proxy (ADR-0001, addendum 2026-11-19); `check-server` fails such a bundle:
   its health request is never answered.
+- What `package-server` publishes: everything in `public/` and `.next/static` goes to the assets bucket and into the
+  zip, where anyone can read it. It refuses, naming the file and leaving the previous output as it was, a file named
+  `.env` or `.env.*` in either tree or a link to one; a link that leads out of the app (in a pnpm workspace, one into
+  the app's `node_modules` too), to nothing, or back into a directory that holds it; and a link to `.next` outside
+  `.next/static`, into a directory such as `.git`, `.ssh` or `.aws`, or to a file named like a credential
+  (`packages/tools/src/server-package/assets.js`). That last list is a deny-list, and it fails open: a file placed in
+  `public/` under any other name (`.envrc`, `.npmrc`, `id_rsa`), a link to a secret under a name it does not know
+  (`.vault-token`, `kubeconfig`, `token.json`, a `.der` key, a database dump), and a hard link are published as they
+  are. A `public/` that is itself a link is checked as a link (one into `.git` or out of the app is refused), but the
+  files in it are judged as placed files, by their dotenv name alone. Keep secrets out of the app's directory, or check `public/` for them in your
+  pipeline before this step (an allowlist is safeinsights/sssb#1041).
 - Stack: `apps/<app>/infra/`, one stack holding SSSB's `SssbApp` construct
   (`packages/cdk`) — server Lambda + Web Adapter layer, CloudFront, S3 assets, migrator Lambda, Aurora
   Serverless v2, in one of two network shapes (`apps/showcase/infra/README.md`: the Lambdas in the VPC with a
