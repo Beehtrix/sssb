@@ -1,15 +1,11 @@
-import { isSimulated, storage } from '../../stand-ins'
-
 /**
  * FIXTURE ROUTE — SCANNED, NEVER SERVED. See ../../dockets/route.ts for what this tree is.
  *
- * THIS FILE backs the `storage/[...key]/route.ts` EXACT exemption: the simulated-mode local twin of an S3 signed
- * download URL, the read half of ../../storage-upload/route.ts. Real mode serves stored objects through signed URLs
- * that an authorized route minted, so the route is 404 there, and its exemption carries the `if (!isSimulated)`
- * `mustMatch` gate. It reads an object (a stand-in), so it passes by that gate, not because it reads nothing.
+ * THIS FILE backs the `storage/[...key]/route.ts` EXACT exemption with the kit's own handler, as every app that keeps
+ * storage mounts it: the simulated-mode local twin of an S3 signed download URL, the read half of
+ * ../../storage-upload/route.ts. The scan follows the re-export and checks the gate, `serveSimulatedDownload(` (which
+ * 404s in real mode and checks the link's signature and expiry before it reads), on the kit's body
+ * (@sssb/kit/server-lib/simulated-storage-handlers). The gate is pinned to the kit's src/server-lib/simulated-download.ts,
+ * a module the kit does not publish (safeinsights/sssb#1069), so this re-export is the one way a route's call counts.
  */
-export async function GET(): Promise<Response> {
-    if (!isSimulated) return new Response(null, { status: 404 })
-    const object = await storage.get('fixture/key')
-    return object ? new Response(null, { status: 200 }) : new Response(null, { status: 404 })
-}
+export { simulatedDownloadGET as GET } from '@sssb/kit/server-lib/simulated-storage-handlers'

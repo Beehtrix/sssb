@@ -160,20 +160,25 @@ vi.mock('@clerk/nextjs/server', () => {
                     },
                     updateUserMetadata: async (
                         _userId: string,
-                        update: { unsafeMetadata?: unknown; publicMetadata?: Record<string, unknown> },
+                        update: {
+                            unsafeMetadata?: unknown
+                            publicMetadata?: Record<string, unknown>
+                            privateMetadata?: Record<string, unknown>
+                        },
                     ) => {
                         h.writes.push('metadata')
                         if (h.user && update.unsafeMetadata)
                             h.user = { ...h.user, unsafeMetadata: update.unsafeMetadata }
-                        if (h.user && update.publicMetadata) {
-                            // Clerk merges public metadata, and a null removes the key.
+                        for (const target of ['publicMetadata', 'privateMetadata'] as const) {
+                            const values = update[target]
+                            if (!h.user || !values) continue
+                            // Clerk merges public and private metadata, and a null removes the key.
                             const merged: Record<string, unknown> = {
-                                ...(h.user['publicMetadata'] as Record<string, unknown> | undefined),
-                                ...update.publicMetadata,
+                                ...(h.user[target] as Record<string, unknown> | undefined),
+                                ...values,
                             }
-                            for (const [key, value] of Object.entries(update.publicMetadata))
-                                if (value === null) delete merged[key]
-                            h.user = { ...h.user, publicMetadata: merged }
+                            for (const [key, value] of Object.entries(values)) if (value === null) delete merged[key]
+                            h.user = { ...h.user, [target]: merged }
                         }
                     },
                 },
@@ -327,6 +332,67 @@ describe("the Clerk adapter, an invitee's tenant claim (safeinsights/sssb#1064)"
         await clerkIdentitySource.writeTenantClaim!('user_inviter', 'harbor')
         expect((h.user?.['publicMetadata'] as Record<string, unknown>)['siteSlug']).toBe('harbor')
         expect((await realAuth.getCurrentUser())?.tenantSlug).toBe('harbor')
+    })
+
+    it('never claims again from an invitation once it wrote a claim, however an operator removes it', async () => {
+        h.myMemberships = [invitedMembership({ role: 'member', invitedTenantSlug: 'harbor' })]
+        const { clerkIdentitySource } = await import('./auth')
+        // Removed through Clerk's merge (a null deletes the key), and by a full replace that leaves no key at all.
+        for (const removal of [{ tenantSlug: null }, null] as const) {
+            h.user = invitee()
+            expect(await clerkIdentitySource.invitedTenants!('user_inviter')).toHaveLength(1)
+            await clerkIdentitySource.writeTenantClaim!('user_inviter', 'harbor')
+            const client = await (await import('@clerk/nextjs/server')).clerkClient()
+            if (removal) await client.users.updateUserMetadata('user_inviter', { publicMetadata: removal })
+            else h.user = { ...h.user!, publicMetadata: {} }
+            expect(await clerkIdentitySource.invitedTenants!('user_inviter'), JSON.stringify(removal)).toEqual([])
+        }
+    })
+
+    it('marks a claim it finds held beside an invitation, so a later removal holds for a claim SSSB never wrote', async () => {
+        // A claim written by hand, or before invitations marked one, beside a membership an invitation made.
+        h.myMemberships = [invitedMembership({ role: 'member', invitedTenantSlug: 'harbor' })]
+        const { clerkIdentitySource, realAuth } = await import('./auth')
+        const client = await (await import('@clerk/nextjs/server')).clerkClient()
+        for (const held of ['harbor', '']) {
+            h.user = invitee({ tenantSlug: held })
+            await realAuth.getCurrentUser() // one session
+            await client.users.updateUserMetadata('user_inviter', { publicMetadata: { tenantSlug: null } })
+            expect(await clerkIdentitySource.invitedTenants!('user_inviter'), JSON.stringify(held)).toEqual([])
+        }
+    })
+
+    it('says once, by id alone, that an account it once claimed was invited again and is left for an operator', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        h.myMemberships = [invitedMembership({ role: 'member', invitedTenantSlug: 'harbor' })]
+        h.user = { ...invitee(), privateMetadata: { 'sssbTenantClaimedAt:tenantSlug': 'then' } }
+        const { clerkIdentitySource } = await import('./auth')
+        expect(await clerkIdentitySource.invitedTenants!('user_invited_again')).toEqual([])
+        expect(await clerkIdentitySource.invitedTenants!('user_invited_again')).toEqual([])
+        expect(warn).toHaveBeenCalledOnce()
+        expect(String(warn.mock.calls[0]?.[0])).toMatch(/^\[auth\] user_invited_again .*sssbTenantClaimedAt:tenantSlug/)
+        warn.mockRestore()
+    })
+
+    it('writes no mark for a claim with no invitation beside it, nor for one already marked', async () => {
+        const { realAuth } = await import('./auth')
+        h.myMemberships = [invitedMembership({ role: 'member' })]
+        h.user = invitee({ tenantSlug: 'harbor' })
+        await realAuth.getCurrentUser()
+        h.myMemberships = [invitedMembership({ role: 'member', invitedTenantSlug: 'harbor' })]
+        h.user = { ...invitee({ tenantSlug: 'harbor' }), privateMetadata: { 'sssbTenantClaimedAt:tenantSlug': 'then' } }
+        await realAuth.getCurrentUser()
+        expect(h.writes).toEqual([])
+    })
+
+    it("marks the claim under the deployment's key, so another key's deployment still claims its own", async () => {
+        h.myMemberships = [invitedMembership({ role: 'member', invitedTenantSlug: 'harbor' })]
+        h.user = invitee()
+        const { clerkIdentitySource } = await import('./auth')
+        vi.stubEnv('AUTH_TENANT_METADATA_KEY', 'siteSlug')
+        await clerkIdentitySource.writeTenantClaim!('user_inviter', 'harbor')
+        vi.stubEnv('AUTH_TENANT_METADATA_KEY', 'tenantSlug')
+        expect(await clerkIdentitySource.invitedTenants!('user_inviter')).toHaveLength(1)
     })
 })
 

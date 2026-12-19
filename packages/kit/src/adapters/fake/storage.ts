@@ -178,9 +178,9 @@ export function verifyUploadFields(fields: Record<string, string | undefined>): 
 
 /**
  * The local twin of S3 refusing a presigned GET: `null` when `request` carries a download link that
- * `getSignedDownloadUrl` minted for `key` and that has not expired, else the 403 to answer with. The route that serves
- * `/api/storage/<key>` calls this FIRST, after its simulated-mode 404, because it has no session: the link is the
- * authority, as an S3 URL is. A link without `expires` and `signature`, one whose signature is not for this key and this
+ * `getSignedDownloadUrl` minted for `key` and that has not expired, else the 403 to answer with. The kit's route that
+ * serves `/api/storage/<key>` (../../server-lib/simulated-download.ts) calls this FIRST, after its simulated-mode 404,
+ * because it has no session: the link is the authority, as an S3 URL is. A link without `expires` and `signature`, one whose signature is not for this key and this
  * expiry, and one past its expiry are all refused; the expiry is judged after the signature, so the time trusted is the
  * one that was signed. Simulated-mode-only (NOT part of StoragePort).
  */

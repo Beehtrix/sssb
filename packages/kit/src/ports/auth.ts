@@ -138,8 +138,9 @@ export interface Membership {
  * a multi tenancy a slug alone can name two teams. SSSB's configured port reads the org row in this tenant alone, so a
  * team whose slug another tenant also holds is still found; without it, the slug is read in every tenant, and a slug
  * two tenants hold names no team (no members, no standing, nothing to manage). Under a single tenancy the tenant is
- * the configured one, and naming another finds nothing. The adapters ignore it: the identity provider names its
- * organizations per instance, never per tenant.
+ * the configured one, and naming another finds nothing. The adapters find a team by slug alone, since the identity
+ * provider names its organizations per instance, never per tenant; an invitation's tenant is the one place an adapter
+ * reads it (`InviteInput.tenant`: Clerk's carries the slug on the invitation, for the invitee's tenant claim).
  */
 export type OrgTenant = { readonly tenantSlug: string } | { readonly tenantId: string }
 

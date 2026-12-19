@@ -10,8 +10,9 @@ import path from 'node:path'
  *
  * It also holds the files a framework `calls` gate pins its callee to (safeinsights/sssb#1001, `KitCallee` in
  * ../src/authz/route-scan.ts): the ports' registry and the simulated identity provider, published, and the command-line
- * login's redeeming module and the device login's module, NOT published, as in the kit, so only the published handlers
- * that import them relatively (`cliLoginTokenPOST`, `startDeviceLoginPOST`, `deviceLoginTokenPOST`) reach them.
+ * login's redeeming module, the device login's module and the simulated download's serving module, NOT published, as in
+ * the kit, so only the published handlers that import them relatively (`cliLoginTokenPOST`, `startDeviceLoginPOST`,
+ * `deviceLoginTokenPOST`, `simulatedDownloadGET`) reach them.
  */
 export function installScratchKit(dir: string): void {
     const kit = path.join(dir, 'node_modules/@sssb/kit')
@@ -41,6 +42,14 @@ export function installScratchKit(dir: string): void {
             'export async function deviceLoginTokenPOST(request: Request): Promise<Response> {\n' +
             '    const refused = refuseCrossSite(request)\n    if (refused) return refused\n' +
             '    return Response.json(await pollDeviceLogin(await request.json()))\n}\n',
+        './adapters/fake/storage':
+            'export function refuseUnsignedDownload(..._args: unknown[]): Response | null { return null }\n',
+        './server-lib/simulated-storage-handlers':
+            "import { isSimulated } from '../adapters/index'\n" +
+            "import { serveSimulatedDownload } from './simulated-download'\n" +
+            'export async function simulatedDownloadGET(request: Request): Promise<Response> {\n' +
+            "    if (!isSimulated) return Response.json({ error: 'not found' }, { status: 404 })\n" +
+            "    return serveSimulatedDownload(request, 'fixture/key')\n}\n",
     }
     /** Files the kit holds and does not publish: no `exports` entry names them. */
     const internal: Record<string, string> = {
@@ -49,6 +58,8 @@ export function installScratchKit(dir: string): void {
         'src/server-lib/device-login.ts':
             'export async function startDeviceLogin(..._args: unknown[]) { return {} }\n' +
             'export async function pollDeviceLogin(..._args: unknown[]) { return {} }\n',
+        'src/server-lib/simulated-download.ts':
+            'export async function serveSimulatedDownload(..._args: unknown[]) { return new Response(null) }\n',
     }
     const exports: Record<string, string> = { './package.json': './package.json' }
     const files: Record<string, string> = { ...internal }

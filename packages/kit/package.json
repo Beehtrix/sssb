@@ -227,6 +227,7 @@
         "./server-lib/second-factor": "./src/server-lib/second-factor.ts",
         "./server-lib/session-handlers": "./src/server-lib/session-handlers.ts",
         "./server-lib/simulated-session-handlers": "./src/server-lib/simulated-session-handlers.ts",
+        "./server-lib/simulated-storage-handlers": "./src/server-lib/simulated-storage-handlers.ts",
         "./server-lib/simulator-api": "./src/server-lib/simulator-api.ts",
         "./server-lib/simulator-routes": "./src/server-lib/simulator-routes.ts",
         "./server-lib/sms": "./src/server-lib/sms.ts",

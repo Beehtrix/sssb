@@ -665,7 +665,8 @@ real send through the email port, not "set up email"), and add rows as the app a
 is authored but unverified until its row closes.
 
 These are SSSB's rows, the ones every app on SSSB has; \`pnpm exec sssb doctor\` reports one this file stops
-mentioning. \`config/params.ts\` in each app names the row that fills each placeholder.
+mentioning. \`config/params.ts\` in each app names the row that fills each placeholder, and \`config/ports.ts\` the
+row each port needs once it is not \`none\`.
 
 ${c.meta.cutoverRows.map((row) => `- [ ] \`${row.id}\`: ${row.what}`).join('\n')}
 `

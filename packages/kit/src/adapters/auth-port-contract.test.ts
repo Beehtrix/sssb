@@ -1,3 +1,5 @@
+import { readFileSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
 import { staffOrgSlug } from '@sssb/app-config/abilities'
 import { organizations, people } from '@sssb/app-config/seed'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -8,6 +10,7 @@ import { authInTenant } from '../server-lib/auth-in-tenant'
 import { makeTestTmpDir } from '../testing/tmp-dir'
 import { authSettings } from './auth-tenancy'
 import { configuredAuth, type OrgBinding, type ProviderIdentitySource } from './configured-auth'
+import { dataDir } from './fake/data-dir'
 
 /**
  * The auth port's contract, held to ONE table of assertions over both adapters (safeinsights/sssb#1064 and the fake
@@ -32,6 +35,7 @@ interface ClerkUserRow {
     fullName: string | null
     emailAddresses: { emailAddress: string; verification: { status: string } | null }[]
     publicMetadata: Record<string, unknown>
+    privateMetadata: Record<string, unknown>
     unsafeMetadata: Record<string, unknown>
     banned: boolean
 }
@@ -166,13 +170,18 @@ vi.mock('@clerk/nextjs/server', () => {
                 },
                 updateUserMetadata: async (
                     userId: string,
-                    update: { unsafeMetadata?: Record<string, unknown>; publicMetadata?: Record<string, unknown> },
+                    update: {
+                        unsafeMetadata?: Record<string, unknown>
+                        publicMetadata?: Record<string, unknown>
+                        privateMetadata?: Record<string, unknown>
+                    },
                 ) => {
                     const row = user(userId)
                     if (!row) throw new clerk.NotFound(`no user ${userId}`)
                     // Clerk merges, and a null value removes the key.
                     for (const [target, values] of [
                         [row.publicMetadata, update.publicMetadata],
+                        [row.privateMetadata, update.privateMetadata],
                         [row.unsafeMetadata, update.unsafeMetadata],
                     ] as const) {
                         for (const [key, value] of Object.entries(values ?? {})) {
@@ -209,6 +218,7 @@ function seedClerk(): void {
             fullName: person.name,
             emailAddresses: [{ emailAddress: person.email, verification: { status: 'verified' } }],
             publicMetadata: { tenantSlug: person.tenantSlug },
+            privateMetadata: {},
             unsafeMetadata: { currentOrgSlug: person.memberships[0]?.orgSlug },
             banned: false,
         }
@@ -243,6 +253,7 @@ function clerkAccepts(invitationId: string, name: string): string {
             fullName: name,
             emailAddresses: [{ emailAddress: invitation.emailAddress, verification: { status: 'verified' } }],
             publicMetadata: {},
+            privateMetadata: {},
             unsafeMetadata: {},
             banned: false,
         } satisfies ClerkUserRow)
@@ -273,6 +284,11 @@ interface World {
     accept(invitationId: string, name: string): Promise<string>
     /** The person's primary address is no longer verified. */
     unverify(personId: string): void
+    /**
+     * An operator takes the account's tenant claim away the way the provider's tools make easiest: Clerk's merge with a
+     * null, which deletes the key; the fake's person left with no tenant.
+     */
+    removeClaim(personId: string): Promise<void>
     /** Where the two differ on purpose, and why. */
     differences: {
         /**
@@ -337,6 +353,16 @@ const ADAPTERS: [string, () => Promise<World>][] = [
                     unverified.push({ person, emailVerified: person.emailVerified })
                     person.emailVerified = false
                 },
+                async removeClaim(personId) {
+                    // Parity of outcome only: the fake writes an invitee's tenant at acceptance and never claims one
+                    // again (it has no `invitedTenants`), so its row holds without Clerk's mark. The mark itself, and a
+                    // claim written by hand, are held by ./real/auth.test.ts.
+                    // An accepted invitee lives in the fake's people overlay (./fake/auth.ts `acceptInvite`).
+                    const file = path.join(dataDir('auth'), 'people.json')
+                    const overlay = JSON.parse(readFileSync(file, 'utf8')) as { id: string; tenantSlug: string }[]
+                    for (const person of overlay) if (person.id === personId) person.tenantSlug = ''
+                    writeFileSync(file, JSON.stringify(overlay))
+                },
                 differences: { memberSince: 'absent', sessionlessInvite: 'allowed' },
             }
         },
@@ -359,6 +385,10 @@ const ADAPTERS: [string, () => Promise<World>][] = [
                 unverify(personId) {
                     const row = clerk.users.get(personId) as ClerkUserRow
                     row.emailAddresses[0]!.verification = { status: 'unverified' }
+                },
+                async removeClaim(personId) {
+                    const client = await (await import('@clerk/nextjs/server')).clerkClient()
+                    await client.users.updateUserMetadata(personId, { publicMetadata: { tenantSlug: null } })
                 },
                 differences: { memberSince: 'given', sessionlessInvite: 'refused' },
             }
@@ -534,6 +564,23 @@ describe.each(ADAPTERS)('the auth port of %s', (_name, make) => {
             expect((await world.configured.getCurrentUser())?.tenantSlug).toBe('lakeside')
             // No standing in the inviting tenant's team: its claim names another tenant (safeinsights/sssb#987).
             expect(await world.configured.getMember('depot', 'fixture-limited', HARBOR)).toBeNull()
+        })
+
+        it('never gives an invitee back a tenant claim an operator took away, while the membership stays', async () => {
+            const world = await make()
+            await world.signIn('fixture-steward')
+            const invited = await world.configured.createInvite({
+                ...INVITE,
+                email: 'new.steward@example.test',
+                orgSlug: 'steward',
+                tenant: HARBOR,
+            })
+            const id = await world.accept(invited.id, 'Nia Newcomer')
+            expect(await world.configured.getCurrentUser()).toMatchObject({ id, tenantSlug: 'harbor' })
+            await world.removeClaim(id)
+            // On every later request too: the invitation was a one-time bootstrap, never a standing grant.
+            expect(await world.configured.getCurrentUser()).toMatchObject({ id, tenantSlug: '', orgSlug: '' })
+            expect(await world.configured.getCurrentUser()).toMatchObject({ id, tenantSlug: '', orgSlug: '' })
         })
     })
 
