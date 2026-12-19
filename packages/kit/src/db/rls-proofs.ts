@@ -12,6 +12,7 @@ import { personalDataReplayProofs } from './personal-data-replay-proofs'
 import { personalDataProofs } from './personal-data-proofs'
 import { auditRetentionProofs } from './audit-retention-proofs'
 import { secondFactorSweepProofs } from './second-factor-sweep-proofs'
+import { signInsProofs } from './sign-ins-proofs'
 import { webhookReplayProofs } from './webhook-replay-proofs'
 import type { DB } from './schema'
 import { runWithTenant } from './with-tenant'
@@ -1671,4 +1672,11 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
     // the tenant named, the cut-off and its limit, and the tick's run that records its audit rows. In its own module
     // (./audit-retention-proofs.ts).
     await auditRetentionProofs(context)
+
+    // ---- sign-in rows: `sign-in.succeeded` and `sign-in.failed` (0040, safeinsights/sssb#959, #108) ----
+    //
+    // Once per tenant, team and session, through a partial unique index and an insert that does nothing on a conflict;
+    // once per refused token in its window; and the trail still append-only for app_user. In its own module
+    // (./sign-ins-proofs.ts).
+    await signInsProofs(context)
 }
