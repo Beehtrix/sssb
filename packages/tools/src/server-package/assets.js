@@ -29,8 +29,24 @@ function inside(real, root) {
     return real === root || real.startsWith(root.endsWith(path.sep) ? root : root + path.sep)
 }
 
-/** Directories whose name, anywhere in the app, marks what is inside as one that holds credentials or history. */
-const SECRET_DIRECTORIES = new Set(['.git', '.ssh', '.aws', '.gnupg', '.kube', '.docker', '.terraform'])
+/**
+ * Directories whose name (in any letter case), anywhere in the app, marks what is inside as credentials, history, a
+ * deploy's staged build or the app's local data.
+ */
+const SECRET_DIRECTORIES = new Set([
+    '.git',
+    '.ssh',
+    '.aws',
+    '.azure',
+    '.gnupg',
+    '.kube',
+    '.docker',
+    '.terraform',
+    '.secrets',
+    'secrets',
+    'cdk.out',
+    '.data',
+])
 
 /**
  * Names of the files that hold a credential, matched in any letter case against the name of what a link finally stands
@@ -38,23 +54,43 @@ const SECRET_DIRECTORIES = new Set(['.git', '.ssh', '.aws', '.gnupg', '.kube', '
  */
 const SECRET_FILES = [
     /^\.(?:npmrc|yarnrc|yarnrc\.yml|netrc|pypirc|git-credentials|pgpass|htpasswd|dockercfg)$/i,
-    /^id_(?:rsa|dsa|ecdsa|ed25519)$/i,
-    /\.(?:pem|key|p12|pfx|jks|keystore|ppk)$/i,
+    /^\.(?:envrc|sentryclirc|terraformrc|dev\.vars)$/i,
+    /^(?!.*\.pub$)id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?(?:[._-].*)?$/i,
+    /\.(?:pem|key|p8|p12|pfx|jks|keystore|ppk|kdbx)$/i,
     /^credentials(?:\.json)?$/i,
+    /^(?:service[-_]account[^/]*|application_default_credentials)\.json$/i,
     /^secrets?\.(?:json|ya?ml|toml|txt)$/i,
     /\.(?:tfstate|tfvars)(?:\.backup)?$/i,
 ]
 
 /**
- * Why `real` (a native real path inside `appRoot`, reached through a link) must not be published, or null.
+ * A native real path, or `fallback` where there is nothing at `at`.
+ * @param {string} at
+ * @param {string} fallback
+ */
+function realOr(at, fallback) {
+    try {
+        return realpathSync.native(at)
+    } catch {
+        return fallback
+    }
+}
+
+/**
+ * Why `real` (a native real path inside `appRoot`, reached through a link) must not be published, or null. The build
+ * output is judged where `.next` really is, so a `.next` that is itself a link into the app is no way around it.
  * @param {string} real
  * @param {string} appRoot
  * @returns {string | null}
  */
 function secretPart(real, appRoot) {
-    const segments = path.relative(appRoot, real).split(path.sep).filter(Boolean)
-    if (segments[0] === '.next' && segments[1] !== 'static') return 'the build output outside `.next/static`'
-    const directory = segments.find((segment) => SECRET_DIRECTORIES.has(segment))
+    const build = realOr(path.join(appRoot, '.next'), path.join(appRoot, '.next'))
+    const served = realOr(path.join(appRoot, '.next', 'static'), path.join(build, 'static'))
+    if (inside(real, build) && !inside(real, served)) return 'the build output outside `.next/static`'
+    const directory = path
+        .relative(appRoot, real)
+        .split(path.sep)
+        .find((segment) => SECRET_DIRECTORIES.has(segment.toLowerCase()))
     if (directory !== undefined) return `a \`${directory}\` directory`
     return null
 }
@@ -124,7 +160,8 @@ export function resolveAssets(dir, name, appRoot, forbidden) {
                     path.join(rel, entry),
                     `${label}/${entry}`,
                     [...above, canonical],
-                    isLink || linked,
+                    // A linked root is the adopter's own directory under another path: what it holds is placed, not led to.
+                    (isLink && above.length > 0) || linked,
                 )
             }
         } else if (stat.isFile()) {
