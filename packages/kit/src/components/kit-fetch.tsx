@@ -9,8 +9,10 @@ import { useCallback, useSyncExternalStore } from 'react'
  * place of `fetch`:
  *
  * - A read (a GET or HEAD, or a write the caller marks `repeatable: true`) that fails the way a waking database or a busy
- *   gateway fails is asked again: a 503 `{ error: 'database-unavailable' }`, a 502, a 504, a 408, a network failure, or
- *   an attempt that takes more than 32 seconds (`attemptTimeoutMs`, past the 30 a server function may run), which is aborted. It waits the answer's
+ *   gateway fails is asked again: a 503 `{ error: 'database-unavailable' }`, a 502, a 504, a 408, a network failure (twice
+ *   in a row at most, and not at all while the browser says it is offline), or an attempt that takes more than 32
+ *   seconds (`attemptTimeoutMs`, past the 30 a server function may run), which is aborted, the next attempt being let
+ *   run twice as long. It waits the answer's
  *   `Retry-After` (a back-off where there is none) between attempts, for up to 70 seconds in all, then answers the last
  *   response, or throws the last failure. A write not marked repeatable is sent once and never cut short, since the
  *   kit's routes say a write that failed may have happened. While a read has taken 3 seconds or more, answered or not
@@ -34,11 +36,20 @@ const KIT_FETCH_MAX_WAIT_MS = 70_000
 /** How long a request waits before the notice says the database may be waking. */
 const KIT_FETCH_WAKING_AFTER_MS = 3_000
 /**
- * The longest one attempt of a read may take before it is aborted and asked again: above the 30 seconds a server
- * function may run (and the 25-second deadline of a model call inside one), so the cut only ever ends an attempt the
- * server can no longer answer, never a slow one it would have.
+ * The longest the first attempt of a read may take before it is aborted and asked again: above the 30 seconds a server
+ * function may run by default (and the 25-second deadline of a model call inside one), so under that limit the cut ends
+ * only an attempt the server can no longer answer. A deployment may raise the limit (`params.server.timeoutSeconds`, up
+ * to 180), and then a slow read it would have answered is cut; the next attempt may run twice as long, so such a read is
+ * cut once, not again and again, each repeat doubling the server's work (safeinsights/sssb#1014).
  */
 const KIT_FETCH_ATTEMPT_TIMEOUT_MS = 32_000
+/**
+ * How many times in a row a read is asked again after a network failure, an attempt that got no answer at all (not one
+ * the cut ended): a blip mends in that, and the server behind a waking database answers rather than drops the
+ * connection, so a third in a row is thrown, after about 3 seconds of back-off rather than the 70 of the cap. While
+ * the browser says it is offline (`navigator.onLine`), none is asked again.
+ */
+const NETWORK_RETRIES = 2
 /** Too little of the cap to start another attempt with: the last outcome is answered instead. */
 const MIN_ATTEMPT_MS = 500
 /** The statuses a read is asked again after, besides a 503 `database-unavailable`: a gateway's, and a request timeout. */
@@ -62,7 +73,10 @@ export interface KitFetchOptions {
      * or HEAD always is. A write whose body is a stream is sent once whatever this says.
      */
     readonly repeatable?: boolean | undefined
-    /** The longest one attempt of a read may take before it is aborted and asked again (32 s). */
+    /**
+     * The longest the first attempt of a read may take before it is aborted and asked again (32 s); each attempt after a
+     * cut may take twice as long as the one before, within the cap.
+     */
     readonly attemptTimeoutMs?: number | undefined
     /** Overrides, for tests: the most to wait in all, when the notice shows, how to wait, and how to leave the page. */
     readonly maxWaitMs?: number | undefined
@@ -170,36 +184,73 @@ function refusalTarget(code: unknown, locale: string): string | null {
     return `${code === 'second-factor-required' ? security : signIn}?returnTo=${returnTo}`
 }
 
+/** What one attempt came to: an answer, with what lets go of its hold on the caller's signal, or a failure. */
+type Outcome =
+    | { response: Response; release: () => void; failure?: undefined; cut?: undefined }
+    | { response?: undefined; release?: undefined; failure: unknown; cut: boolean }
+
+const keep = () => undefined
+
+/**
+ * `AbortSignal.any`, where the browser has it (Chrome 116, Firefox 124, Safari 17.4), called on `AbortSignal` itself: an
+ * implementation may need it as `this`.
+ */
+const anySignal = (signals: AbortSignal[]): AbortSignal | undefined => {
+    const signalClass = AbortSignal as { any?: (signals: AbortSignal[]) => AbortSignal }
+    return typeof signalClass.any === 'function' ? signalClass.any(signals) : undefined
+}
+
+/**
+ * The signal an attempt's `fetch` is given: the caller's and the attempt's own cut, either ending it, through the body's
+ * download too. With `AbortSignal.any` nothing is added to the caller's signal. Without it the caller's abort is
+ * forwarded by a listener that `release` removes, which the call does for every attempt but the one it answers (whose
+ * body the caller's abort must still end): one listener per call stays on the caller's signal, not one per attempt.
+ */
+function attemptSignal(
+    signal: AbortSignal | undefined,
+    controller: AbortController,
+): { signal: AbortSignal; release: () => void } {
+    if (signal === undefined) return { signal: controller.signal, release: keep }
+    const either = anySignal([signal, controller.signal])
+    if (either !== undefined) return { signal: either, release: keep }
+    const onAbort = () => controller.abort(signal.reason)
+    signal.addEventListener('abort', onAbort, { once: true })
+    return { signal: controller.signal, release: () => signal.removeEventListener('abort', onAbort) }
+}
+
 /**
  * One attempt: `fetch`, for a read cut at `timeoutMs` by an abort of its own, and ended at once by the caller's signal.
- * A failure the caller did not ask for (a network error, the cut) comes back as `failure`; the caller's abort is thrown.
+ * A failure the caller did not ask for comes back as `failure`, with `cut` saying whether it was the cut rather than a
+ * network failure; the caller's abort is thrown.
  */
 async function attemptOnce(
     input: string,
     init: RequestInit | undefined,
     signal: AbortSignal | undefined,
     timeoutMs: number | undefined,
-): Promise<{ response: Response; failure?: undefined } | { response?: undefined; failure: unknown }> {
-    if (timeoutMs === undefined) return { response: await fetch(input, init) }
-    const controller = new AbortController()
-    const onAbort = () => controller.abort(signal?.reason)
+): Promise<Outcome> {
+    if (timeoutMs === undefined) return { response: await fetch(input, init), release: keep }
     if (signal?.aborted) throw signal.reason as Error
-    signal?.addEventListener('abort', onAbort, { once: true })
-    const timer = setTimeout(
-        () => controller.abort(new DOMException('kitFetch: the attempt took too long', 'TimeoutError')),
-        timeoutMs,
-    )
+    const controller = new AbortController()
+    let cut = false
+    const timer = setTimeout(() => {
+        cut = true
+        controller.abort(new DOMException('kitFetch: the attempt took too long', 'TimeoutError'))
+    }, timeoutMs)
+    const joined = attemptSignal(signal, controller)
     try {
-        // The caller's abort stays forwarded once headers arrive, so it still ends the body's download.
-        return { response: await fetch(input, { ...init, signal: controller.signal }) }
+        return { response: await fetch(input, { ...init, signal: joined.signal }), release: joined.release }
     } catch (error) {
-        signal?.removeEventListener('abort', onAbort)
+        joined.release()
         if (signal?.aborted) throw error
-        return { failure: error }
+        return { failure: error, cut }
     } finally {
         clearTimeout(timer)
     }
 }
+
+/** Whether the browser says it has no network: a failure then is not one to ride out. */
+const offline = () => typeof navigator !== 'undefined' && navigator.onLine === false
 
 /** `fetch`, acting on the framework's 503 and 401 answers as this module says. */
 export async function kitFetch(
@@ -223,8 +274,12 @@ export async function kitFetch(
     const attemptTimeoutMs = options.attemptTimeoutMs ?? KIT_FETCH_ATTEMPT_TIMEOUT_MS
     let waited = 0
     let attempt = 0
+    /** Attempts cut so far: each doubles the next one's cut. */
+    let cuts = 0
+    /** Network failures in a row (no answer at all, not a cut). */
+    let networkFailures = 0
     let shown = false
-    let last: { response: Response; failure?: undefined } | { response?: undefined; failure: unknown } | undefined
+    let last: Outcome | undefined
     /** The response the call answers, whose body is the caller's; any other it held is let go when it ends. */
     let answered: Response | undefined
     // A read shows the notice once it has taken the threshold, answered or not; a write sent once shows none.
@@ -244,27 +299,45 @@ export async function kitFetch(
                 answered = last.response
                 return answered
             }
+            // A slow read the server would have answered is cut once at most at the first timeout: the next attempt may
+            // take twice as long, and so on, within what is left of the cap.
             const outcome = await attemptOnce(
                 input,
                 init,
                 signal,
-                repeatable ? Math.max(MIN_ATTEMPT_MS, Math.min(attemptTimeoutMs, left)) : undefined,
+                repeatable ? Math.max(MIN_ATTEMPT_MS, Math.min(attemptTimeoutMs * 2 ** cuts, left)) : undefined,
             )
             // A newer outcome replaces the one asked again: its response is not read, so its body is let go (the clone a
-            // 503 was judged by included). Kept until now, since the call may still answer it (a cap all but spent).
-            const replaced = last?.response
+            // 503 was judged by included), and so is its hold on the caller's signal. Kept until now, since the call may
+            // still answer it (a cap all but spent).
+            const replaced = last
             last = undefined
-            await replaced?.body?.cancel().catch(() => undefined)
-            const { response, failure } = outcome
+            replaced?.release?.()
+            await replaced?.response?.body?.cancel().catch(() => undefined)
+            const { response, failure, cut } = outcome
             if (response === undefined) {
                 if (!repeatable) throw failure
+                if (cut) {
+                    cuts++
+                    networkFailures = 0
+                } else {
+                    // No answer at all: while the browser says it is offline, or after it happened twice more in a
+                    // row, it is not a database waking, and waiting out the cap would only delay the error.
+                    networkFailures++
+                    if (offline() || networkFailures > NETWORK_RETRIES) throw failure
+                }
             } else if (response.status === 401) {
                 const target = refusalTarget(await errorCodeOf(response), options.locale)
                 if (target !== null && !bouncedRecently(target, now())) {
                     ;(options.navigate ?? ((path: string) => window.location.assign(path)))(target)
                 }
                 return response
-            } else if (!repeatable || !(await retried(response, method))) return response
+            } else if (!repeatable || !(await retried(response, method))) {
+                return response
+            } else {
+                // An answer, even one asked again, says the connection works.
+                networkFailures = 0
+            }
             const delay = Math.max(
                 MIN_WAIT_MS,
                 (response && retryAfterMs(response)) ?? BACK_OFF_MS[Math.min(attempt, BACK_OFF_MS.length - 1)]!,
@@ -280,9 +353,12 @@ export async function kitFetch(
             attempt++
         }
     } finally {
-        // Ended with another outcome (an abort during the wait, say): the response it held is let go.
-        if (last?.response !== undefined && last.response !== answered)
+        // Ended with another outcome (an abort during the wait, say): the response it held is let go, with its hold on
+        // the caller's signal.
+        if (last?.response !== undefined && last.response !== answered) {
+            last.release()
             await last.response.body?.cancel().catch(() => undefined)
+        }
         if (notice !== undefined) clearTimeout(notice)
         if (shown) setWaiting(-1)
     }

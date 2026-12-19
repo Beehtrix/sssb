@@ -438,6 +438,39 @@ describe('runScheduledTick', () => {
         expect(state.sweeps).toEqual([])
     })
 
+    test.each([
+        // Under a longer limit the last start moves later (the limit less 12 seconds), and the wake with it, up to 30 s.
+        [40_000, 28_000],
+        [42_000, 30_000],
+        [60_000, 30_000],
+        [180_000, 30_000],
+    ])(
+        'under a %i ms server limit, gives up on a silent wake after %i ms, never more than 30 s (#1016)',
+        async (serverTimeoutMs, givesUpAt) => {
+            const { runScheduledTick, WAKE_GIVE_UP_CEILING_MS } = await import('./scheduled-tick')
+            const { fakeDb } = await import('../adapters/fake/db')
+            expect(WAKE_GIVE_UP_CEILING_MS).toBe(30_000)
+            state.db = { ...fakeDb, ready: () => new Promise<void>(() => undefined) }
+            vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+
+            let settled: unknown
+            const tick = runScheduledTick({ serverTimeoutMs }).then(
+                () => (settled = 'resolved'),
+                (error: unknown) => (settled = error),
+            )
+            await vi.advanceTimersByTimeAsync(givesUpAt - 1)
+            expect(settled, `still waiting at ${givesUpAt - 1} ms`).toBeUndefined()
+            await vi.advanceTimersByTimeAsync(1)
+            await tick
+            expect(settled).toMatchObject({
+                name: 'DatabaseUnavailableError',
+                reason: 'timed-out',
+                message: `SSSB tick: the database did not answer the tick's wake within ${givesUpAt} ms`,
+            })
+            expect(state.sweeps).toEqual([])
+        },
+    )
+
     test('a wake that leaves a drain no time runs what it can, then answers 503 naming the drain (#361)', async () => {
         const { ScheduledTickIncompleteError, runScheduledTick, scheduledTickResponse } =
             await import('./scheduled-tick')

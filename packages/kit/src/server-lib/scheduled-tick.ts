@@ -177,6 +177,15 @@ export class ScheduledTickIncompleteError extends Error {
  */
 const COLD_WAKE_MS = 1_000
 
+/**
+ * The longest the tick waits for its wake, whatever the server's limit (safeinsights/sssb#1016). The wake is given up
+ * on at the tick's last start, 18 seconds under the default 30-second limit, which a paused cluster's resume (12 to 14
+ * seconds measured) fits in. A longer limit moves the last start later with the windows, but a database that has not
+ * answered in 30 seconds is not resuming: waiting on to 168 seconds under a 180-second limit would spend the whole
+ * invocation on a silent database. Past this the tick answers 503, nothing having run, and the scheduler tries again.
+ */
+export const WAKE_GIVE_UP_CEILING_MS = 30_000
+
 /** The erasures' window after deliveries that stopped on time, with the defaults: 16 to 18 seconds. */
 const PERSONAL_DATA_ERASURES_KEPT_MS = PERSONAL_DATA_WINDOW_MS - DELIVERIES_WINDOW_MS
 
@@ -349,9 +358,14 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
     }
 
     // No sweep, spawn or retry starts after this (the deliveries' own window ends earlier): what follows the last start
-    // still fits in the server's limit. The wake is given up on there too, since nothing could run after it.
+    // still fits in the server's limit. The wake is given up on there too, since nothing could run after it, or at
+    // WAKE_GIVE_UP_CEILING_MS, whichever comes first; a deliveries window of Infinity unbounds it, as it unbounds the drain.
     const lastStart = startedAt + budget.deliveriesWindowMs + START_LEEWAY_MS
-    await wakeDatabase(db, lastStart - startedAt)
+    const untilLastStart = lastStart - startedAt
+    await wakeDatabase(
+        db,
+        Number.isFinite(untilLastStart) ? Math.min(untilLastStart, WAKE_GIVE_UP_CEILING_MS) : untilLastStart,
+    )
     const woke = clock()
     const wakeMs = woke - startedAt
     // A window counts from the wake's end, but closes no earlier than it would from the tick's start (so a tick on a
