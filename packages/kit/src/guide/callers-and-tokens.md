@@ -20,7 +20,10 @@ Read this before accepting a personal API token, a service key, a machine upload
   `api-token`. After a database restore, the scheduled tick revokes every live token of a tenant where a revocation made
   since the backup had been counted, and each person mints again: SSSB keeps a counter of revocations beside the erasure log, in
   storage, which a restore does not touch. With storage `none` nothing is kept, and a restore brings revoked tokens
-  back.
+  back. A database that loses a tenant's counter row while the bucket keeps the counter (rebuilt or recreated beside
+  the bucket it used, or migration 0044 rolled back and run again) reads as restored too, and the next tick revokes
+  every token then live in each tenant where a revocation had been counted: when you reset a database on purpose and
+  keep its bucket, delete `personal-data-log/personal-tokens/` from the bucket with it.
 - SSSB ships a command-line login a CLI on the person's own machine runs (OAuth's for a native app, with PKCE): the
   CLI listens on `127.0.0.1` or `[::1]`, opens your approval page with its loopback `redirect_uri` (path `/callback`), an `S256`
   `code_challenge`, a `state` and a `label`, the person approves from their session, and the CLI trades the one-time
