@@ -569,6 +569,18 @@ describe('the integration fast path', () => {
         expect(JSON.stringify(reusable)).not.toMatch(/int-pr|base_ref/)
     })
 
+    // The tested tarballs are a release candidate's (release.yml reads them from `main`'s run alone): kept on a push to
+    // `main`, never on an integration branch's push or a pull request.
+    it("keeps pack-and-consume's tarballs on a push to main only", () => {
+        const keep = stepsOf('pack-and-consume').filter(
+            (step) =>
+                step.name === 'keep the tested tarballs' ||
+                (step as { with?: { name?: string } }).with?.name === 'sssb-tarballs',
+        )
+        expect(keep).toHaveLength(2)
+        for (const step of keep) expect(step.if).toBe(`\${{ ${HEAVY} && github.ref == 'refs/heads/main' }}`)
+    })
+
     // The script itself, as the runner runs it.
     const decide = (env: Record<string, string>) => {
         const result = spawnSync('bash', [path.join(ROOT, '.github/scripts/int-pr.sh')], {
