@@ -439,8 +439,9 @@ export async function acceptInvite(
     // The tenant of the team the invitation is to: the clickwrap the accept page showed is that tenant's.
     const tenantSlug = findOrg(invite.orgSlug)?.tenantSlug ?? ''
     // One account per address, whatever its tenant: two accounts of one address would share an inbox and confuse a
-    // personal-data request by address.
-    const existing = listAllPeople().find((p) => p.email.toLowerCase() === invite.email.toLowerCase())
+    // personal-data request by address. A world written before that held one per tenant: the team's own comes first.
+    const holders = listAllPeople().filter((p) => p.email.toLowerCase() === invite.email.toLowerCase())
+    const existing = holders.find((p) => p.tenantSlug === tenantSlug) ?? holders[0]
     if (existing) {
         const challenge = signInChallengeFor(existing.id)
         if (challenge) {

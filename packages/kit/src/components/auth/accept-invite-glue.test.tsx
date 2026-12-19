@@ -113,4 +113,18 @@ describe('AcceptInviteGlue, an existing account with a second factor', () => {
         expect(container.querySelector('[data-testid="second-factor-step"]')).toBeNull()
         expect(container.querySelector('[role="alert"]')?.textContent).toBe(enFramework.acceptInvite.acceptError)
     })
+
+    it('leaves the code step for the form when the invitation is refused meanwhile, not as a wrong code', async () => {
+        const fetch = vi
+            .fn()
+            .mockResolvedValueOnce(answer(401, { status: 'needs-second-factor', factors: ['authenticator'] }))
+            .mockResolvedValueOnce(answer(403, { error: 'unknown invite' }))
+        vi.stubGlobal('fetch', fetch)
+        const container = await rendered()
+        await acceptAsAda(container)
+        await type(container, 'input[name="code"]', '123456')
+        await submit(container, '[data-testid="second-factor-step"]')
+        expect(container.querySelector('[data-testid="second-factor-step"]')).toBeNull()
+        expect(container.querySelector('[role="alert"]')?.textContent).toBe(enFramework.acceptInvite.acceptError)
+    })
 })

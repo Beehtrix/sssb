@@ -20,6 +20,10 @@ its invitee the team's tenant, which is why nothing showed it.
   for the teams an invitation put it in (`invitedTenants`) and writes the one tenant they name (`writeTenantClaim`).
   Rejected: a Clerk webhook on membership creation (SSSB consumes none, and it adds an endpoint and a secret to every
   deployment); writing the claim in the accept page (it runs in the browser, which cannot write public metadata).
+  Also rejected: deriving the tenant from the bound org row alone, for any claimless member of a bound team. It would
+  also place people who joined before this change, but it lets whoever can add a member to the Clerk organization
+  (the dashboard, a Clerk-level organization admin) grant tenancy, where the metadata says SSSB's own server invited
+  them. People who joined before it keep needing their claim written by hand, as the changeset says.
 - **Only this deployment's teams count.** A team counts only where an org row in the tenant it names is bound to the
   very organization the membership is in. Another deployment sharing the Clerk instance writes the same metadata on
   its own invitations, and its tenants are not this one's to grant; the independent review found that the first cut,

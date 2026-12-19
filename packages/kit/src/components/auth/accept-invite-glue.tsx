@@ -24,8 +24,8 @@ function accept(body: Record<string, string>): Promise<Response> {
  * An invited address that is an existing account with a second factor is a sign-in as that account, so the route
  * answers that it needs a code (`acceptInvitePOST`), and the screen opens the sign-in's code step after the invitation,
  * as the identity provider's ticket form does in real mode (`@sssb/kit/adapters/real/accept-invite-form`,
- * safeinsights/sssb#194). Its back button goes to the sign-in page. Too many wrong codes return to the form, which
- * says so.
+ * safeinsights/sssb#194). Its back button goes to the sign-in page. A code not taken stays on the step; too many wrong
+ * codes, or any other refusal, return to the form, which says which.
  */
 export function AcceptInviteGlue({
     locale,
@@ -80,9 +80,11 @@ export function AcceptInviteGlue({
                         onVerify={async (kind, code) => {
                             const response = await accept({ ...challenge.body, code, kind })
                             if (response.ok) return land()
-                            if (response.status !== 429) return false
+                            // A code that was not taken is the step's to say; anything else (the invitation revoked
+                            // meanwhile, a bad request) is not the code's fault, and the form says so.
+                            if (response.status === 401) return false
                             setChallenge(null)
-                            setError(t('tooManyAttempts'))
+                            setError(t(response.status === 429 ? 'tooManyAttempts' : 'acceptError'))
                             // Taken from here: the step is gone, so it shows no error of its own.
                             return true
                         }}
