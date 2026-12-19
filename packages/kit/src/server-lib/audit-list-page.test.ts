@@ -227,6 +227,16 @@ describe('loadAuditPage', () => {
             { after: { at: '2026-12-02T10:00:00.000Z', id: '00000000-0000-4000-8000-000000000001' } },
         )
         expect(later.actors).toBeUndefined()
+        // A reader who lands on a later page (a reload, a shared link) asks for them once.
+        const landed = await page(
+            ADA,
+            {},
+            {
+                after: { at: '2026-12-02T10:00:00.000Z', id: '00000000-0000-4000-8000-000000000001' },
+                offerActors: true,
+            },
+        )
+        expect(landed.actors).toEqual(first.actors)
     })
 
     it('refuses a member, and reads another team only as an admin of it, from their own session there', async () => {

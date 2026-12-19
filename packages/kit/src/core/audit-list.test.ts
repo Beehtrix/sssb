@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest'
 import en from '../i18n/messages/en.json'
 import es from '../i18n/messages/es.json'
 import { FRAMEWORK_AUDIT_ACTIONS, PERSONAL_COPY_AUDIT_ACTIONS, auditActorsOf } from './audit'
+import { encodeKeysetCursor } from './keyset'
 import {
+    AUDIT_LIST_BACK_MAX,
+    type AuditListPosition,
     type AuditListRow,
     FRAMEWORK_AUDIT_GROUPS,
     auditActorWire,
@@ -14,7 +17,9 @@ import {
     auditRowExtra,
     auditVerbGroupProblems,
     filterAuditRowsInMemory,
+    nextAuditListPosition,
     parseAuditListQuery,
+    previousAuditListPosition,
     toAuditListItems,
 } from './audit-list'
 
@@ -22,6 +27,13 @@ import {
 // ../i18n/audit-list.test.ts's; its query in SQL is ../db/audit-list-proofs.ts's.
 
 const PSEUDONYM = 'erased:00000000-0000-4000-8000-000000000099'
+
+/** A cursor to the row at the `n`th second of a day, as a page's `nextCursor` names one. */
+const cursorAt = (n: number) =>
+    encodeKeysetCursor({
+        at: `2026-12-10T09:00:${String(n % 60).padStart(2, '0')}.000000Z`,
+        id: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`,
+    })
 
 describe('the groups', () => {
     it('put every framework verb in exactly one group, but a person’s own copy, which is never listed', () => {
@@ -95,6 +107,7 @@ describe('the query a page holds in its URL', () => {
         expect(parsed).toEqual({
             kind: 'query',
             query: { group: 'team', actor: 'user_ada', from: '2026-12-01', to: '2026-12-06', q: 'Ada' },
+            position: {},
         })
         if (parsed.kind !== 'query') throw new Error('unreachable')
         expect(auditListQueryString(parsed.query)).toBe('group=team&actor=user_ada&from=2026-12-01&to=2026-12-06&q=Ada')
@@ -102,17 +115,73 @@ describe('the query a page holds in its URL', () => {
     })
 
     it('takes a page’s searchParams record, and reads an empty value as an absent one', () => {
-        expect(parseAuditListQuery({ group: '', q: '   ', from: '2026-12-01' })).toEqual({
+        expect(parseAuditListQuery({ group: '', q: '   ', from: '2026-12-01', cursor: '', back: '' })).toEqual({
             kind: 'query',
             query: { from: '2026-12-01' },
+            position: {},
         })
         expect(auditListQueryString({})).toBe('')
+    })
+
+    it('holds which page it shows: its cursor, and where the pages before it started', () => {
+        const [c1, c2, c3] = [1, 2, 3].map(cursorAt)
+        const parsed = parseAuditListQuery(new URLSearchParams(`group=team&cursor=${c3}&back=${c1}.${c2}`))
+        expect(parsed).toEqual({ kind: 'query', query: { group: 'team' }, position: { cursor: c3, back: [c1, c2] } })
+        if (parsed.kind !== 'query') throw new Error('unreachable')
+        expect(auditListQueryString(parsed.query, parsed.position)).toBe(`group=team&cursor=${c3}&back=${c1}.${c2}`)
+        // The filters alone, for the route and for new filters, which start from the first page.
+        expect(auditListQueryString(parsed.query)).toBe('group=team')
+        expect(parseAuditListQuery(new URLSearchParams(`cursor=${c1}`))).toMatchObject({ position: { cursor: c1 } })
+    })
+
+    it.each([
+        ['cursor', 'no cursor', 'cursor=not-a-cursor'],
+        ['cursor', 'two cursors', `cursor=${cursorAt(1)}&cursor=${cursorAt(2)}`],
+        ['back', 'earlier pages but no cursor', `back=${cursorAt(1)}`],
+        ['back', 'an earlier page that is no cursor', `cursor=${cursorAt(2)}&back=nope`],
+        ['back', 'an empty earlier page', `cursor=${cursorAt(2)}&back=${cursorAt(1)}..${cursorAt(1)}`],
+        [
+            'back',
+            `more than ${AUDIT_LIST_BACK_MAX} earlier pages`,
+            `cursor=${cursorAt(1)}&back=${Array.from({ length: AUDIT_LIST_BACK_MAX + 1 }, (_, i) => cursorAt(i + 2)).join('.')}`,
+        ],
+    ])('refuses a malformed position (%s: %s)', (field, _case, search) => {
+        expect(parseAuditListQuery(new URLSearchParams(search))).toEqual({ kind: 'invalid', field })
+    })
+
+    it('walks forward remembering each page, and back to the first, keeping the most recent pages', () => {
+        const [c1, c2, c3] = [1, 2, 3].map(cursorAt) as [string, string, string]
+        const second = nextAuditListPosition({}, c1)
+        expect(second).toEqual({ cursor: c1 })
+        const third = nextAuditListPosition(second, c2)
+        expect(third).toEqual({ cursor: c2, back: [c1] })
+        const fourth = nextAuditListPosition(third, c3)
+        expect(fourth).toEqual({ cursor: c3, back: [c1, c2] })
+        expect(previousAuditListPosition(fourth)).toEqual(third)
+        expect(previousAuditListPosition(third)).toEqual(second)
+        expect(previousAuditListPosition(second)).toEqual({})
+        expect(previousAuditListPosition({})).toEqual({})
+        // Past the bound the oldest are dropped: Previous from the oldest kept returns to the first page.
+        let far: AuditListPosition = {}
+        for (let index = 1; index <= AUDIT_LIST_BACK_MAX + 5; index++) far = nextAuditListPosition(far, cursorAt(index))
+        expect(far.back).toHaveLength(AUDIT_LIST_BACK_MAX)
+        expect(parseAuditListQuery(new URLSearchParams(auditListQueryString({}, far)))).toMatchObject({
+            kind: 'query',
+            position: far,
+        })
+        let steps = 0
+        while (far.cursor !== undefined) {
+            far = previousAuditListPosition(far)
+            steps += 1
+        }
+        expect(steps).toBe(AUDIT_LIST_BACK_MAX + 1)
     })
 
     it("takes one of SSSB's writers as an actor, by its system: id", () => {
         expect(parseAuditListQuery(new URLSearchParams('actor=system%3Ascheduler'))).toEqual({
             kind: 'query',
             query: { actor: 'system:scheduler' },
+            position: {},
         })
     })
 

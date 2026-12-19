@@ -46,7 +46,7 @@ afterEach(() => {
     window.location.hash = ''
 })
 
-async function mount(search = '') {
+async function mount(search = '', entries: readonly AuditEntry[] = ENTRIES) {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     const container = document.createElement('div')
     document.body.append(container)
@@ -57,7 +57,7 @@ async function mount(search = '') {
                 <DisplayTimeZoneProvider timeZone="UTC">
                     <MantineProvider>
                         <AuditListRoute
-                            entries={ENTRIES}
+                            entries={entries}
                             members={[
                                 { id: 'fixture-lead', name: 'Ada Keeper', email: 'ada@example.test', status: 'active' },
                             ]}
@@ -94,6 +94,41 @@ describe('the static demo’s activity page', () => {
         expect(refused.container.querySelector('[data-testid="audit-list-error"]')).not.toBeNull()
         const people = [...named.container.querySelectorAll('[data-testid="audit-list-actor"] option')]
         expect(people.map((o) => o.textContent)).toEqual(['Anyone', 'Ada Keeper'])
+    })
+
+    it('offers SSSB’s writers who acted in the team after its people, labelled as their rows read', async () => {
+        const withWriter = [...ENTRIES, entry({ id: 'mail', actorUserId: 'system:inbound-email' })]
+        const { container, rows } = await mount('', withWriter)
+        const options = [...container.querySelectorAll('[data-testid="audit-list-actor"] option')]
+        expect(options.map((o) => o.textContent)).toEqual(['Anyone', 'Ada Keeper', 'Inbound email'])
+        expect(rows()).toHaveLength(4)
+        expect((await mount('actor=system%3Ainbound-email', withWriter)).rows()).toHaveLength(1)
+    })
+
+    it('shows one page at the URL’s cursor, moving by a new history entry, and back to the one before', async () => {
+        const many = Array.from({ length: 25 }, (_, index) =>
+            entry({
+                id: `row-${String(index).padStart(2, '0')}`,
+                at: `2026-12-05T10:${String(index).padStart(2, '0')}:00.000Z`,
+            }),
+        )
+        const first = await mount('', many)
+        expect(first.rows()).toHaveLength(20)
+        const one = (id: string) => first.container.querySelector<HTMLElement>(`[data-testid="${id}"]`)!
+        expect(one('audit-list-previous').getAttribute('aria-disabled')).toBe('true')
+        await act(async () => {
+            one('audit-list-next').click()
+        })
+        const second = window.location.hash.replace(/^#\//, '')
+        expect(second).toMatch(/^org\/activity\?cursor=/)
+        const later = await mount(second.slice(second.indexOf('?') + 1), many)
+        expect(later.rows()).toHaveLength(5)
+        const laterOne = (id: string) => later.container.querySelector<HTMLElement>(`[data-testid="${id}"]`)!
+        expect(laterOne('audit-list-next').getAttribute('aria-disabled')).toBe('true')
+        await act(async () => {
+            laterOne('audit-list-previous').click()
+        })
+        expect(window.location.hash).toBe('#/org/activity')
     })
 
     it('searches and bounds by day as the server does', async () => {

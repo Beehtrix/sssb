@@ -16,6 +16,7 @@ import {
     PERSONAL_COPY_AUDIT_ACTIONS,
     resolveAuditActor,
 } from './audit'
+import { parseKeysetCursor } from './keyset'
 import { sameOriginPath } from './same-origin-path'
 import { isFilterDay } from './time-zone'
 
@@ -186,9 +187,33 @@ const AUDIT_SEARCH_MIN = 2
 const AUDIT_SEARCH_MAX = 100
 const ACTOR_MAX = 256
 
-/** A parsed query, or the field that made it invalid (answer 400). */
+/**
+ * Which page of a walk the list shows, as its URL holds it (safeinsights/sssb#557), beside the filters: so a reload,
+ * the browser's Back and Forward, and a shared link land on the same page.
+ *
+ * - `cursor`: where the page starts, the `nextCursor` the page before it answered with; absent on the first page.
+ * - `back`: where each page between the first and this one starts, oldest first, so Previous can return to the page
+ *   before. At most {@link AUDIT_LIST_BACK_MAX}: past that many, the oldest are dropped, and Previous from the oldest
+ *   page kept returns to the first page.
+ *
+ * A cursor carries no filter and no scope (`@sssb/kit/db/audit-list`): a page re-applies the URL's filters, and the
+ * server reads the session's own team whatever a cursor says.
+ */
+export interface AuditListPosition {
+    cursor?: string
+    back?: readonly string[]
+}
+
+/** The most page starts {@link AuditListPosition}'s `back` holds. */
+export const AUDIT_LIST_BACK_MAX = 20
+
+/** What joins `back`'s cursors in the URL: a character no cursor holds (they are base64url). */
+const BACK_SEPARATOR = '.'
+
+/** A parsed query and position, or the field that made it invalid (answer 400, or send the page to its plain path). */
 export type AuditListQueryParse =
-    { kind: 'query'; query: AuditListQuery } | { kind: 'invalid'; field: keyof AuditListQuery }
+    | { kind: 'query'; query: AuditListQuery; position: AuditListPosition }
+    | { kind: 'invalid'; field: keyof AuditListQuery | keyof AuditListPosition }
 
 type ParamSource = URLSearchParams | Readonly<Record<string, string | readonly string[] | undefined>>
 
@@ -204,11 +229,13 @@ function valuesOf(params: ParamSource, name: string): string[] {
 const CONTROL = /\p{Cc}/u
 
 /**
- * The list's query from a page's `searchParams` or a route's `URLSearchParams`, total: an empty value is an absent
- * one, other parameters are ignored, and anything else malformed (a field given twice, a group that is not a group's
- * shape, an actor holding a `:` but one of SSSB's writers' `system:<name>`, a day that is no calendar day in 1970..9998, `from` after `to`, a search term too
- * short or too long) is `invalid`. Whether a group or an actor is one the reader is OFFERED is the server's to check:
- * this reads shapes only.
+ * The list's query and position from a page's `searchParams` or a route's `URLSearchParams`, total: an empty value is
+ * an absent one, other parameters are ignored, and anything else malformed (a field given twice, a group that is not a
+ * group's shape, an actor holding a `:` but one of SSSB's writers' `system:<name>`, a day that is no calendar day in
+ * 1970..9998, `from` after `to`, a search term too short or too long, a cursor that is no keyset cursor, a `back`
+ * without a cursor, or holding more than {@link AUDIT_LIST_BACK_MAX} or one that is no cursor) is `invalid`. Whether a
+ * group or an actor is one the reader is OFFERED is the server's to check, and whether a cursor's row id is one its
+ * table holds (`parseDbKeysetCursor`): this reads shapes only.
  */
 export function parseAuditListQuery(params: ParamSource): AuditListQueryParse {
     const query: AuditListQuery = {}
@@ -232,17 +259,69 @@ export function parseAuditListQuery(params: ParamSource): AuditListQueryParse {
     }
     if (query.from !== undefined && query.to !== undefined && query.from > query.to)
         return { kind: 'invalid', field: 'to' }
-    return { kind: 'query', query }
+    const position = parsePosition(params)
+    return 'field' in position ? { kind: 'invalid', field: position.field } : { kind: 'query', query, position }
 }
 
-/** The query as a URL's search string, without the `?`: its fields in a fixed order, absent ones left out. */
-export function auditListQueryString(query: AuditListQuery): string {
+/** Whether `value` is a keyset cursor naming a position (`parseKeysetCursor`). */
+function isCursor(value: string): boolean {
+    return parseKeysetCursor(value).kind === 'after'
+}
+
+/** The URL's position, or the field that made it invalid. */
+function parsePosition(params: ParamSource): AuditListPosition | { field: keyof AuditListPosition } {
+    const cursors = valuesOf(params, 'cursor')
+    const backs = valuesOf(params, 'back')
+    if (cursors.length > 1) return { field: 'cursor' }
+    if (backs.length > 1) return { field: 'back' }
+    const cursor = cursors[0] ?? ''
+    const back = backs[0] ?? ''
+    if (cursor === '') return back === '' ? {} : { field: 'back' }
+    if (!isCursor(cursor)) return { field: 'cursor' }
+    if (back === '') return { cursor }
+    const earlier = back.split(BACK_SEPARATOR)
+    if (earlier.length > AUDIT_LIST_BACK_MAX || !earlier.every(isCursor)) return { field: 'back' }
+    return { cursor, back: earlier }
+}
+
+/**
+ * The query, and the position when one is given, as a URL's search string without the `?`: the filters in a fixed
+ * order, then `cursor` and `back`, absent ones left out. The first page has no position.
+ */
+export function auditListQueryString(query: AuditListQuery, position: AuditListPosition = {}): string {
     const params = new URLSearchParams()
     for (const field of QUERY_FIELDS) {
         const value = query[field]
         if (value !== undefined && value !== '') params.set(field, value)
     }
+    if (position.cursor !== undefined && position.cursor !== '') {
+        params.set('cursor', position.cursor)
+        if (position.back !== undefined && position.back.length > 0)
+            params.set('back', position.back.join(BACK_SEPARATOR))
+    }
     return params.toString()
+}
+
+/**
+ * The page after the one at `position`, which answered `nextCursor`: it starts there, and remembers where this one
+ * started, keeping the {@link AUDIT_LIST_BACK_MAX} most recent.
+ */
+export function nextAuditListPosition(position: AuditListPosition, nextCursor: string): AuditListPosition {
+    const back = position.cursor === undefined ? [] : [...(position.back ?? []), position.cursor]
+    const kept = back.slice(-AUDIT_LIST_BACK_MAX)
+    return kept.length === 0 ? { cursor: nextCursor } : { cursor: nextCursor, back: kept }
+}
+
+/**
+ * The page before the one at `position`: where the last of `back` starts, or the first page when `back` is empty (or
+ * its oldest pages were dropped). The first page's previous is the first page.
+ */
+export function previousAuditListPosition(position: AuditListPosition): AuditListPosition {
+    const back = position.back ?? []
+    const cursor = back.at(-1)
+    if (position.cursor === undefined || cursor === undefined) return {}
+    const earlier = back.slice(0, -1)
+    return earlier.length === 0 ? { cursor } : { cursor, back: earlier }
 }
 
 /**

@@ -164,6 +164,12 @@ export interface AuditListRequest {
     query: AuditListQuery
     /** Where the page starts: a position from `parseDbKeysetCursor`, or null for the first page. */
     after: KeysetPosition | null
+    /**
+     * Offer the actors on a later page too (`AuditListPage.actors`), for a reader who lands mid-walk (a reload, a shared
+     * link, Back), whose screen has not read the first page. It costs a read of the team's whole trail, as a first page
+     * does: ask for it once, when the screen has no actors yet.
+     */
+    offerActors?: boolean
     limit: number
     /** The zone the reader's screen shows times in (an IANA name): the day filters' days are its days. */
     timeZone: string
@@ -189,7 +195,7 @@ export interface AuditListPage {
     /**
      * The actors the filter offers, by id with the label the list shows: the org's people who acted, whom the reader's
      * people source names, then SSSB's writers who acted (`system:scheduler`, "The scheduler"). Only on a walk's first
-     * page (`after` null); an empty list hides the actor filter.
+     * page (`after` null), or a later one the request asks them on (`offerActors`); an empty list hides the actor filter.
      */
     actors?: Array<{ id: string; label: string }>
 }
@@ -321,7 +327,8 @@ export async function loadAuditPage<Verb extends string = string>(
     // The actors the filter offers, and search matches: the org's most recent actors, people named by the reader's
     // source and SSSB's writers the catalog names. Read on a walk's first page, and on each page of a search, where a
     // person who acts mid-walk may join them.
-    const needOffered = request.after === null || query.q !== undefined
+    const offering = request.after === null || request.offerActors === true
+    const needOffered = offering || query.q !== undefined
     const candidates = needOffered ? await listAuditActorIds(deps.db, scope) : []
     const offered = auditActorOptions(candidates, await people(candidates), translator)
     // Search matches people among those offered, and SSSB's writers by their labels (`resolveAuditSearch`).
@@ -335,7 +342,7 @@ export async function loadAuditPage<Verb extends string = string>(
         items: toAuditListItems(page.rows, actors, extras),
         nextCursor: page.nextCursor,
         groups: groups.map(({ id, owner }) => ({ id, owner })),
-        ...(request.after === null ? { actors: offered } : {}),
+        ...(offering ? { actors: offered } : {}),
     }
 }
 

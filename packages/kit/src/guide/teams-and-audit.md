@@ -82,10 +82,15 @@ Read this before touching team management, member roles, or anything that shows 
   (`parseAuditListQuery`, `@sssb/kit/core/audit-list`), answering 400 for either it cannot read, and calls
   `loadAuditPage` (`@sssb/kit/server-lib/audit-list`) with them, the zone the screen sends as `tz`, a translator with
   no namespace over the merged catalog in the reader's locale (`getTranslations({ locale: user.locale })`) and a
-  clamped limit; answer its `AuditListQueryError` with a 400. Your page parses the same filters from its URL, sending
-  one it cannot read to the plain path, so the address never claims a filter that is not applied. Your `'use client'`
-  glue renders `AuditListScreen` (`@sssb/kit/components/audit-list-screen`) and fetches your route with `tz` set to
-  `useDisplayTimeZone()`, else the browser's zone. Search matches verbs by label or name, the shown names of the team's
+  clamped limit, and `offerActors` when the screen asks for the filter's actors on a later page; answer its
+  `AuditListQueryError` with a 400. Your page parses the same filters, and the page it shows (`position`: a `cursor`
+  and the `back` cursors of the pages before it), from its URL, sending one it cannot read (a cursor
+  `parseDbKeysetCursor` refuses included) to the plain path, so the address never claims a filter or a page that is not
+  applied. Your `'use client'` glue renders `AuditListScreen` (`@sssb/kit/components/audit-list-screen`), fetches your
+  route with the page's `cursor` and `tz` set to `useDisplayTimeZone()`, else the browser's zone, and keeps the page in
+  the URL: Previous and Next push `auditListQueryString(query, previousAuditListPosition(position))` (or
+  `nextAuditListPosition(position, nextCursor)`), so a reload, Back and a shared link land on the same page, and new
+  filters replace the URL with their first page. Search matches verbs by label or name, the shown names of the team's
   200 most recent actors, SSSB's writers and your `subjectSearch`, never a row's `detail`. Group your verbs for the
   filter with `auditVerbGroups` in `src/app-config/audit.ts`, labelling each group `auditGroups.<id>` as plain text in
   every catalog you ship, and list `auditGroups` (and `auditActions`, for your verbs' labels) in `APP_NAMESPACES` in

@@ -800,6 +800,7 @@ export async function GET(request: Request): Promise<Response> {
                 {
                     query: parsed.query,
                     after: cursor.position ?? null,
+                    offerActors: params.get('actors') === '1', // a screen that lands on a later page asks once
                     limit: clampKeysetLimit(params.get('limit'), AUDIT_LIST_PAGE_SIZE),
                     timeZone: params.get('tz') || 'UTC',
                     translator: await getTranslations({ locale: user.locale }),
@@ -818,7 +819,11 @@ export async function GET(request: Request): Promise<Response> {
 
 The page and its glue are that app's `apps/showcase/src/app/[locale]/(protected)/org/activity/page.tsx` and
 `apps/showcase/src/app/[locale]/(protected)/org/activity/activity-glue.tsx`, and its hooks
-`apps/showcase/src/domain/audit-hooks.ts`. If you built your own index on `audit_events` to page it, drop it: SSSB's
+`apps/showcase/src/domain/audit-hooks.ts`. The page holds its filters and the page it shows in its URL:
+`parseAuditListQuery` reads both (`query` and `position`, a `cursor` and the `back` cursors of the pages before it,
+at most 20), and the glue moves between pages with `nextAuditListPosition` and `previousAuditListPosition`, pushing a
+history entry, so a reload, Back and a shared link land on the same page. Past the 20 most recent pages, Previous
+returns to the first. If you built your own index on `audit_events` to page it, drop it: SSSB's
 migration 0029 adds `audit_events_org_at_id_idx`. Each page of a search reads the team's whole trail for the people it
 may match, and a search that finds few rows walks most of it, so on a very long trail search is slow.
 
