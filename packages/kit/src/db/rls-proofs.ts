@@ -7,6 +7,7 @@ import type { DbPort } from '../ports/db'
 import { jsonb } from './jsonb'
 import { keysetPage, parseDbKeysetCursor } from './keyset'
 import { peopleDirectoryProofs } from './people-directory-proofs'
+import { personalTokensProofs } from './personal-tokens-proofs'
 import { personalDataReplayProofs } from './personal-data-replay-proofs'
 import { personalDataProofs } from './personal-data-proofs'
 import { auditRetentionProofs } from './audit-retention-proofs'
@@ -1638,6 +1639,12 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
     // Tenant isolation, the recording's upsert as app_user, no DELETE, and the CHECKs. In its own module
     // (./people-directory-proofs.ts); its erasure is proved with the eraser's, above.
     await peopleDirectoryProofs(context)
+
+    // ---- personal API tokens: `personal_tokens` (0039, safeinsights/sssb#108) ----
+    //
+    // Tenant isolation, the column grant and the stay-revoked trigger, no DELETE, the CHECKs, and the store's own
+    // statements as app_user. In its own module (./personal-tokens-proofs.ts); its erasure is proved with the eraser's.
+    await personalTokensProofs(context)
 
     // ---- the replay's progress: `personal_data_replay_scans`, `personal_data_replay_targets` (0034, #401) ----
     //

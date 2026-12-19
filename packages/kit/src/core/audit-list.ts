@@ -54,6 +54,8 @@ export const FRAMEWORK_AUDIT_GROUPS = {
         'org.time-zone-set',
         'org.renamed',
         'audit.purged',
+        'personal-token.created',
+        'personal-token.revoked',
     ],
     jobs: ['job.submitted', 'schedule.fired', 'schedule.disabled'],
     integrations: [

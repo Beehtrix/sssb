@@ -1141,28 +1141,41 @@ and its `release()` when the handler throws or answers 5xx, as SSSB's showcase d
   handler throws or answers 5xx the message is released, so a copy of it can run the handler again. In `pnpm dev` both
   wrappers verify against the per-checkout dev secret instead of the variable.
 
-## People who call with a token of your own
+## People who call with a personal API token
 
-A route a person may call from a command-line tool, with a personal API token your app issued, as well as from the
-browser with their session, resolves its caller with `requirePersonCaller` (`@sssb/kit/server-lib/person-caller`) and
-authorizes the actor it returns. One handler serves both:
+SSSB ships personal API tokens (safeinsights/sssb#108). A person mints one on their profile, through their session
+(and a recent second factor where the deployment requires one), names it, picks an expiry, and copies it once: SSSB
+keeps only its hash. A command-line tool, a script or an agent sends it in `x-sssb-token` and acts as that person in
+the team they were acting in when they minted it. To offer them, mount the kit's three handlers
+(`@sssb/kit/server-lib/personal-token-handlers`, the guide's `callers-and-tokens` topic says where) and render
+`PersonalTokensSection` (`@sssb/kit/components/personal-tokens/personal-tokens-section`) on the profile. A route that
+takes a token passes SSSB's verifier, `personalTokens` from `@sssb/kit/server-lib/personal-tokens`, to
+`requirePersonCaller`, below. A person's tokens are erased with them and listed, without their hashes, in their copy of
+their data; a token stops when it is revoked, when it expires, and when its person is no longer a member of its team.
+A command-line login your app approves itself (a loopback or device login: SSSB's own are later phases of #108) issues
+its token with `issuePersonalToken` after its own `authorize` and step-up.
+
+A route a person may call from a command-line tool, with a personal API token, as well as from the browser with their
+session, resolves its caller with `requirePersonCaller` (`@sssb/kit/server-lib/person-caller`) and authorizes the actor
+it returns. One handler serves both:
 
 ```ts
 import { authorize } from '@sssb/kit/authz/authorize'
 import { requirePersonCaller } from '@sssb/kit/server-lib/person-caller'
-import { cliTokens } from '@/domain/cli-tokens'
+import { personalTokens } from '@sssb/kit/server-lib/personal-tokens'
 import { withPortErrors } from '../respond'
 
 export async function POST(request: Request): Promise<Response> {
     return withPortErrors(request, async () => {
-        const { actor, tenantId, org } = await requirePersonCaller(request, cliTokens)
+        const { actor, tenantId, org } = await requirePersonCaller(request, personalTokens)
         authorize(actor, 'create', { type: 'Item', orgId: org.id })
         // … db.withTenant(tenantId, …)
     })
 }
 ```
 
-- **The verifier is yours**, `{ header, verify }` (`PersonCredentialVerifier`), in a module of its own and imported by
+- **The verifier is SSSB's or yours.** SSSB's is `personalTokens`; one of your own, for a token your app issues, is
+  `{ header, verify }` (`PersonCredentialVerifier`), in a module of its own and imported by
   name, or as a member of a namespace import (`import * as tokens from …`, then `tokens.cli`): the authorization check
   refuses one written in the route, which could return anyone, and a property of an imported object, which any module
   can replace. `header` is `x-` and

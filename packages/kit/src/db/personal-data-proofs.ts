@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { sql } from 'kysely'
 import type { AuditDetail } from './audit'
 import { jsonb } from './jsonb'
@@ -598,7 +598,38 @@ async function proveErasePerson(context: RlsProofContext) {
             .values(directoryRow(`proof-earlier-${tag}`, person.second.toUpperCase()))
             .returning('id')
             .execute()
+        // Their personal API tokens (0039), one live and one revoked, in this team and the one they left: all deleted. The
+        // other person's beside them: kept.
+        const tokenRow = (userId: string, label: string, org = orgId) => ({
+            tenant_id: tenantId,
+            org_id: org,
+            user_id: userId,
+            label,
+            token_hash: createHash('sha256').update(`${tag}-${tenantId}-${userId}-${label}`).digest('hex'),
+        })
+        const [ownToken] = await db
+            .insertInto('personal_tokens')
+            .values(tokenRow(person.id, 'laptop'))
+            .returning('id')
+            .execute()
+        const [revokedToken] = await db
+            .insertInto('personal_tokens')
+            .values({
+                ...tokenRow(person.id, 'old', elsewhereOrg!.id),
+                revoked_at: new Date('2026-08-01T00:00:00.000Z'),
+                revoked_reason: 'owner',
+            })
+            .returning('id')
+            .execute()
+        const [otherToken] = await db
+            .insertInto('personal_tokens')
+            .values(tokenRow(other.id, 'laptop'))
+            .returning('id')
+            .execute()
         return {
+            ownToken: ownToken!.id,
+            revokedToken: revokedToken!.id,
+            otherToken: otherToken!.id,
             ownDirectory: ownDirectory!.id,
             staleDirectory: staleDirectory!.id,
             otherDirectory: otherDirectory!.id,
@@ -639,6 +670,7 @@ async function proveErasePerson(context: RlsProofContext) {
         'notifications',
         'notification_prefs',
         'people_directory',
+        'personal_tokens',
         'agreement_acceptances',
         'audit_events',
         'jobs',
@@ -717,6 +749,7 @@ async function proveErasePerson(context: RlsProofContext) {
             notifications: 2,
             notification_prefs: 1,
             people_directory: 3,
+            personal_tokens: 2,
             agreement_acceptances: 3,
             audit_events: 6,
             jobs: 2,
@@ -749,6 +782,18 @@ async function proveErasePerson(context: RlsProofContext) {
         db.selectFrom('people_directory').selectAll().where('id', '=', alpha.earlierDirectory).executeTakeFirst(),
     )
     expect(`${earlierAccount.name} ${String(earlierAccount.email)}`).toBe('Keeper null')
+    const tokensLeft = await db
+        .selectFrom('personal_tokens')
+        .select('id')
+        .where('id', 'in', [alpha.ownToken, alpha.revokedToken])
+        .execute()
+    expect(`their tokens deleted: ${tokensLeft.length === 0}`).toBe('their tokens deleted: true')
+    const otherToken = await db
+        .selectFrom('personal_tokens')
+        .select('user_id')
+        .where('id', '=', alpha.otherToken)
+        .execute()
+    expect(otherToken[0]?.user_id).toBe(other.id)
     const otherKept = await db
         .selectFrom('people_directory')
         .select('user_id')
@@ -886,6 +931,8 @@ async function proveErasePerson(context: RlsProofContext) {
         `people_directory:${alpha.ownDirectory}`,
         `people_directory:${alpha.staleDirectory}`,
         `people_directory:${alpha.earlierDirectory}`,
+        `personal_tokens:${alpha.ownToken}`,
+        `personal_tokens:${alpha.revokedToken}`,
         `notifications:${alpha.naming}`,
         `agreement_acceptances:${alpha.acceptance}`,
         `audit_events:${alpha.byThem}`,

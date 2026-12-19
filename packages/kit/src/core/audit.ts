@@ -52,6 +52,13 @@ export const FRAMEWORK_AUDIT_ACTIONS = [
     // ../server-lib/audit-retention.ts), by `system:audit-retention`: subject `AuditEvent`, no id; detail `deleted`, how many of
     // the org's rows that run deleted, and `retentionDays`, the period.
     'audit.purged',
+    // A personal API token (safeinsights/sssb#108, ../db/personal-tokens.ts), each with the subject `PersonalToken` and
+    // the token's id, in the team it acts in: minted (detail `owner`, the person it acts as, and `expires`, `set` or
+    // `never`), and revoked (detail `owner` and `reason`: `owner`, the person revoked it; `standing`, they were no longer
+    // a member of its team when it was next used, written by `system:personal-tokens`; `member-removed`, a manager took
+    // them out of the team). Never the token or its label.
+    'personal-token.created',
+    'personal-token.revoked',
     // A personal-data erasure's life (safeinsights/sssb#101, `@sssb/kit/server-lib/personal-data`), each with the
     // subject `PersonalDataRequest` and the request's id.
     'personal-data.erasure-requested',
@@ -125,6 +132,7 @@ const WHICH_KEY: Partial<Record<FrameworkAuditAction, string>> = {
     'org.binding-refused': 'reason',
     'org.time-zone-set': 'timeZone',
     'audit.purged': 'deleted',
+    'personal-token.revoked': 'reason',
     'personal-data.erasure-paused': 'reason',
     'personal-data.erasure-stuck': 'code',
     'personal-data.export-cancelled': 'reason',
