@@ -73,7 +73,9 @@ interface AppPublicMetadata {
 /**
  * The tenant a user's public metadata claims, under the deployment's key (`AUTH_TENANT_METADATA_KEY`, default
  * `tenantSlug`: ../auth-tenancy.ts): the string it holds; `undefined` when it holds none (absent, null or empty); or
- * `null` when it holds something else, which a single tenancy refuses and a multi tenancy reads as no tenant.
+ * `null` when it holds something else, which a single tenancy refuses and a multi tenancy reads as no tenant. Whether an
+ * invitation may still write one is another question (`invitedTenants`, which reads a key that is present but empty as
+ * a claim, and `claimMarkKey`).
  */
 function tenantClaim(metadata: unknown): string | null | undefined {
     const key = authSettings().tenantMetadataKey
@@ -290,6 +292,20 @@ function forgetReads(userId: string): void {
  * merge it onto the account instead, an invitation from one tenant must not overwrite a claim to another.
  */
 const INVITED_TENANT_KEY = 'invitedTenantSlug'
+
+/**
+ * The private metadata key that says SSSB once wrote the account's tenant claim, under the deployment's claim key, from
+ * an invitation (`writeTenantClaim`, safeinsights/sssb#1064); its value is when. The invitation's tenant stays on the
+ * membership for as long as the membership does, so without the mark a claim an operator took away (Clerk's merge
+ * deletes a key set to `null`) would be written back on the person's next request. With it an invitation is a one-time
+ * bootstrap: a marked account is never claimed from an invitation again. So an operator revokes such a claim by writing
+ * `''` under the key, removing the key, or removing the membership, and only one who also removes this mark lets an
+ * invitation claim the account again. Keyed by the claim key, so a deployment sharing the instance under another key
+ * still claims for its own.
+ */
+function claimMarkKey(tenantKey: string): string {
+    return `sssbTenantClaimedAt:${tenantKey}`
+}
 
 /** How long a slug's org id is remembered, and how many are: see {@link rememberedOrganizationId}. */
 const ORG_ID_REMEMBERED_MS = 10_000
@@ -875,6 +891,9 @@ export const clerkIdentitySource: ProviderIdentitySource = {
         const metadata: unknown = user.publicMetadata
         const key = authSettings().tenantMetadataKey
         if (metadata !== null && typeof metadata === 'object' && Object.hasOwn(metadata, key)) return []
+        // A claim SSSB once wrote from an invitation, and an operator then removed, stays removed (`claimMarkKey`).
+        const marks: unknown = user.privateMetadata
+        if (marks !== null && typeof marks === 'object' && Object.hasOwn(marks, claimMarkKey(key))) return []
         return memberships.flatMap((m) => {
             const named = (m.publicMetadata as Record<string, unknown> | null | undefined)?.[INVITED_TENANT_KEY]
             return typeof named === 'string' && named !== ''
@@ -890,9 +909,12 @@ export const clerkIdentitySource: ProviderIdentitySource = {
     },
     async writeTenantClaim(userId, tenantSlug) {
         const client = await guardedClient()
+        const key = authSettings().tenantMetadataKey
         try {
+            // The claim and its mark in one call: no claim is written without the mark that keeps it written once.
             await client.users.updateUserMetadata(userId, {
-                publicMetadata: { [authSettings().tenantMetadataKey]: tenantSlug },
+                publicMetadata: { [key]: tenantSlug },
+                privateMetadata: { [claimMarkKey(key)]: new Date().toISOString() },
             })
         } finally {
             forgetReads(userId)
