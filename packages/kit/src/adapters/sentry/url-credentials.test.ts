@@ -1,0 +1,116 @@
+// @vitest-environment node
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { gunzipSync } from 'node:zlib'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+
+/**
+ * Runs the framework's real server init (`initServerSentry`, unmocked: the installed `@sentry/nextjs` and its Node SDK)
+ * against a local ingest server, and searches every envelope it sends for a secret carried in a URL
+ * (safeinsights/sssb#1028). The request is an invitation link (`__clerk_ticket`, the invitee's credential) with a
+ * fragment; the handler fetches an upstream with a query (a signed storage URL's shape), names a span the way Next.js
+ * does with its raw `http.target`, raises an error after a navigation-shaped breadcrumb, and ends a session for a user
+ * whose email the SDK makes the session's distinct id. The browser's fields (pageload and navigation URLs, fetch and XHR
+ * breadcrumbs) have the same names and shapes; `scrub.test.ts` covers them.
+ */
+const SECRET = 'fixture-url-secret'
+const TICKET = `__clerk_ticket=${SECRET}-ticket&cursor=${SECRET}-cursor`
+
+const envelopes: string[] = []
+let ingest: http.Server
+let app: http.Server
+let upstream: http.Server
+let Sentry: typeof import('@sentry/nextjs')
+
+const portOf = (server: http.Server) => (server.address() as AddressInfo).port
+const listen = (server: http.Server) => new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+const close = (server: http.Server) => new Promise<void>((resolve) => server.close(() => resolve()))
+
+beforeAll(async () => {
+    ingest = http.createServer((request, response) => {
+        const chunks: Buffer[] = []
+        request.on('data', (chunk: Buffer) => chunks.push(chunk))
+        request.on('end', () => {
+            const body = Buffer.concat(chunks)
+            envelopes.push((request.headers['content-encoding'] === 'gzip' ? gunzipSync(body) : body).toString('utf8'))
+            response.end('{}')
+        })
+    })
+    await listen(ingest)
+    vi.stubEnv('NEXT_PUBLIC_SENTRY_DSN', `http://fixture@127.0.0.1:${portOf(ingest)}/1`)
+    vi.stubEnv('SENTRY_RELEASE', 'fixture-release')
+    // Sample every span: the init's `tracesSampleRate` is 0.1.
+    vi.spyOn(Math, 'random').mockReturnValue(0.05)
+    Sentry = await import('@sentry/nextjs')
+    const { initServerSentry } = await import('./init')
+    initServerSentry()
+
+    upstream = http.createServer((_request, response) => response.end('ok'))
+    await listen(upstream)
+    app = http.createServer(async (request, response) => {
+        await Sentry.startSpan(
+            { name: 'GET /en/accept-invite', attributes: { 'http.target': request.url ?? '' } },
+            async () => {
+                await fetch(
+                    `http://127.0.0.1:${portOf(upstream)}/fixture-bucket/docket.pdf?X-Amz-Signature=${SECRET}-sig`,
+                )
+                Sentry.addBreadcrumb({
+                    category: 'navigation',
+                    data: { from: `/en/accept-invite?${TICKET}#${SECRET}-fragment`, to: `/en/dockets?${TICKET}` },
+                })
+                Sentry.captureException(new Error('fixture failure'))
+            },
+        )
+        response.end('ok')
+    })
+    await listen(app)
+
+    await new Promise<void>((resolve) =>
+        http.get(`http://127.0.0.1:${portOf(app)}/en/accept-invite?${TICKET}#${SECRET}-fragment`, (response) => {
+            response.resume()
+            response.on('end', resolve)
+        }),
+    )
+    Sentry.setUser({ email: `${SECRET}@example.test`, username: `${SECRET}-username`, ip_address: '192.0.2.7' })
+    Sentry.startSession()
+    Sentry.endSession()
+    await Sentry.flush(5000)
+}, 30_000)
+
+afterAll(async () => {
+    await Sentry?.close(2000)
+    await Promise.all([ingest, app, upstream].filter(Boolean).map(close))
+    vi.unstubAllEnvs()
+    vi.restoreAllMocks()
+})
+
+/** Each item of every envelope, as `[type, payload]`. */
+function items(): [string, string][] {
+    return envelopes.flatMap((envelope) => {
+        const lines = envelope.split('\n').filter(Boolean)
+        const pairs: [string, string][] = []
+        for (let i = 1; i + 1 < lines.length; i += 2) pairs.push([JSON.parse(lines[i]!).type, lines[i + 1]!])
+        return pairs
+    })
+}
+
+describe('the server init keeps secrets in URLs out of what it sends to Sentry', () => {
+    it('sent the spans, the error and the session the request made (the search below is not of nothing)', () => {
+        const sent = items()
+        const types = new Set(sent.map(([type]) => type))
+        expect([...types]).toEqual(expect.arrayContaining(['span', 'event', 'session']))
+        const all = sent.map(([, payload]) => payload).join('\n')
+        // The URLs are there, cut at their query: what is gone is only what followed it.
+        expect(all).toContain('/en/accept-invite')
+        expect(all).toContain('/fixture-bucket/docket.pdf')
+        expect(all).toContain('/en/dockets')
+    })
+
+    it('sends no secret from a query string, a fragment, or the user', () => {
+        const sent = items()
+        for (const [type, payload] of sent) {
+            expect(payload, `a ${type} item`).not.toContain(SECRET)
+            expect(payload, `a ${type} item`).not.toContain('192.0.2.7')
+        }
+    })
+})

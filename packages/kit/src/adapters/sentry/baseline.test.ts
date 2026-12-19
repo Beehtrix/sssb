@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const init = vi.fn()
-vi.mock('@sentry/nextjs', () => ({ init, captureRouterTransitionStart: vi.fn() }))
+const on = vi.fn()
+vi.mock('@sentry/nextjs', () => ({ init, getClient: () => ({ on }), captureRouterTransitionStart: vi.fn() }))
 
 const { initServerSentry } = await import('./init')
 const { initClientSentry } = await import('./client')
@@ -28,7 +29,10 @@ describe.each([
     ['server/edge', initServerSentry],
     ['browser', initClientSentry],
 ])('the %s Sentry init keeps the v10 data-collection baseline', (_runtime, initSentry) => {
-    beforeEach(() => init.mockClear())
+    beforeEach(() => {
+        init.mockClear()
+        on.mockClear()
+    })
 
     it('sets every dataCollection key explicitly, to exactly the pinned literal', () => {
         initSentry()
@@ -56,6 +60,16 @@ describe.each([
         // from `SENTRY_TRACE_LIFECYCLE`, so an environment could turn the scrubber off: the option is set.
         expect(options.traceLifecycle).toBe('stream')
         expect(options.beforeSendSpan).not.toHaveProperty('_static')
+    })
+
+    it("scrubs session envelopes on the client's beforeSendSession hook, which neither callback reaches", () => {
+        initSentry()
+        expect(on).toHaveBeenCalledTimes(1)
+        const [hook, scrub] = on.mock.calls[0]! as [string, (session: object) => void]
+        expect(hook).toBe('beforeSendSession')
+        const session = { sid: 's1', did: 'ada@example.test', ipAddress: '10.0.0.1', attrs: { release: 'r1' } }
+        scrub(session)
+        expect(session).toStrictEqual({ sid: 's1', attrs: { release: 'r1' } })
     })
 
     it('passes init a filter that keeps v10 defaults and drops ones v11 added', () => {
