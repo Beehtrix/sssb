@@ -7,8 +7,9 @@
 // which builds them), that they accept a deployment's shape of environment. What it cannot: that the deployment's own
 // values are right, which only the deployed server's `/api/health` and sign-in page show (docs/runbooks/deploy.md).
 //
-// It listens where the function's server does, on every address (HOSTNAME 0.0.0.0, below), for as long as the check
-// runs, and is asked on loopback.
+// It listens on loopback alone (HOSTNAME `localhost`, below), where the function's server listens on every address
+// (HOSTNAME 0.0.0.0): the check's server holds stand-in values, but nothing on the network has a reason to reach it
+// while the check runs (safeinsights/sssb#1015). It is asked at `localhost` too.
 //
 // HERMETIC. The server is handed the stand-ins and nothing of this shell's environment but PATH (so `node` is found,
 // this Node first; HOME and TMPDIR point into the unpacked bundle), so no credential of the machine running the check
@@ -51,7 +52,7 @@ export function standIns(port) {
         DATABASE_URL: 'postgres://sssb_check_server:stand-in@127.0.0.1:9/sssb_check_server',
         NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: STANDIN_PUBLISHABLE_KEY,
         CLERK_SECRET_KEY: 'sk_live_sssb-check-server-stand-in',
-        CLERK_AUTHORIZED_PARTIES: `http://127.0.0.1:${port}`,
+        CLERK_AUTHORIZED_PARTIES: `http://localhost:${port}`,
         WEBHOOK_SECRET: 'sssb-check-server-stand-in-webhook-secret',
         ERASURE_LOG_KEY: 'sssb-check-server-stand-in-erasure-log-key',
         STORAGE_BUCKET: 'sssb-check-server-stand-in',
@@ -69,13 +70,16 @@ export function standIns(port) {
     }
 }
 
+/** The name the check's server listens on and is asked at: loopback, whichever family the machine resolves it to. */
+const LOOPBACK = 'localhost'
+
 /** A free port on loopback. */
 function freePort() {
     return /** @type {Promise<number>} */ (
         new Promise((resolve, reject) => {
             const server = createServer()
             server.once('error', reject)
-            server.listen(0, '127.0.0.1', () => {
+            server.listen(0, LOOPBACK, () => {
                 const address = server.address()
                 const port = typeof address === 'object' && address ? address.port : 0
                 server.close(() => resolve(port))
@@ -101,7 +105,7 @@ function get(port, urlPath, limitMs) {
             req.destroy()
             resolve(answer)
         }
-        const req = request({ host: '127.0.0.1', port, path: urlPath, method: 'GET' }, (res) => {
+        const req = request({ host: LOOPBACK, port, path: urlPath, method: 'GET' }, (res) => {
             answer = { status: res.statusCode ?? 0, body: '' }
             res.setEncoding('utf8')
             res.on('data', (/** @type {string} */ chunk) => {
@@ -156,11 +160,14 @@ export async function checkBundle({ dir, urlPath, env: overrides, timeoutMs, onS
             TMPDIR: dir,
             ...standIns(port),
             ...overrides,
-            // The port is the check's own. The address is the function's (SssbApp's HOSTNAME): under 127.0.0.1 Next names
-            // itself `localhost` and fetches every request Clerk's middleware rewrites over the network, which hangs
-            // (ADR-0001, addendum 2026-11-19). Measured here too, 2026-12-18: every proxied request hung until 0.0.0.0.
+            // The port is the check's own. The address is loopback, but by the name `localhost`, not `127.0.0.1`: under
+            // 127.0.0.1 Next names itself `localhost` and fetches every request Clerk's middleware rewrites over the
+            // network, which hangs (ADR-0001, addendum 2026-11-19; measured on the starter's real-mode build,
+            // 2026-12-18 and again 2026-12-19, with and without `--dns-result-order=ipv4first`). Under `localhost` the
+            // two names agree, the request is answered, and the socket is on loopback only (`::1` on the machine measured,
+            // where `localhost` resolves to it first; on one that resolves it to `127.0.0.1` first, there: not measured).
             PORT: String(port),
-            HOSTNAME: '0.0.0.0',
+            HOSTNAME: LOOPBACK,
         })
     )
     const child = spawn(runSh, [], { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true })
