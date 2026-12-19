@@ -15,7 +15,8 @@ import { type SecondFactor, SecondFactorStep } from '../components/auth/second-f
 import { SecurityScreen } from '../components/auth/security-screen'
 import { checkDemoTokenInput } from './token-twin'
 import { useSecondFactorStepUp } from '../components/auth/second-factor-step-up'
-import { DemoFillProvider } from '../components/demo-fill/control'
+import type { DemoFillAppKinds } from '../components/demo-fill/app-kinds'
+import { DemoFillProvider, nameFromPeople } from '../components/demo-fill/control'
 import { SignInScreen } from '../components/auth/sign-in-screen'
 import { UserMenu } from '../components/auth/user-menu'
 import { type CoachmarkSetting, SimulatorPanel, type SimulatorExtraTab } from '../components/simulator/simulator-panel'
@@ -219,6 +220,12 @@ export interface DemoShellProps {
      * names the z-index bands).
      */
     overlays?: ReactNode
+    /**
+     * The app's own kinds of secret for the demo fill (`defineDemoFillKinds`, `@sssb/kit/components/demo-fill/app-kinds`),
+     * merged with SSSB's: their entries read, and their saves write, the app's in-memory world. A server's
+     * `SimulatorHost` takes the same prop. Pass a stable value.
+     */
+    demoFill?: DemoFillAppKinds | undefined
 }
 
 /**
@@ -274,6 +281,7 @@ export function DemoShell({
     mailFrom,
     themeProvider,
     overlays,
+    demoFill,
 }: DemoShellProps) {
     const t = useTranslations('shell')
     const tRequests = useTranslations('personalDataRequests')
@@ -304,6 +312,8 @@ export function DemoShell({
     const securityRoute = routeOf(routes?.security, 'security')
     // The demo has no server to answer a step-up, so the sensitive action's call answers it here.
     const stepUp = useSecondFactorStepUp(world.secondFactorClient, { securityHref: `#/${securityRoute}` })
+    // Who the demo fill's heading names: the person a field names, else the viewpoint, the signed-in person.
+    const fillNameOf = useMemo(() => nameFromPeople(world.people, world.viewpoint), [world.people, world.viewpoint])
     /** The twin of a route that asks for a recent second factor before it grants something: refused rejects. */
     const steppedUp = async <T,>(action: () => T | Promise<T>): Promise<T> => {
         let done: { value: T } | null = null
@@ -898,7 +908,7 @@ export function DemoShell({
         <ThemeProvider colorSchemeManager={colorSchemeManager} {...themeProvider} theme={theme}>
             <div style={{ display: 'flex', minHeight: '100vh', alignItems: 'stretch' }}>
                 {/* The demo fill on the page's secret fields (`@sssb/kit/components/demo-fill`), the step-up's included. */}
-                <DemoFillProvider sources={world.demoFillSources}>
+                <DemoFillProvider sources={world.demoFillSources} app={demoFill} nameOf={fillNameOf}>
                     {stepUp.dialog}
                     <div style={{ flex: 1, minWidth: 0 }}>
                         {content}

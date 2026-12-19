@@ -14,7 +14,7 @@ import type { SmsMessageRow } from '../components/simulator/messages-app'
 import type { FeatureFlag } from '../components/simulator/snapshots-app'
 import type { PickerChallenge, PickerVerifyResult } from '../components/auth/people-picker'
 import type { SecondFactorKind } from '../components/auth/second-factor-step'
-import type { DemoFillSources } from '../components/demo-fill/control'
+import type { DemoFillSources } from '../components/demo-fill/context'
 import type { PendingAgreement } from '../core/agreements'
 import type { DemoSecondFactorRequirement } from './second-factor-requirement'
 import type {

@@ -25,7 +25,8 @@ import { NOTIFICATION_CHANNELS_IN_USE } from '../../core/notifications'
 import { resolveWorldStart } from '../../core/presets'
 import { sameOriginPath } from '../../core/same-origin-path'
 import { useTours } from '../../demo-static/tour/use-tours'
-import { DemoFillProvider } from '../demo-fill/control'
+import type { DemoFillAppKinds } from '../demo-fill/app-kinds'
+import { DemoFillProvider, nameFromPeople } from '../demo-fill/control'
 import { serverDemoFillSources } from '../demo-fill/server-sources'
 import { installActorLogFrames } from './actor-log-frames'
 import type { ScrubResult } from './errors-app'
@@ -194,6 +195,7 @@ export function SimulatorHost({
     coachmark,
     mailFrom,
     nonce,
+    demoFill,
     children,
 }: {
     locale: string
@@ -220,6 +222,13 @@ export function SimulatorHost({
      * viewer's frame inherits the page's policy, and its link bridge carries the nonce. Left out where there is none.
      */
     nonce?: string | undefined
+    /**
+     * The app's own kinds of secret for the demo fill (`defineDemoFillKinds`, `@sssb/kit/components/demo-fill/app-kinds`),
+     * merged with SSSB's. Functions cannot cross from a server layout: pass them from a `'use client'` glue that renders
+     * this host, loaded as the host is, with `import()` behind `isSimulated`. The static demo's `DemoShell` takes the same
+     * prop.
+     */
+    demoFill?: DemoFillAppKinds | undefined
     children: ReactNode
 }) {
     const t = useTranslations('simulator')
@@ -834,11 +843,15 @@ export function SimulatorHost({
     // The demo fill on the page's secret fields (`@sssb/kit/components/demo-fill`): what the simulated person would type,
     // from the route the People tab's readout asks. In the product's pane, so its copy names no panel.
     const fillSources = useMemo(() => serverDemoFillSources(API), [])
+    // Who the panel heading names: the person a field names, else the viewpoint, the session's own.
+    const fillNameOf = useMemo(() => nameFromPeople(summary.people, summary.viewpoint), [summary])
 
     return (
         <div style={{ display: 'flex', minHeight: '100vh', alignItems: 'stretch' }}>
             <div style={{ flex: 1, minWidth: 0 }}>
-                <DemoFillProvider sources={fillSources}>{children}</DemoFillProvider>
+                <DemoFillProvider sources={fillSources} app={demoFill} nameOf={fillNameOf}>
+                    {children}
+                </DemoFillProvider>
             </div>
             <SimulatorWorldContext.Provider value={world}>
                 <ScriptNonceProvider nonce={nonce}>
