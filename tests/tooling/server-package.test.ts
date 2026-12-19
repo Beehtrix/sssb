@@ -1,0 +1,329 @@
+import { spawnSync } from 'node:child_process'
+import {
+    chmodSync,
+    existsSync,
+    lstatSync,
+    mkdirSync,
+    readdirSync,
+    readFileSync,
+    realpathSync,
+    statSync,
+    symlinkSync,
+    writeFileSync,
+} from 'node:fs'
+import path from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { standIns } from '../../packages/tools/src/commands/check-server.js'
+import { runScript } from '../../packages/tools/src/commands/package-server.js'
+import { materialize, MaterializeError } from '../../packages/tools/src/server-package/materialize.js'
+import { readZip, writeZip } from '../../packages/tools/src/server-package/zip.js'
+import { makeTestTmpDir } from '../support/tmp-dir'
+
+/**
+ * `sssb package-server` and `sssb check-server` (ADR-0001, addendum 2026-12-18). The packaged server must resolve every
+ * package as the standalone build did, with no link in it: a plain copy of pnpm's links (`cp -RL`, CDK's zip of a
+ * directory) leaves each package away from its dependencies, and the server dies on its first `require`. The fixture
+ * is a small pnpm-shaped tree whose modules report who they resolved, so the copy is judged by running it.
+ */
+const ROOT = path.resolve(__dirname, '../..')
+const SSSB = path.join(ROOT, 'packages/tools/bin/sssb.js')
+
+function write(file: string, text: string, mode?: number) {
+    mkdirSync(path.dirname(file), { recursive: true })
+    writeFileSync(file, text)
+    if (mode !== undefined) chmodSync(file, mode)
+}
+
+function link(at: string, target: string) {
+    mkdirSync(path.dirname(at), { recursive: true })
+    symlinkSync(path.relative(path.dirname(at), target), at)
+}
+
+/** A package in pnpm's virtual store: `.pnpm/<name>@<version>/node_modules/<name>`, its dependencies linked beside it. */
+function storePackage(root: string, name: string, version: string, body: string, deps: Record<string, string> = {}) {
+    const store = path.join(root, 'node_modules', '.pnpm', `${name.replace('/', '+')}@${version}`, 'node_modules')
+    const dir = path.join(store, name)
+    write(path.join(dir, 'package.json'), JSON.stringify({ name, version, main: 'index.js' }))
+    write(path.join(dir, 'index.js'), body)
+    for (const [dep, depVersion] of Object.entries(deps)) {
+        link(
+            path.join(store, dep),
+            path.join(root, 'node_modules', '.pnpm', `${dep.replace('/', '+')}@${depVersion}`, 'node_modules', dep),
+        )
+    }
+    return dir
+}
+
+/**
+ * A standalone tree shaped as Next writes one under pnpm: `a` and `d` both use `c` (one instance), `a` uses `b@1` and
+ * `d` uses `b@2` (two), the app reaches `d` and a scoped `@s/e` through its own links and a hashed alias in `.next`,
+ * and pnpm's hoisting directory serves `c` to `e`, which does not declare it.
+ */
+function standaloneTree(root: string) {
+    storePackage(root, 'c', '1.0.0', "module.exports = { id: 'c1' }\n")
+    storePackage(root, 'b', '1.0.0', "module.exports = { id: 'b1', c: require('c') }\n", { c: '1.0.0' })
+    storePackage(root, 'b', '2.0.0', "module.exports = { id: 'b2' }\n")
+    storePackage(root, 'a', '1.0.0', "module.exports = { id: 'a1', b: require('b'), c: require('c') }\n", {
+        b: '1.0.0',
+        c: '1.0.0',
+    })
+    storePackage(root, 'd', '1.0.0', "module.exports = { id: 'd1', b: require('b'), c: require('c') }\n", {
+        b: '2.0.0',
+        c: '1.0.0',
+    })
+    storePackage(root, '@s/e', '1.0.0', "module.exports = { id: 'e1', c: require('c') }\n")
+    link(
+        path.join(root, 'node_modules', '.pnpm', 'node_modules', 'c'),
+        path.join(root, 'node_modules/.pnpm/c@1.0.0/node_modules/c'),
+    )
+    link(path.join(root, 'node_modules', 'a'), path.join(root, 'node_modules/.pnpm/a@1.0.0/node_modules/a'))
+    const app = path.join(root, 'apps', 'web')
+    link(path.join(app, 'node_modules', 'd'), path.join(root, 'node_modules/.pnpm/d@1.0.0/node_modules/d'))
+    link(path.join(app, 'node_modules', '@s', 'e'), path.join(root, 'node_modules/.pnpm/@s+e@1.0.0/node_modules/@s/e'))
+    link(
+        path.join(app, '.next', 'node_modules', 'a-0123abcd'),
+        path.join(root, 'node_modules/.pnpm/a@1.0.0/node_modules/a'),
+    )
+    write(path.join(app, '.next', 'server', 'chunk.js'), "module.exports = require('a-0123abcd')\n")
+    write(
+        path.join(app, 'report.js'),
+        [
+            "const a = require('a'), d = require('d'), e = require('@s/e'), aliased = require('./.next/server/chunk.js')",
+            'let appSeesB = true',
+            "try { require('b') } catch { appSeesB = false }",
+            'console.log(JSON.stringify({',
+            '  a: a.id, ab: a.b.id, ac: a.c.id, d: d.id, db: d.b.id, e: e.id, ec: e.c.id,',
+            '  oneC: a.c === d.c && d.c === a.b.c && a.c === e.c, oneA: a === aliased, appSeesB,',
+            '}))',
+        ].join('\n'),
+    )
+    return app
+}
+
+function report(app: string) {
+    const result = spawnSync(process.execPath, [path.join(app, 'report.js')], { cwd: app, encoding: 'utf8' })
+    if (result.status !== 0) return { error: result.stderr }
+    return JSON.parse(result.stdout) as Record<string, unknown>
+}
+
+function linksUnder(dir: string): string[] {
+    const found: string[] = []
+    for (const name of readdirSync(dir)) {
+        const at = path.join(dir, name)
+        const stat = lstatSync(at)
+        if (stat.isSymbolicLink()) found.push(at)
+        else if (stat.isDirectory()) found.push(...linksUnder(at))
+    }
+    return found
+}
+
+describe('materialize', () => {
+    it('copies a pnpm tree with no links in it, every package resolving as in the original', () => {
+        const scratch = realpathSync(makeTestTmpDir('sssb-server-package-'))
+        const app = standaloneTree(path.join(scratch, 'standalone'))
+        const before = report(app)
+        expect(before).toEqual({
+            a: 'a1',
+            ab: 'b1',
+            ac: 'c1',
+            d: 'd1',
+            db: 'b2',
+            e: 'e1',
+            ec: 'c1',
+            oneC: true,
+            oneA: true,
+            appSeesB: false,
+        })
+        const out = path.join(scratch, 'out')
+        materialize(path.join(scratch, 'standalone'), out)
+        expect(linksUnder(out)).toEqual([])
+        // Every name resolves to the same package. A package reached under a second name (Next's hashed alias of a
+        // server-external package) is a second copy, so a second instance, where the links made it one: no tree
+        // without links can do otherwise.
+        expect(report(path.join(out, 'apps', 'web'))).toEqual({ ...before, oneA: false })
+        // `c`, which pnpm hoisted, is copied once, at the top; each `b` under the package that uses it.
+        expect(existsSync(path.join(out, 'node_modules', 'c', 'index.js'))).toBe(true)
+        expect(existsSync(path.join(out, 'node_modules', 'b'))).toBe(false)
+        expect(readFileSync(path.join(out, 'node_modules/a/node_modules/b/index.js'), 'utf8')).toContain('b1')
+        expect(readFileSync(path.join(out, 'apps/web/node_modules/d/node_modules/b/index.js'), 'utf8')).toContain('b2')
+        expect(existsSync(path.join(out, 'apps/web/node_modules/d/node_modules/c'))).toBe(false)
+        expect(existsSync(path.join(out, 'node_modules', '.pnpm'))).toBe(false)
+    })
+
+    it('fails the way a plain copy of the links does, which is what it exists to avoid', () => {
+        const scratch = realpathSync(makeTestTmpDir('sssb-server-package-'))
+        const app = standaloneTree(path.join(scratch, 'standalone'))
+        const copy = path.join(scratch, 'followed')
+        expect(spawnSync('cp', ['-RL', path.dirname(path.dirname(app)), copy]).status).toBe(0)
+        expect(report(path.join(copy, 'apps', 'web'))).toEqual({
+            error: expect.stringContaining("Cannot find module 'b'"),
+        })
+    })
+
+    it('refuses a link out of the tree, and drops a link to nothing', () => {
+        const scratch = realpathSync(makeTestTmpDir('sssb-server-package-'))
+        const root = path.join(scratch, 'standalone')
+        write(path.join(root, 'apps/web/server.js'), '')
+        link(path.join(root, 'apps/web/node_modules/gone'), path.join(root, 'nowhere'))
+        materialize(root, path.join(scratch, 'out'))
+        expect(existsSync(path.join(scratch, 'out/apps/web/node_modules/gone'))).toBe(false)
+
+        write(path.join(scratch, 'outside/package.json'), '{}')
+        link(path.join(root, 'apps/web/node_modules/outside'), path.join(scratch, 'outside'))
+        expect(() => materialize(root, path.join(scratch, 'out2'))).toThrow(MaterializeError)
+        expect(() => materialize(root, path.join(scratch, 'out3'))).toThrow(/outside the standalone build/)
+    })
+})
+
+describe('the zip', () => {
+    it('is the same bytes each time, keeps the execute bit, and unpacks to the same files', () => {
+        const scratch = realpathSync(makeTestTmpDir('sssb-server-zip-'))
+        const dir = path.join(scratch, 'tree')
+        write(path.join(dir, 'run.sh'), '#!/bin/bash\necho hi\n', 0o755)
+        write(path.join(dir, 'b/ä.txt'), 'x'.repeat(5000))
+        write(path.join(dir, 'a.json'), '{}')
+        writeZip(dir, path.join(scratch, 'one.zip'))
+        writeZip(dir, path.join(scratch, 'two.zip'))
+        expect(readFileSync(path.join(scratch, 'one.zip')).equals(readFileSync(path.join(scratch, 'two.zip')))).toBe(
+            true,
+        )
+        expect(readZip(path.join(scratch, 'one.zip'), path.join(scratch, 'back'))).toBe(3)
+        expect(statSync(path.join(scratch, 'back/run.sh')).mode & 0o777).toBe(0o755)
+        expect(statSync(path.join(scratch, 'back/a.json')).mode & 0o777).toBe(0o644)
+        expect(readFileSync(path.join(scratch, 'back/b/ä.txt'), 'utf8')).toBe('x'.repeat(5000))
+        // Info-ZIP reads it too.
+        expect(spawnSync('unzip', ['-tq', path.join(scratch, 'one.zip')]).status).toBe(0)
+    })
+
+    it('refuses an entry that would land outside the directory, and a damaged one', () => {
+        const scratch = realpathSync(makeTestTmpDir('sssb-server-zip-'))
+        write(path.join(scratch, 'tree/zz.js'), 'hello')
+        writeZip(path.join(scratch, 'tree'), path.join(scratch, 'ok.zip'))
+        const zip = readFileSync(path.join(scratch, 'ok.zip'))
+        const climbing = Buffer.from(zip.toString('latin1').replaceAll('zz.js', '../zz'), 'latin1')
+        writeFileSync(path.join(scratch, 'climb.zip'), climbing)
+        expect(() => readZip(path.join(scratch, 'climb.zip'), path.join(scratch, 'out'))).toThrow(/outside/)
+        const damaged = Buffer.from(zip)
+        damaged[30 + 'zz.js'.length] ^= 0xff
+        writeFileSync(path.join(scratch, 'damaged.zip'), damaged)
+        expect(() => readZip(path.join(scratch, 'damaged.zip'), path.join(scratch, 'out2'))).toThrow()
+    })
+})
+
+/**
+ * A workspace with one app whose standalone build is the pnpm-shaped tree above, its server.js an HTTP server that
+ * answers `/api/health` from what it requires and from its environment.
+ */
+function appWithBuild(serverBody: string) {
+    const root = realpathSync(makeTestTmpDir('sssb-package-server-'))
+    write(path.join(root, 'pnpm-workspace.yaml'), "packages:\n  - 'apps/*'\n")
+    const app = path.join(root, 'apps', 'web')
+    write(path.join(app, 'package.json'), JSON.stringify({ name: 'web' }))
+    const standaloneApp = standaloneTree(path.join(app, '.next', 'standalone'))
+    write(path.join(standaloneApp, 'server.js'), serverBody)
+    write(path.join(app, '.next', 'static', 'chunks', 'main.js'), 'main')
+    write(path.join(app, 'public', 'assets', 'logo.txt'), 'logo')
+    write(path.join(app, 'public', 'robots.txt'), 'robots')
+    return app
+}
+
+/** The server: answers 200 when its packages resolve and its environment is the stand-ins alone. */
+const HEALTHY_SERVER = [
+    "const a = require('a'), d = require('d')",
+    "require('node:http').createServer((req, res) => {",
+    "  const ok = req.url === '/api/health' && a.c === d.c && d.b.id === 'b2' &&",
+    "    process.env.APP_MODE === 'real' && process.env.HOSTNAME === '0.0.0.0' && !process.env.SSSB_TEST_LEAK &&",
+    "    require('node:fs').existsSync(require('node:path').join(__dirname, '.next/static/chunks/main.js'))",
+    '  res.statusCode = ok ? 200 : 500',
+    '  res.end(JSON.stringify({ ok }))',
+    '}).listen(Number(process.env.PORT), process.env.HOSTNAME)',
+].join('\n')
+
+function sssb(app: string, ...args: string[]) {
+    const env: NodeJS.ProcessEnv = { ...process.env, SSSB_TEST_LEAK: '1' }
+    for (const key of Object.keys(env)) if (key.startsWith('VITEST')) delete env[key]
+    return spawnSync(process.execPath, [SSSB, ...args], { cwd: app, env, encoding: 'utf8', timeout: 60_000 })
+}
+
+describe('sssb package-server and sssb check-server', () => {
+    it('package the build, the same bytes each time, and the packaged server answers its health request', () => {
+        const app = appWithBuild(HEALTHY_SERVER)
+        const packaged = sssb(app, 'package-server')
+        expect(packaged.stderr).toBe('')
+        expect(packaged.status).toBe(0)
+        const out = path.join(app, '.next', 'sssb-server')
+        const runSh = path.join(out, 'server', 'run.sh')
+        expect(readFileSync(runSh, 'utf8')).toBe(runScript('apps/web/server.js'))
+        expect(statSync(runSh).mode & 0o111).toBe(0o111)
+        expect(readFileSync(path.join(out, 'server/apps/web/.next/static/chunks/main.js'), 'utf8')).toBe('main')
+        expect(readFileSync(path.join(out, 'server/apps/web/public/robots.txt'), 'utf8')).toBe('robots')
+        expect(readFileSync(path.join(out, 'static/_next/static/chunks/main.js'), 'utf8')).toBe('main')
+        expect(readFileSync(path.join(out, 'static/assets/logo.txt'), 'utf8')).toBe('logo')
+        expect(linksUnder(out)).toEqual([])
+        const first = readFileSync(path.join(out, 'server.zip'))
+        expect(sssb(app, 'package-server').status).toBe(0)
+        expect(readFileSync(path.join(out, 'server.zip')).equals(first)).toBe(true)
+
+        const checked = sssb(app, 'check-server')
+        expect(checked.stderr).toBe('')
+        expect(checked.stdout).toContain('GET /api/health answered 200')
+        expect(checked.status).toBe(0)
+    })
+
+    it('fails a server that cannot load a module, one that answers an error, and a missing health route', () => {
+        const app = appWithBuild("require('not-in-the-bundle')\n")
+        expect(sssb(app, 'package-server').status).toBe(0)
+        const missing = sssb(app, 'check-server', '--timeout', '20')
+        expect(missing.status).toBe(1)
+        expect(missing.stderr).toContain('the server exited before it answered')
+        expect(missing.stderr).toContain("Cannot find module 'not-in-the-bundle'")
+
+        const failing = appWithBuild(HEALTHY_SERVER.replace("process.env.APP_MODE === 'real'", 'false'))
+        expect(sssb(failing, 'package-server').status).toBe(0)
+        const answered = sssb(failing, 'check-server', '--timeout', '20')
+        expect(answered.status).toBe(1)
+        expect(answered.stderr).toContain('GET /api/health answered 500')
+
+        const healthy = appWithBuild(HEALTHY_SERVER)
+        expect(sssb(healthy, 'package-server').status).toBe(0)
+        const elsewhere = sssb(healthy, 'check-server', '--path', '/api/elsewhere', '--timeout', '20')
+        expect(elsewhere.status).toBe(1)
+        expect(elsewhere.stderr).toContain('GET /api/elsewhere answered 500')
+    })
+
+    it('fails a bundle whose run.sh Lambda could not run, and passes --env to the server', () => {
+        const app = appWithBuild(HEALTHY_SERVER)
+        expect(sssb(app, 'package-server').status).toBe(0)
+        const out = path.join(app, '.next', 'sssb-server')
+        chmodSync(path.join(out, 'server', 'run.sh'), 0o644)
+        writeZip(path.join(out, 'server'), path.join(out, 'server.zip'))
+        const result = sssb(app, 'check-server')
+        expect(result.status).toBe(1)
+        expect(result.stderr).toContain('run.sh is not executable')
+
+        expect(sssb(app, 'package-server').status).toBe(0)
+        const overridden = sssb(app, 'check-server', '--env', 'APP_MODE=simulated', '--timeout', '20')
+        expect(overridden.status).toBe(1)
+        expect(overridden.stderr).toContain('answered 500')
+    })
+
+    it('asks for a build first', () => {
+        const root = realpathSync(makeTestTmpDir('sssb-package-server-'))
+        write(path.join(root, 'pnpm-workspace.yaml'), "packages:\n  - 'apps/*'\n")
+        write(path.join(root, 'apps/web/package.json'), '{"name":"web"}')
+        const result = sssb(path.join(root, 'apps/web'), 'package-server')
+        expect(result.status).toBe(1)
+        expect(result.stderr).toContain('no standalone build')
+        expect(sssb(path.join(root, 'apps/web'), 'check-server').stderr).toContain('Run `sssb package-server`')
+    })
+})
+
+describe('the stand-ins', () => {
+    it('cover every variable the kit requires of a pg deployment with its optional ports at their defaults', () => {
+        const snapshot = JSON.parse(
+            readFileSync(path.join(ROOT, 'packages/kit/release-snapshots/required-env.json'), 'utf8'),
+        )
+        const given = Object.keys(standIns(3000))
+        expect((snapshot.pg as string[]).filter((name) => !given.includes(name))).toEqual([])
+    })
+})
