@@ -29,3 +29,26 @@ export function auditRetentionDays(env: Env = process.env): number | null {
     }
     return days
 }
+
+/**
+ * The period the app declares to the SIMULATED world: the server-only seam's `auditRetentionDays`
+ * (`src/app-config/server.ts`, `export const auditRetentionDays = params.audit.retentionDays`), which the simulated
+ * world reads where a deployment reads `AUDIT_RETENTION_DAYS`, since nothing sets that variable under `pnpm dev`. The
+ * same range as the variable's; a value that is not `undefined` or a whole number in it throws, naming the export. Real
+ * mode never calls this.
+ */
+export function auditRetentionDaysDeclared(value: unknown): number | null {
+    if (value === undefined || value === null) return null
+    if (
+        typeof value !== 'number' ||
+        !Number.isInteger(value) ||
+        value < AUDIT_RETENTION_MIN_DAYS ||
+        value > AUDIT_RETENTION_MAX_DAYS
+    ) {
+        throw new Error(
+            `the server-only seam's auditRetentionDays must be a whole number of days from ${AUDIT_RETENTION_MIN_DAYS} ` +
+                `to ${AUDIT_RETENTION_MAX_DAYS}, or undefined to keep the audit trail forever (got ${JSON.stringify(value)})`,
+        )
+    }
+    return value
+}

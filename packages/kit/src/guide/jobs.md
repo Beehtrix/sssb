@@ -73,3 +73,9 @@ Read this before adding or changing a job kind, its handler, its schedule, its r
   team has no admin to tell (a fixed org source, `params.auth`, has none), the job's end reaches the person who started
   it, and a job submitted without one reaches no one. Under a fixed org source SSSB's `Job` rule admits no one (its
   roles are `none` and `restricted`), so authorize such a submission on a subject of your own.
+- Under `pnpm dev` a job runs to its end inside the request that submitted it, where the CodeBuild runner leaves it
+  queued until its build reports. The `jobs-held` flag (the Simulator's Snapshots tab) leaves it queued for the Jobs
+  tab's Run pending to step forward, and the simulated world has no sweep: nothing fails a job as lost, and the path
+  that does, retries it as `jobRetry` allows and notifies on `jobNotify: 'failure'` cannot be walked in dev. Test it
+  against the runner's own functions, as the kit's tests do. The table "Where simulated mode differs" (the
+  tests-and-dev-loop topic) lists the rest.

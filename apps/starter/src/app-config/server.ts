@@ -15,7 +15,12 @@
  * - `smsChannel` (`SmsChannel`, `@sssb/kit/server-lib/sms`): the SMS channel a deployment sends through, for an app that
  *   lists `'sms'` in `notificationChannels` (`./notifications.ts`): your SMS adapter's send function, from your registry
  *   (`export { smsChannel } from '../adapters/index'`). SSSB ships no SMS vendor; its SMS recipe writes one for Twilio.
+ * - `auditRetentionDays`: how many days the SIMULATED world keeps its audit trail, `params.audit.retentionDays`, which
+ *   `SssbApp` sets as `AUDIT_RETENTION_DAYS` for a deployment but nothing sets under `pnpm dev`; with it, advancing the
+ *   Simulator's clock ages audit rows out, as the deployment's tick would. A deployment ignores it and reads the variable.
  *
- * EMPTY REGISTRATION: this app exports none of them.
+ * EMPTY REGISTRATION: this app exports none of the others.
  */
-export {}
+import { params } from '../../config/params'
+
+export const auditRetentionDays = params.audit.retentionDays
