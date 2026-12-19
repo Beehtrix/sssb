@@ -50,11 +50,11 @@ describe('the sms-channel check', () => {
 
     it('reads a server seam that cannot load from its source: an export of smsChannel passes, none fails', async () => {
         seamThatCannotLoad()
-        const exported = appWithServerSeam(
-            "import { sendTwilioSms } from '../adapters/real/sms'\nexport const smsChannel = sendTwilioSms\n",
-        )
+        const exported = appWithServerSeam("export { smsChannel } from '../adapters/index'\n")
         await expect(Promise.resolve(run(exported))).resolves.toBeUndefined()
-        const named = appWithServerSeam("export { sendTwilioSms as smsChannel } from '../adapters/real/sms'\n")
+        const named = appWithServerSeam(
+            "import { twilioChannel } from '../adapters/index'\nexport const smsChannel = twilioChannel\n",
+        )
         await expect(Promise.resolve(run(named))).resolves.toBeUndefined()
         // A comment that mentions the name is not an export.
         const none = appWithServerSeam('// smsChannel: none yet\nexport const appContext = {}\n')
