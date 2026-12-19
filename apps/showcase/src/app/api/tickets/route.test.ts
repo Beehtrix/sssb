@@ -14,10 +14,25 @@ const h = vi.hoisted(() => ({
     createTicket: vi.fn(),
     listTickets: vi.fn(),
     recordAuditEventIn: vi.fn(),
+    getMember: vi.fn(),
+    verify: vi.fn(),
 }))
-vi.mock('@sssb/kit/adapters/index', () => ({ auth: { requireUser: h.requireUser }, db: {} }))
+vi.mock('@sssb/kit/adapters/index', () => ({ auth: { requireUser: h.requireUser, getMember: h.getMember }, db: {} }))
 vi.mock('@sssb/kit/db/tenant-lookup', () => ({ tenantIdForSlug: h.tenantIdForSlug }))
-vi.mock('@sssb/kit/db/org-lookup', () => ({ orgIdForSlug: h.orgIdForSlug }))
+// The org lookups `requirePersonCaller` makes, answered from the same table as the session's slug.
+vi.mock('@sssb/kit/db/org-lookup', () => ({
+    orgIdForSlug: h.orgIdForSlug,
+    orgIdentityForSlug: async (db: unknown, tenantId: string, slug: string) => {
+        const id = (await h.orgIdForSlug(db, tenantId, slug)) as string | null
+        return id === null ? null : { id, slug, tenantId }
+    },
+    orgIdentityForId: async (_db: unknown, tenantId: string, id: string) =>
+        id === TOKEN_ORG ? { id, slug: 'platform', tenantId } : null,
+}))
+// SSSB's token verifier, stood in for: the route's token path is `requirePersonCaller`'s, proved in the kit.
+vi.mock('@sssb/kit/server-lib/personal-tokens', () => ({
+    personalTokens: { header: 'x-sssb-token', verify: h.verify },
+}))
 vi.mock('@sssb/kit/db/audit', () => ({ recordAuditEventIn: h.recordAuditEventIn }))
 vi.mock('@/domain/db/tickets', () => ({ createTicket: h.createTicket, listTickets: h.listTickets }))
 
@@ -37,6 +52,9 @@ function user(overrides: Partial<AuthUser> = {}): AuthUser {
 }
 
 const ORG_IDS: Record<string, string> = { frontline: 'org-frontline', platform: 'org-platform' }
+// A verifier hands back uuids (`requirePersonCaller` refuses anything else); low-entropy ones, for gitleaks.
+const TOKEN_TENANT = '00000000-0000-4000-8000-000000000001'
+const TOKEN_ORG = '00000000-0000-4000-8000-000000000002'
 
 function post(body: unknown): Promise<Response> {
     return POST(
@@ -67,6 +85,17 @@ beforeEach(() => {
     })
     h.createTicket.mockImplementation(commits({ id: 'ticket-1', ref: 'NW-1042' }))
     h.listTickets.mockResolvedValue({ tickets: [], nextCursor: null })
+    h.getMember.mockResolvedValue({ role: 'member', restricted: false })
+    h.verify.mockImplementation(async (token: string) =>
+        token === 'token-good'
+            ? {
+                  userId: 'user-ben',
+                  tenantId: TOKEN_TENANT,
+                  orgId: TOKEN_ORG,
+                  credential: { kind: 'api-token', id: 'token-row-1' },
+              }
+            : null,
+    )
 })
 
 describe('POST /api/tickets (open)', () => {
@@ -169,6 +198,26 @@ describe('GET /api/tickets (queue)', () => {
         h.requireUser.mockResolvedValue(user({ role: 'none', restricted: true }))
 
         expect((await GET(queueRequest())).status).toBe(403)
+        expect(h.listTickets).not.toHaveBeenCalled()
+    })
+
+    test("a personal API token reads its own team's queue, as its person, without the session", async () => {
+        const response = await GET(
+            new Request('http://localhost/api/tickets', { headers: { 'x-sssb-token': 'token-good' } }),
+        )
+        expect(response.status).toBe(200)
+        expect(h.requireUser).not.toHaveBeenCalled()
+        expect(h.listTickets).toHaveBeenCalledWith({}, TOKEN_TENANT, TOKEN_ORG, expect.anything())
+    })
+
+    test('a token that does not verify, or whose person left the team, is a 401 and reads nothing', async () => {
+        const bad = await GET(new Request('http://localhost/api/tickets', { headers: { 'x-sssb-token': 'nope' } }))
+        expect(bad.status).toBe(401)
+        h.getMember.mockResolvedValue(null)
+        const gone = await GET(
+            new Request('http://localhost/api/tickets', { headers: { 'x-sssb-token': 'token-good' } }),
+        )
+        expect(gone.status).toBe(401)
         expect(h.listTickets).not.toHaveBeenCalled()
     })
 })

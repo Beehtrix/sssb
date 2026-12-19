@@ -3,6 +3,8 @@ import { authorize } from '@sssb/kit/authz/authorize'
 import { clampKeysetLimit } from '@sssb/kit/core/keyset'
 import { recordAuditEventIn } from '@sssb/kit/db/audit'
 import { parseDbKeysetCursor } from '@sssb/kit/db/keyset'
+import { requirePersonCaller } from '@sssb/kit/server-lib/person-caller'
+import { personalTokens } from '@sssb/kit/server-lib/personal-tokens'
 import { createTicket, listTickets } from '@/domain/db/tickets'
 import { TICKET_PAGE_SIZE } from '@/domain/tickets'
 import { resolveOrgContext } from '../org-context'
@@ -30,21 +32,21 @@ import { readJsonObject, withPortErrors } from '../respond'
  *    perfectly-crafted cursor (one minted in another tenant, say) can only narrow this caller's own
  *    rows, never reach another team's.
  *  - `limit` is clamped server-side. The query string may ASK; it does not decide.
+ *
+ * The caller is the session, or a person with one of SSSB's personal API tokens in `x-sssb-token`
+ * (safeinsights/sssb#108): `requirePersonCaller` resolves which, and the token's person reads the queue of the team the
+ * token is bound to, judged by their standing there now. `curl -H "x-sssb-token: sssb_pat_…" …/api/tickets`.
  */
 export async function GET(request: Request): Promise<Response> {
     return withPortErrors(request, async () => {
-        const user = await auth.requireUser()
+        const { actor, tenantId, org } = await requirePersonCaller(request, personalTokens)
         const params = new URL(request.url).searchParams
-        // Parsed before the org is resolved: an unreadable cursor is a client mistake, and it costs
-        // nothing to say so without two database round trips first.
         const cursor = parseDbKeysetCursor(params.get('cursor'))
         if (cursor.kind === 'invalid') return Response.json({ error: 'invalid-cursor' }, { status: 400 })
-        const resolved = await resolveOrgContext(user)
-        if (resolved instanceof Response) return resolved
-        const { tenantId, orgId } = resolved
+        const orgId = org.id
         // A read is authorized as a write is: being placed in an org is not membership of it (a signed-in person
         // with the role `none` has no standing there), so the session's org alone never decides what it may read.
-        authorize(user, orgId, 'read', { type: 'Ticket', orgId })
+        authorize(actor, 'read', { type: 'Ticket', orgId })
         const { tickets, nextCursor } = await listTickets(db, tenantId, orgId, {
             after: cursor.position ?? null,
             limit: clampKeysetLimit(params.get('limit'), TICKET_PAGE_SIZE),
