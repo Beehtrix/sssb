@@ -95,21 +95,56 @@ async function loadEmbeddedPostgres() {
     }
 }
 
+/** How many of the embedded server's last log lines a failed start reports. */
+export const SERVER_LOG_TAIL = 200
+
+/**
+ * The embedded server's log, kept quiet. embedded-postgres hands it to `console.log` by default, and a contract run
+ * provokes thousands of server ERRORs on purpose (every denial a proof expects), each printed with its statement
+ * under the test's name: thousands of lines for a handful of tests, which buried a real failure. A failing proof
+ * already reports the client's error, so the log is kept only for a server that fails to start (its last `keep`
+ * lines, in the error). `SSSB_CONTRACT_PG_LOG=1` echoes all of it, as before.
+ */
+export function embeddedServerLog(echo: boolean, keep = SERVER_LOG_TAIL) {
+    const lines: string[] = []
+    return {
+        onLog(message: string) {
+            if (echo) console.log(message)
+            for (const line of message.split('\n')) {
+                if (line.trim() === '') continue
+                lines.push(line)
+                if (lines.length > keep) lines.shift()
+            }
+        },
+        tail: (): string => lines.join('\n'),
+    }
+}
+
 export async function startContractServer(label: string, options: ContractServerOptions = {}): Promise<ContractServer> {
     let embedded: { stop(): Promise<void> } | null = null
     let serverUrl = process.env['CONTRACT_DATABASE_URL'] ?? ''
     if (!serverUrl) {
         const port = embeddedPort(options.port)
         const EmbeddedPostgres = await loadEmbeddedPostgres()
+        const log = embeddedServerLog(process.env['SSSB_CONTRACT_PG_LOG'] === '1')
+        // onError stays embedded-postgres's own (console.error).
         const server = new EmbeddedPostgres({
             databaseDir: makeTestTmpDir(`${label}-pg-`),
             user: 'postgres',
             password: 'postgres',
             port,
             persistent: false,
+            onLog: log.onLog,
         })
-        await server.initialise()
-        await server.start()
+        try {
+            await server.initialise()
+            await server.start()
+        } catch (error) {
+            throw new Error(
+                `the contract suite's embedded Postgres (port ${port}) did not start; the last of its log:\n${log.tail()}`,
+                { cause: error },
+            )
+        }
         embedded = server
         serverUrl = `postgres://postgres:postgres@localhost:${port}/postgres`
     }
