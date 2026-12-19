@@ -113,6 +113,21 @@ describe('issuing a token', () => {
         expect(await refusal(() => issue())).toBe('too-many')
     })
 
+    test("refuses past the day's mints in a team, revoked ones included", async () => {
+        for (let i = 0; i < tokens.PERSONAL_TOKENS_MAX_DAILY; i++) {
+            const { row } = await issue({ label: `t${i}` })
+            await tokens.revokeOwnPersonalToken({ tenantId: harbor, userId: who, id: row.id })
+        }
+        expect(await refusal(() => issue())).toBe('too-many')
+    })
+
+    test("SSSB's verifier cannot be swapped out under its identity", () => {
+        expect(Object.isFrozen(personalTokens)).toBe(true)
+        expect(() => {
+            ;(personalTokens as { verify: unknown }).verify = () => Promise.resolve(null)
+        }).toThrow(TypeError)
+    })
+
     test('refuses while an erasure of the person runs', async () => {
         await fakeDb
             .getDb()

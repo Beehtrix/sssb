@@ -108,12 +108,21 @@ export interface NewPersonalToken {
 export const PERSONAL_TOKENS_MAX_LIVE = 25
 
 /**
+ * How many tokens one person may mint in one team in a day, revoked ones included: the live cap alone would let a
+ * mint-and-revoke loop grow the table and the team's audit trail without bound.
+ */
+export const PERSONAL_TOKENS_MAX_DAILY = 50
+
+const DAY_MS = 86_400_000
+
+/**
  * Stores a minted token and its `personal-token.created` audit row, in one transaction, and returns the row as its
  * owner's list shows it. It stores nothing, and returns:
  * - `'erasing'` while an erasure of the person in the tenant is running or settling: a mint racing the erasure's
  *   start must not put back what it deletes;
- * - `'too-many'` when the person already holds {@link PERSONAL_TOKENS_MAX_LIVE} live tokens in the team (a soft
- *   bound: two mints at the same instant may each pass it by one);
+ * - `'too-many'` when the person already holds {@link PERSONAL_TOKENS_MAX_LIVE} live tokens in the team, or has minted
+ *   {@link PERSONAL_TOKENS_MAX_DAILY} there in the last day (soft bounds: two mints at the same instant may each pass
+ *   one by one);
  * - `'late'` once two minutes have passed since the mint began, by the database's clock (or the server's clock is
  *   more than a minute ahead of it).
  *
@@ -130,6 +139,7 @@ export async function insertPersonalToken(
 ): Promise<PersonalTokenRow | 'erasing' | 'too-many' | 'late'> {
     const { tenantId, orgId, userId } = token
     const deadline = new Date(Date.now() + MINT_DEADLINE_MS)
+    const since = new Date(Date.now() - DAY_MS)
     return db.withTenant(tenantId, async (trx) => {
         const source = trx
             .selectNoFrom((eb) => [
@@ -181,6 +191,19 @@ export async function insertPersonalToken(
             )
             .where((eb) =>
                 eb(
+                    eb
+                        .selectFrom('personal_tokens')
+                        .select((count) => count.fn.countAll().as('n'))
+                        .where('tenant_id', '=', tenantId)
+                        .where('org_id', '=', orgId)
+                        .where('user_id', '=', userId)
+                        .where('created_at', '>', since),
+                    '<',
+                    PERSONAL_TOKENS_MAX_DAILY,
+                ),
+            )
+            .where((eb) =>
+                eb(
                     eb.fn('set_config', [eb.val('idle_in_transaction_session_timeout'), eb.val('10s'), eb.lit(true)]),
                     'is not',
                     null,
@@ -192,7 +215,7 @@ export async function insertPersonalToken(
             .expression(source)
             .returning(LISTED)
             .executeTakeFirst()
-        if (!row) return whyNotStored(trx, tenantId, orgId, userId)
+        if (!row) return whyNotStored(trx, tenantId, orgId, userId, since)
         await recordAuditEventIn(db, trx, {
             orgId,
             actorUserId: token.audit.actorUserId,
@@ -212,6 +235,7 @@ async function whyNotStored(
     tenantId: string,
     orgId: string,
     userId: string,
+    since: Date,
 ): Promise<'erasing' | 'too-many' | 'late'> {
     const erasing = await trx
         .selectFrom('personal_data_requests')
@@ -222,7 +246,16 @@ async function whyNotStored(
         .where('subject_user_id', '=', userId)
         .executeTakeFirst()
     if (erasing) return 'erasing'
-    return (await liveCount(trx, tenantId, orgId, userId)) >= PERSONAL_TOKENS_MAX_LIVE ? 'too-many' : 'late'
+    if ((await liveCount(trx, tenantId, orgId, userId)) >= PERSONAL_TOKENS_MAX_LIVE) return 'too-many'
+    const minted = await trx
+        .selectFrom('personal_tokens')
+        .select((eb) => eb.fn.countAll<string | number>().as('n'))
+        .where('tenant_id', '=', tenantId)
+        .where('org_id', '=', orgId)
+        .where('user_id', '=', userId)
+        .where('created_at', '>', since)
+        .executeTakeFirstOrThrow()
+    return Number(minted.n) >= PERSONAL_TOKENS_MAX_DAILY ? 'too-many' : 'late'
 }
 
 async function liveCount(trx: Transaction<DB>, tenantId: string, orgId: string, userId: string): Promise<number> {

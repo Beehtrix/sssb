@@ -19,8 +19,15 @@ interface ScrubbableEvent {
 }
 
 // The machine-credential headers carry the webhook secret and service tokens (`@sssb/kit/service-auth/*`), as
-// `authorization` does.
-const SENSITIVE_HEADERS = ['cookie', 'authorization', 'x-api-key', 'x-sssb-webhook-secret', 'x-sssb-service-token']
+// `authorization` does; `x-sssb-token` carries a person's API token (`@sssb/kit/server-lib/personal-tokens`).
+const SENSITIVE_HEADERS = [
+    'cookie',
+    'authorization',
+    'x-api-key',
+    'x-sssb-webhook-secret',
+    'x-sssb-service-token',
+    'x-sssb-token',
+]
 
 /** Generic over the SDK's event type so Sentry's beforeSend signatures typecheck unchanged. */
 export function scrubEvent<T extends object>(event: T): T {

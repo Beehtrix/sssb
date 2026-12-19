@@ -13,7 +13,7 @@ import {
 import type { PersonCredentialVerifier, VerifiedPersonCredential } from './person-caller'
 
 export type { PersonalTokenRow } from '../db/personal-tokens'
-export { PERSONAL_TOKENS_MAX_LIVE } from '../db/personal-tokens'
+export { PERSONAL_TOKENS_MAX_DAILY, PERSONAL_TOKENS_MAX_LIVE } from '../db/personal-tokens'
 
 /**
  * Personal API tokens (safeinsights/sssb#108, phase 1): a secret a person mints from their own session, which a
@@ -240,14 +240,16 @@ export function revokeMemberPersonalTokens(input: {
 }
 
 /**
- * SSSB's verifier for its personal API tokens, for `requirePersonCaller(request, personalTokens)`. A token in
+ * SSSB's verifier for its personal API tokens, for `requirePersonCaller(request, personalTokens)`. Frozen: only this
+ * object may claim the `api-token` kind, and `requirePersonCaller` knows it by identity, so no module may swap its
+ * functions. A token in
  * {@link PERSONAL_TOKEN_HEADER} verifies while its row is live (not revoked, not expired by the database's clock), and
  * moves its last use to now (at most once a minute). When `requirePersonCaller` then finds its person no longer a
  * member of its team, the caller is refused, and `standingLost` revokes every live token of theirs in that team
  * (reason `standing`, recorded by `system:personal-tokens`) once the team's member list confirms they are gone, so the
  * list shows why it stopped.
  */
-export const personalTokens: PersonCredentialVerifier = {
+export const personalTokens: PersonCredentialVerifier = Object.freeze({
     header: PERSONAL_TOKEN_HEADER,
     async verify(token: string): Promise<VerifiedPersonCredential | null> {
         const tenantId = tenantOf(token)
@@ -285,4 +287,4 @@ export const personalTokens: PersonCredentialVerifier = {
             by: { actorUserId: TOKENS_ACTOR },
         })
     },
-}
+})
