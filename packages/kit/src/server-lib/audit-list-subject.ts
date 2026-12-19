@@ -1,4 +1,5 @@
 import { type AbilitySubject, BASE_SUBJECT_TYPES } from '../core/abilities'
+import type { AuditListSubjectOf, ServerAuditListSubjectOf } from '../core/audit-list'
 import type { AuthUser } from '../ports/auth'
 
 /**
@@ -46,8 +47,9 @@ export async function judgeAuditListSubject(seams: AuditListSubjectSeams, user: 
     if (named === undefined) return { type: 'AuditEvent', orgId: user.orgSlug }
     if (typeof named !== 'function')
         throw new Error(`SSSB: ${where} auditListSubject is not a function of the session's user`)
-    // Typed for the app; judged here as whatever it answers, since a cast or plain JavaScript reaches this too.
-    const subject: unknown = await (named as (user: AuthUser) => unknown)(user)
+    // Typed for the app (one of the two shapes); judged here as whatever it answers, since a cast or plain JavaScript
+    // reaches this too.
+    const subject: unknown = await (named as AuditListSubjectOf | ServerAuditListSubjectOf)(user)
     const type = typeof subject === 'object' && subject !== null ? (subject as { type?: unknown }).type : undefined
     if (typeof type !== 'string')
         throw new Error(`SSSB: ${where} auditListSubject returned no subject (an object with a type)`)
