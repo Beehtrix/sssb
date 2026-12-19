@@ -788,7 +788,7 @@ SSSB's demonstration app (`apps/showcase/src/app/api/audit/route.ts`):
 export async function GET(request: Request): Promise<Response> {
     return withPortErrors(request, async () => {
         const user = await auth.requireUser()
-        authorize(user, user.orgSlug, 'read', auditListSubjectFor(user))
+        authorize(user, user.orgSlug, 'read', await auditListSubjectFor(user))
         const params = new URL(request.url).searchParams
         const cursor = parseDbKeysetCursor(params.get('cursor'))
         if (cursor.kind === 'invalid') return Response.json({ error: 'invalid-cursor' }, { status: 400 })
@@ -801,6 +801,7 @@ export async function GET(request: Request): Promise<Response> {
                 {
                     query: parsed.query,
                     after: cursor.position ?? null,
+                    offerActors: params.get('actors') === '1', // a screen that lands on a later page asks once
                     limit: clampKeysetLimit(params.get('limit'), AUDIT_LIST_PAGE_SIZE),
                     timeZone: params.get('tz') || 'UTC',
                     translator: await getTranslations({ locale: user.locale }),
@@ -819,12 +820,34 @@ export async function GET(request: Request): Promise<Response> {
 
 The page and its glue are that app's `apps/showcase/src/app/[locale]/(protected)/org/activity/page.tsx` and
 `apps/showcase/src/app/[locale]/(protected)/org/activity/activity-glue.tsx`, and its hooks
-`apps/showcase/src/domain/audit-hooks.ts`. If you built your own index on `audit_events` to page it, drop it: SSSB's
+`apps/showcase/src/domain/audit-hooks.ts`. The page holds its filters and the page it shows in its URL:
+`parseAuditListQuery` reads both (`query` and `position`, a `cursor` and the `back` cursors of the pages before it,
+at most 20), and the glue moves between pages with `nextAuditListPosition` and `previousAuditListPosition`, pushing a
+history entry, so a reload, Back and a shared link land on the same page. Past the 20 most recent pages, Previous
+returns to the first. If you built your own index on `audit_events` to page it, drop it: SSSB's
 migration 0029 adds `audit_events_org_at_id_idx`. Each page of a search reads the team's whole trail for the people it
 may match, and a search that finds few rows walks most of it, so on a very long trail search is slow.
 
+The trail records sign-ins, which the list groups under "Sign-ins" (`sign-ins`, safeinsights/sssb#959):
+
+- **`sign-in.succeeded`**, a browser session's first request in a team: once per session per team, by the person, at
+  the moment the auth port first resolves it (`auth.getCurrentUser()` or `auth.requireUser()`), never for a session
+  still owing a required second factor or for a credential. Its detail is `session`, the first 16 hex digits of the
+  SHA-256 of the identity provider's session id (`AuthUser.session`), and `startedAt` where the provider says (the
+  simulated world does; Clerk's session token does not). It is written for the people the people directory records:
+  under the provider's organizations, a person with standing in a team bound to its provider organization; under a
+  fixed org source, only a person your `peopleDirectoryRecords` admits, and nobody without one, since a fixed org source
+  places everyone the provider signs in in the home org, another product's people included on a shared instance.
+  Migration 0041's partial unique index keeps it to one row however many servers see the session at
+  once, and a process asks the database once per session per team (again only after a write that failed or came too
+  late); the write holds a request at most a second and never fails one.
+- **`sign-in.failed`**, a personal API token refused against its own stored token ("People who call with a personal
+  API token"). The list leaves these out unless the reader asks: the screen's "Show failed sign-ins", `failed=1` in the
+  URL, which `parseAuditListQuery` reads as `query.failed` and `auditListQueryString` writes. That holds in every group,
+  the `sign-ins` group included, and in a search: choosing the group alone shows the successful ones.
+
 To show rows some other way, a page reads its org's rows of `audit_events` itself, inside `db.withTenant()`, after
-`authorize(user, user.orgSlug, 'read', auditListSubjectFor(user))` (or a narrower subject of your own), never
+`authorize(user, user.orgSlug, 'read', await auditListSubjectFor(user))` (or a narrower subject of your own), never
 `Membership` or `Org`, which every member may read. It leaves out `PERSONAL_COPY_AUDIT_ACTIONS`
 (`@sssb/kit/core/audit`), as the list does: a person's copy of their own data is theirs alone. It makes each row one
 line, who did what to which, with `describeAuditEvent(t, row, actors)` from `@sssb/kit/core/audit`.
@@ -1153,6 +1176,10 @@ the team they were acting in when they minted it. To offer them, mount the kit's
 takes a token passes SSSB's verifier, `personalTokens` from `@sssb/kit/server-lib/personal-tokens`, to
 `requirePersonCaller`, below. A person's tokens are erased with them and listed, without their hashes, in their copy of
 their data; a token stops when it is revoked, when it expires, and when its person is no longer a member of its team.
+A stopped token that is sent again is a 401 like any other, and SSSB's verifier writes `sign-in.failed` on its team's
+audit trail, as its owner, with the token as the credential and the reason (`revoked`, `expired` or `standing`), at
+most once per token in 15 minutes ("Showing the audit trail"). A token that matches no stored token names no team: it is
+a line in the server's log, at most one a minute.
 A command-line tool on the person's own machine gets its token through SSSB's loopback login: the CLI opens your
 approval page with a PKCE challenge and its `127.0.0.1` redirect, the person approves from their session, and the CLI
 trades the one-time code it is sent back for a token. Mount the kit's two handlers
@@ -1211,7 +1238,7 @@ export async function POST(request: Request): Promise<Response> {
   the header through `headers()` inside itself is out of its sight: it would pass unseen, which is exactly the shape
   `requirePersonCaller` replaces.
 
-SSSB issues, stores and revokes no tokens yet (safeinsights/sssb#108); when it does, its verifier plugs in here.
+An app's own verifier records no `sign-in.failed`: that row is SSSB's personal API tokens' alone.
 
 ## Machines that call your app: service keys
 
@@ -1527,7 +1554,8 @@ sets `AUTH_PEOPLE_DIRECTORY` from it.
 - **`'sign-in'`** (the default): the auth port records each signed-in person in `people_directory` from their own
   session, per team they act in: their name and, only while the provider says it is verified, their primary address.
   Under the provider's organizations it records a person with standing in a bound team; under a fixed org source,
-  only those a `peopleDirectoryRecords` admits, and nobody without one: export it from
+  only those a `peopleDirectoryRecords` admits, and nobody without one (the same rule decides whose sign-ins the audit
+  trail records): export it from
   `apps/<app>/src/app-config/server.ts`, the server-only seam, where it may read your deployment's parameters (admins
   the deployment configures), or from the abilities seam, which the browser bundles too (safeinsights/sssb#558).
   `loadPeopleNames` and

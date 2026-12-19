@@ -1,15 +1,20 @@
 import { useLocale, useTranslations } from 'next-intl'
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import { AuditListScreen } from '../components/audit-list-screen'
 import { useDisplayTimeZone } from '../components/time-zone'
 import { type AuditActorMember, auditActorsOf, type AuditTranslator } from '../core/audit'
+import { keysetPageInMemory, parseKeysetCursor } from '../core/keyset'
 import {
+    type AuditListPosition,
     type AuditListRow,
     type AuditRowFilter,
+    auditActorOptions,
     auditGroupsOf,
     auditListQueryString,
     filterAuditRowsInMemory,
+    nextAuditListPosition,
     parseAuditListQuery,
+    previousAuditListPosition,
     resolveAuditSearch,
     seamAuditVerbGroups,
     toAuditListItems,
@@ -18,10 +23,13 @@ import { zonedDayEnd, zonedDayStart } from '../core/time-zone'
 import type { AuditEntry } from '../components/simulator/events-app'
 import { go } from './hash-route'
 
-/** The demo's page of the list: how many rows "Show more" adds. */
+/** The demo's page of the list: how many rows a page holds. */
 const PAGE = 20
 
-/** The hash route of the team's activity, with its filters after a `?`, as the server's page holds them in its URL. */
+/**
+ * The hash route of the team's activity, with its filters and its page after a `?`, as the server's page holds them in
+ * its URL.
+ */
 export const AUDIT_ROUTE = 'org/activity'
 
 /**
@@ -48,11 +56,9 @@ export function AuditListRoute({
     const locale = useLocale()
     const translator = useTranslations() as unknown as AuditTranslator
     const zone = useDisplayTimeZone() ?? Intl.DateTimeFormat().resolvedOptions().timeZone
-    const [shown, setShown] = useState({ search, pages: 1 })
-    const pages = shown.search === search ? shown.pages : 1
-
     const parsed = parseAuditListQuery(new URLSearchParams(search))
     const query = parsed.kind === 'query' ? parsed.query : {}
+    const position: AuditListPosition = parsed.kind === 'query' ? parsed.position : {}
     // A query that cannot be read is replaced by the plain route, as the server's page redirects: replaced, not pushed,
     // so Back leaves the page instead of returning to it.
     useEffect(() => {
@@ -68,12 +74,10 @@ export function AuditListRoute({
             : [],
     )
     const listed = filterAuditRowsInMemory(rows, { orgId: orgSlug }, {})
-    const offered = [...new Set(listed.map((row) => row.actorUserId))].flatMap((id) => {
-        const label = actors.names.get(id)
-        return label === undefined ? [] : [{ id, label }]
-    })
+    // The team's actors, most recent first: its members by name, then SSSB's writers, as the server offers them.
+    const offered = auditActorOptions([...new Set(listed.map((row) => row.actorUserId))], actors, translator)
 
-    const filter: AuditRowFilter = {}
+    const filter: AuditRowFilter = query.failed === true ? { failedSignIns: true } : {}
     // A query the server would answer with a 400 shows as refused, and lists nothing.
     let refused = false
     if (query.group !== undefined) {
@@ -102,18 +106,35 @@ export function AuditListRoute({
     }
 
     const matched = refused ? [] : filterAuditRowsInMemory(rows, { orgId: orgSlug }, filter)
+    // One page at the URL's cursor, by the same keyset the server pages with; a cursor that names no row of the
+    // filtered list starts after where it points, as the server's does.
+    const after = parseKeysetCursor(position.cursor)
+    const page = keysetPageInMemory(matched, (row) => ({ at: row.at, id: row.id }), {
+        after: after.kind === 'after' ? after.position : null,
+        limit: PAGE,
+    })
+    const moveTo = (next: AuditListPosition) => {
+        const string = auditListQueryString(query, next)
+        go(string ? `${AUDIT_ROUTE}?${string}` : AUDIT_ROUTE)
+    }
     return (
         <AuditListScreen
-            rows={toAuditListItems(matched.slice(0, pages * PAGE), actors)}
+            rows={toAuditListItems(page.rows, actors)}
             query={query}
             groups={groups.map(({ id, owner }) => ({ id, owner }))}
             actors={offered}
-            hasMore={matched.length > pages * PAGE}
+            hasPrevious={position.cursor !== undefined}
+            hasNext={page.nextCursor !== null}
             failed={refused}
-            onLoadMore={async () => setShown({ search, pages: pages + 1 })}
+            // A page is a new history entry, so Back returns to the page before.
+            onPrevious={() => moveTo(previousAuditListPosition(position))}
+            onNext={() => {
+                if (page.nextCursor !== null) moveTo(nextAuditListPosition(position, page.nextCursor))
+            }}
             onQueryChange={(next) => {
+                // New filters replace the entry, as the server's page does: Back leaves the list rather than undoing them.
                 const string = auditListQueryString(next)
-                go(string ? `${AUDIT_ROUTE}?${string}` : AUDIT_ROUTE)
+                window.location.replace(`#/${string ? `${AUDIT_ROUTE}?${string}` : AUDIT_ROUTE}`)
             }}
         />
     )

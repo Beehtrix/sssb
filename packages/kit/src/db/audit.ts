@@ -37,11 +37,12 @@ type AuditAction = FrameworkAuditAction | AppAuditAction
  * one exception is erasing a person (`sssb_erase_person`, migration 0023): it replaces their id and addresses with a
  * pseudonym, in the actor, the subject and the detail's string values, and changes nothing else.
  *
- * SCOPE: only per-actor authorized product mutations are audited. Self-service (own profile),
- * session lifecycle (org switch, sign-in/out), and token-authorized flows (invite ACCEPTANCE — a
- * simulated-mode-only app route; real mode accepts via Clerk's client-side ticket flow that never hits
- * an app route, so auditing it here would record fake acceptances while real ones stay invisible)
- * are deliberately outside the trail. When a real-mode acceptance route exists, audit it there.
+ * SCOPE: per-actor authorized product mutations are audited, and SSSB's own sign-in rows: a session's first request
+ * in a team (`sign-in.succeeded`) and a refused personal API token (`sign-in.failed`), written by ./sign-ins.ts alone.
+ * Self-service (own profile), the rest of a session's life (org switch, sign-out), and token-authorized flows (invite
+ * ACCEPTANCE — a simulated-mode-only app route; real mode accepts via Clerk's client-side ticket flow that never hits an
+ * app route, so auditing it here would record fake acceptances while real ones stay invisible) are deliberately outside
+ * the trail. When a real-mode acceptance route exists, audit it there.
  */
 export interface AuditEventInput {
     // There is deliberately no `at`. An audit log's time must not be forgeable by whoever records the event,

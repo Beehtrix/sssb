@@ -1,5 +1,5 @@
 import { staffOrgSlug } from '@sssb/app-config/abilities'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { abilityActorFromUser } from '../authz/authorize'
 import { defineAbilitiesFor } from '../core/abilities'
 import type { AuthPort, AuthUser, OrgTenant, SecondFactorPerson } from '../ports/auth'
@@ -21,6 +21,7 @@ import {
     type ProviderIdentity,
 } from './configured-auth'
 import type { PeopleDirectoryStrategy, SeenSession } from './people-directory'
+import type { SignInAudit } from './sign-in-audit'
 
 /**
  * The auth port as the two settings place people, over a stand-in adapter and identity source. The person here has
@@ -88,6 +89,7 @@ function setup(
     table: OrgBinding[] = BOUND_ROWS,
     secondFactorRule?: (person: SecondFactorPerson) => Promise<boolean>,
     people?: Pick<PeopleDirectoryStrategy, 'seen'>,
+    signIns?: Pick<SignInAudit, 'seen'>,
 ) {
     const base = {
         getCurrentUser: vi.fn(async () =>
@@ -147,6 +149,7 @@ function setup(
         rows,
         secondFactorRule,
         people,
+        signIns,
     )
     return { auth, base, source, rows }
 }
@@ -1197,10 +1200,20 @@ describe('team management (safeinsights/sssb#123)', () => {
     })
 })
 
-describe('the people directory (safeinsights/sssb#474): only a resolved session, from getCurrentUser and requireUser', () => {
+describe('the people directory (safeinsights/sssb#474) and the sign-in rows (#959): only a resolved session, from getCurrentUser and requireUser', () => {
     const HARBOR_PERSON = { ...NOBODY_SPECIAL, tenantClaim: 'harbor' }
+    /** The directory's `seen`, and the sign-in recorder's, which must be handed exactly the same sessions. */
+    const signedIn = vi.fn<(session: SeenSession) => Promise<void>>(async () => {})
+    /** The directory's `seen` of the test that ran, whose calls the recorder's must equal. */
+    let directory: { mock: { calls: unknown[] } } | null = null
+    beforeEach(() => {
+        signedIn.mockClear()
+        directory = null
+    })
+    afterEach(() => expect(signedIn.mock.calls).toEqual(directory?.mock.calls ?? []))
     const sightings = () => {
         const seen = vi.fn<(session: SeenSession) => Promise<void>>(async () => {})
+        directory = seen
         return { seen, people: { seen } }
     }
     const run = (
@@ -1208,7 +1221,7 @@ describe('the people directory (safeinsights/sssb#474): only a resolved session,
         identity: ProviderIdentity | null,
         people: Pick<PeopleDirectoryStrategy, 'seen'>,
         table: OrgBinding[] = BOUND_ROWS,
-    ) => setup(settings, identity, {}, undefined, table, undefined, people)
+    ) => setup(settings, identity, {}, undefined, table, undefined, people, { seen: signedIn })
 
     it('hands over the session and the bound row it acts in, under the provider’s organizations', async () => {
         const { seen, people } = sightings()
@@ -1246,15 +1259,17 @@ describe('the people directory (safeinsights/sssb#474): only a resolved session,
 
     it('never a session still owing the second factor the deployment requires', async () => {
         const { seen, people } = sightings()
+        // With a session id, which the sign-in recorder would write a row for were it handed the session.
         const { auth } = run(
             { tenancy: MULTI, orgSource: PROVIDER, secondFactor: { kind: 'all' } },
-            HARBOR_PERSON,
+            { ...HARBOR_PERSON, session: { id: 'sess_fixture_pending' } },
             people,
         )
         expect(await auth.getCurrentUser()).toBe(null)
         await expect(auth.requireUser()).rejects.toBeInstanceOf(SecondFactorRequiredError)
         expect(await auth.pendingSecondFactor?.()).not.toBe(null)
         expect(seen).not.toHaveBeenCalled()
+        expect(signedIn).not.toHaveBeenCalled()
     })
 
     it('never a refused person, nor one in no org, nor one whose org is not bound', async () => {
@@ -1262,23 +1277,59 @@ describe('the people directory (safeinsights/sssb#474): only a resolved session,
         // Another tenant's claim under a single tenancy: refused.
         const other = run(
             { tenancy: SINGLE, orgSource: PROVIDER },
-            { ...NOBODY_SPECIAL, tenantClaim: 'lakeside' },
+            { ...NOBODY_SPECIAL, tenantClaim: 'lakeside', session: { id: 'sess_fixture_refused' } },
             people,
         )
         expect(await other.auth.getCurrentUser()).toBe(null)
         // A look-alike provider organization holding the slug of a row bound to another: placed in no org.
         const unbound = BOUND_ROWS.map((row) => (row.slug === 'depot' ? { ...row, providerOrgId: 'org_other' } : row))
-        const lookAlike = run({ tenancy: MULTI, orgSource: PROVIDER }, HARBOR_PERSON, people, unbound)
+        const lookAlike = run(
+            { tenancy: MULTI, orgSource: PROVIDER },
+            { ...HARBOR_PERSON, session: { id: 'sess_fixture_unbound' } },
+            people,
+            unbound,
+        )
         expect(await lookAlike.auth.getCurrentUser()).toMatchObject({ orgSlug: '', role: 'none' })
         expect(seen).not.toHaveBeenCalled()
+        expect(signedIn).not.toHaveBeenCalled()
     })
 
     it('answers as ever when the directory fails', async () => {
         const seen = vi.fn(async () => {
             throw new Error('the directory broke')
         })
+        directory = seen
         const { auth } = run({ tenancy: MULTI, orgSource: PROVIDER }, HARBOR_PERSON, { seen })
         expect(await auth.getCurrentUser()).toMatchObject({ id: 'user_shared', orgSlug: 'depot' })
         await expect(auth.requireUser()).resolves.toMatchObject({ id: 'user_shared' })
+    })
+
+    it('answers as ever when the sign-in recorder fails', async () => {
+        const { people } = sightings()
+        const broken = vi.fn(async () => {
+            throw new Error('the trail broke')
+        })
+        const { auth } = setup(
+            { tenancy: MULTI, orgSource: PROVIDER },
+            HARBOR_PERSON,
+            {},
+            undefined,
+            BOUND_ROWS,
+            undefined,
+            people,
+            { seen: broken },
+        )
+        expect(await auth.getCurrentUser()).toMatchObject({ id: 'user_shared', orgSlug: 'depot' })
+        await expect(auth.requireUser()).resolves.toMatchObject({ id: 'user_shared' })
+        expect(broken).toHaveBeenCalledTimes(2)
+        directory = null
+    })
+
+    it('carries the provider identity’s session to the user under a fixed org source', async () => {
+        const { seen, people } = sightings()
+        const session = { id: 'sess_fixture', startedAt: '2026-12-18T09:00:00.000Z' }
+        const { auth } = run({ tenancy: SINGLE, orgSource: FIXED }, { ...NOBODY_SPECIAL, session }, people)
+        expect(await auth.getCurrentUser()).toMatchObject({ session })
+        expect(seen.mock.calls[0]![0].user.session).toEqual(session)
     })
 })

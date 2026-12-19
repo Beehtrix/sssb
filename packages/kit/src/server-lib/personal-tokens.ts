@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { auth, db } from '../adapters/index'
+import { describeFailure } from '../adapters/people-directory'
 import type { Credential } from '../core/abilities'
 import { orgIdentityForId } from '../db/org-lookup'
 import {
@@ -9,7 +10,10 @@ import {
     revokePersonalToken,
     revokePersonalTokensInTeam,
     findAndTouchLivePersonalToken,
+    findDeadPersonalToken,
 } from '../db/personal-tokens'
+import { SIGN_IN_WRITE_DEADLINE_MS } from '../db/sign-ins'
+import { noteUnmatchedToken, recordRefusedToken, withinRefusalBudget } from './failed-sign-ins'
 import type { PersonCredentialVerifier, VerifiedPersonCredential } from './person-caller'
 
 export type { PersonalTokenRow } from '../db/personal-tokens'
@@ -257,6 +261,35 @@ export function revokeMemberPersonalTokens(input: {
 }
 
 /**
+ * A token `verify` did not find live: recorded against the row it matched (revoked or expired), or noted as matching
+ * none. Never throws: the lookup's own failure is logged by its code and the refusal stands. Its caller waits for it at
+ * most a second, the lookup included (`withinRefusalBudget`).
+ */
+async function refused(tenantId: string, hash: string): Promise<void> {
+    // Set when the request was read, before the lookup: the row lands within the deadline of the refusal, or never.
+    const deadline = new Date(Date.now() + SIGN_IN_WRITE_DEADLINE_MS)
+    let dead
+    try {
+        dead = await findDeadPersonalToken(db, tenantId, hash)
+    } catch (error) {
+        console.error(`[personal-tokens] a refused token was not looked up: ${describeFailure(error)}`)
+        return
+    }
+    if (dead === null) return noteUnmatchedToken()
+    await recordRefusedToken(
+        db,
+        {
+            tenantId: dead.tenantId,
+            orgId: dead.orgId,
+            userId: dead.userId,
+            credentialId: dead.id,
+            reason: dead.reason,
+        },
+        deadline,
+    )
+}
+
+/**
  * SSSB's verifier for its personal API tokens, for `requirePersonCaller(request, personalTokens)`. Frozen: only this
  * object may claim the `api-token` kind, and `requirePersonCaller` knows it by identity, so no module may swap its
  * functions. A token in
@@ -265,14 +298,26 @@ export function revokeMemberPersonalTokens(input: {
  * member of its team, the caller is refused, and `standingLost` revokes every live token of theirs in that team
  * (reason `standing`, recorded by `system:personal-tokens`) once the team's member list confirms they are gone, so the
  * list shows why it stopped.
+ *
+ * A token refused against its own row, revoked, expired, or its owner no longer a member of its team, is recorded on
+ * the team's audit trail as `sign-in.failed` (reason `revoked`, `expired` or `standing`), as its owner, at most once
+ * per token in 15 minutes (./failed-sign-ins.ts): the tenant, team and person are the row's, never the request's. A
+ * token matching no row is a line in the server's log. The caller's 401 is the same either way.
  */
 export const personalTokens: PersonCredentialVerifier = Object.freeze({
     header: PERSONAL_TOKEN_HEADER,
     async verify(token: string): Promise<VerifiedPersonCredential | null> {
         const tenantId = tenantOf(token)
-        if (tenantId === null) return null
-        const live = await findAndTouchLivePersonalToken(db, tenantId, hashOf(token))
-        if (!live) return null
+        if (tenantId === null) {
+            noteUnmatchedToken()
+            return null
+        }
+        const hash = hashOf(token)
+        const live = await findAndTouchLivePersonalToken(db, tenantId, hash)
+        if (!live) {
+            await withinRefusalBudget(refused(tenantId, hash))
+            return null
+        }
         return {
             userId: live.userId,
             tenantId: live.tenantId,
@@ -281,6 +326,17 @@ export const personalTokens: PersonCredentialVerifier = Object.freeze({
         }
     },
     async standingLost(verified: VerifiedPersonCredential): Promise<void> {
+        await recordRefusedToken(
+            db,
+            {
+                tenantId: verified.tenantId,
+                orgId: verified.orgId,
+                userId: verified.userId,
+                credentialId: verified.credential.id,
+                reason: 'standing',
+            },
+            new Date(Date.now() + SIGN_IN_WRITE_DEADLINE_MS),
+        )
         const now = Date.now()
         if ((keptUntil.get(verified.credential.id) ?? 0) > now) return
         // The member read answers null for states that end without the person leaving: a team row not yet bound to

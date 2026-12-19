@@ -3,28 +3,25 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import type { Transaction } from 'kysely'
 import { authSettings } from '../adapters/auth-tenancy'
 import { abilityActorFromUser, authorize } from '../authz/authorize'
-import { type AbilityAction, type AbilitySubject, BASE_SUBJECT_TYPES, defineAbilitiesFor } from '../core/abilities'
-import {
-    type AuditActors,
-    type AuditTranslator,
-    auditActorsOf,
-    isFrameworkAuditAction,
-    resolveAuditActor,
-} from '../core/audit'
+import { serverSeam, warnSeamFailed } from '../adapters/server-seam'
+import { type AbilityAction, type AbilitySubject, defineAbilitiesFor } from '../core/abilities'
+import { type AuditActors, type AuditTranslator, auditActorsOf, isFrameworkAuditAction } from '../core/audit'
 import {
     type AuditGroup,
     type AuditHookRow,
     type AuditListItem,
     type AuditListQuery,
     type AuditListRow,
-    type AuditListSubjectOf,
     type AuditRowExtra,
     type AuditRowFilter,
     type AuditRowSearch,
     type AuditSubjectRef,
+    auditActorOptions,
     auditGroupsOf,
     auditHookRows,
     auditRowExtra,
+    auditSystemWriterName,
+    auditSystemWriters,
     resolveAuditSearch,
     seamAuditVerbGroups,
     toAuditListItems,
@@ -42,59 +39,79 @@ import type { AuthPort, AuthUser } from '../ports/auth'
 import type { DbPort } from '../ports/db'
 import { NotFoundError } from '../ports/errors'
 import { loadAuditActors } from './audit-actors'
+import { judgeAuditListSubject } from './audit-list-subject'
 
 /**
  * Who may read a team's audit trail as a list (safeinsights/sssb#473), and the scope the list's query reads in.
  *
  * - **The subject.** SSSB's `AuditEvent` on the session's own org: its admins and staff may read it, operators through
  *   the staff org, and nobody else (`@sssb/kit/core/abilities`). Under a fixed org source every person is `none` or
- *   `restricted` and `AuditEvent` admits no one, so the app names a subject of its OWN on the audit seam
- *   (`auditListSubject`, `AuditListSubjectOf` in `@sssb/kit/core/audit-list`), which its `appAbilityRules` grant to
- *   its own admins. It is one export, read here, so the route, the page and everything the list asks of later all
+ *   `restricted` and `AuditEvent` admits no one, so the app names a subject of its OWN, `auditListSubject`, on the audit
+ *   seam (`AuditListSubjectOf` in `@sssb/kit/core/audit-list`) or on the server-only seam
+ *   (`ServerAuditListSubjectOf`), which its `appAbilityRules` grant to its own admins. It is one export, read here, so the route, the page and everything the list asks of later all
  *   authorize the same subject; never an argument a caller could vary.
  * - **The scope.** Only {@link authorizeAuditList} mints the scope `@sssb/kit/db/audit-list` reads in, after it
  *   authorized, from the SESSION's tenant and org: never an org a request names.
  */
 
-const BASE_SUBJECTS: ReadonlySet<string> = new Set(BASE_SUBJECT_TYPES)
-
 /**
- * The subject a person's read of the list is authorized on: the audit seam's `auditListSubject(user)` when the app
- * exports one, else `AuditEvent` on the session's org. Throws when the app's names one of SSSB's subjects other than
- * `AuditEvent`: a subject anyone may read (`Notification` with the reader as owner, say) would open the trail to all.
+ * The subject a person's read of the list is authorized on: the app's `auditListSubject(user)` when it exports one, from
+ * the audit seam (`src/app-config/audit.ts`) or the server-only seam (`src/app-config/server.ts`, which may read the
+ * deployment's parameters or the database and answer with a promise), else `AuditEvent` on the session's org. Throws
+ * when both seams export one ("export it from one seam"), and when the app's names one of SSSB's subjects other than
+ * `AuditEvent`: a subject anyone may read (`Notification` with the reader as owner, say) would open the trail to all. A
+ * server seam that fails to load throws too, so the list is refused rather than read on a subject the app did not name.
  */
-export function auditListSubjectFor(user: AuthUser): AbilitySubject {
-    const named =
-        'auditListSubject' in auditSeam ? (auditSeam as Record<string, unknown>)['auditListSubject'] : undefined
-    if (named === undefined) return { type: 'AuditEvent', orgId: user.orgSlug }
-    if (typeof named !== 'function')
-        throw new Error("SSSB: the audit seam's auditListSubject is not a function of the session's user")
-    // Typed for the app; judged here as whatever it returns, since a cast or plain JavaScript reaches this too.
-    const subject: unknown = (named as AuditListSubjectOf)(user)
-    const type = typeof subject === 'object' && subject !== null ? (subject as { type?: unknown }).type : undefined
-    if (typeof type !== 'string')
-        throw new Error("SSSB: the audit seam's auditListSubject returned no subject (an object with a type)")
-    const proto: unknown = Object.getPrototypeOf(subject)
-    if (proto !== Object.prototype && proto !== null)
-        throw new Error(
-            "SSSB: the audit seam's auditListSubject returned a class instance: return a plain object, whose fields are its own",
-        )
-    if (BASE_SUBJECTS.has(type) && type !== 'AuditEvent')
-        throw new Error(
-            `SSSB: the audit seam's auditListSubject names ${type}, one of SSSB's own subjects: name one of the app's, which its appAbilityRules grant to its admins`,
-        )
-    // A copy with the type just judged, so a getter cannot answer one type here and another to `authorize`.
-    return { ...(subject as AbilitySubject), type } as AbilitySubject
+export async function auditListSubjectFor(user: AuthUser): Promise<AbilitySubject> {
+    return judgeAuditListSubject({ audit: auditSeam, server: await serverSeam() }, user)
+}
+
+/** {@link auditListSubjectFor} over a server seam already read. */
+async function subjectOver(server: unknown, user: AuthUser): Promise<AbilitySubject> {
+    return judgeAuditListSubject({ audit: auditSeam, server }, user)
 }
 
 /**
- * Whether the person may read their org's audit trail, without throwing: for a page that sends a person who may not
- * elsewhere, and a link that is offered only to those who may. The same subject as {@link authorizeAuditList}
- * (`auditListSubjectFor`, the app's own under a fixed org source), so the two never disagree. It authorizes nothing: a
- * page that shows the trail calls `authorize(user, user.orgSlug, 'read', auditListSubjectFor(user))` on its own path.
+ * Whether the person may read their org's audit trail, without throwing for a refusal: for a page that sends a person
+ * who may not elsewhere, and a link that is offered only to those who may. The same subject as
+ * {@link authorizeAuditList} (`auditListSubjectFor`, the app's own under a fixed org source), so the two never disagree
+ * on a person they both answer for. Where the subject cannot be had, it answers false, with a warning in the log, where
+ * the other two throw: a server seam that fails to load, and an app's `auditListSubject` that throws, rejects or is
+ * refused (exported from both seams, naming one of SSSB's other subjects, answering no subject).
+ * It authorizes nothing: a page that shows the trail calls
+ * `authorize(user, user.orgSlug, 'read', await auditListSubjectFor(user))` on its own path.
  */
-export function canReadAuditList(user: AuthUser): boolean {
-    return defineAbilitiesFor(abilityActorFromUser(user, user.orgSlug)).can('read', auditListSubjectFor(user))
+export async function canReadAuditList(user: AuthUser): Promise<boolean> {
+    let server: unknown
+    try {
+        server = await serverSeam()
+    } catch (error) {
+        // Only a link hangs on this answer, so a seam that cannot load hides it, in the log once, rather than turning
+        // the page that offers it into a 500. The list itself (`auditListSubjectFor`) still refuses.
+        warnSeamFailed(error, 'the audit list is offered to no one')
+        return false
+    }
+    try {
+        return defineAbilitiesFor(abilityActorFromUser(user, user.orgSlug)).can('read', await subjectOver(server, user))
+    } catch (error) {
+        // The same for a subject the app's export cannot give: the link is hidden, and the list still refuses.
+        warnSubjectFailed(error)
+        return false
+    }
+}
+
+/** The judgements' messages already warned of, so a broken export is one line, not one per page that offers the list. */
+const warnedSubjects = new Set<string>()
+/** How many distinct messages are remembered before they are forgotten all at once. */
+const WARNED_SUBJECTS_MAX = 100
+
+/** Warns, once per message, that the list's subject could not be judged, naming the judgement's message. */
+function warnSubjectFailed(error: unknown): void {
+    const message = error instanceof Error ? error.message : String(error)
+    if (warnedSubjects.has(message)) return
+    if (warnedSubjects.size >= WARNED_SUBJECTS_MAX) warnedSubjects.clear()
+    warnedSubjects.add(message)
+    console.warn(`SSSB: the audit list's subject could not be judged, so the list is offered to no one: ${message}`)
 }
 
 /**
@@ -102,11 +119,11 @@ export function canReadAuditList(user: AuthUser): boolean {
  * org, resolved from the session, with the person as its actor. A refusal is `authorize`'s `ForbiddenError`; an org
  * with no row is a `NotFoundError`, after the refusal, so nobody learns whether an org exists that they may not read.
  *
- * A route's own handler still calls `authorize(user, user.orgSlug, 'read', auditListSubjectFor(user))` on its path, as
+ * A route's own handler still calls `authorize(user, user.orgSlug, 'read', await auditListSubjectFor(user))` on its path, as
  * the authorization scan asks of every handler; this checks again, so the scope can never be had without it.
  */
 export async function authorizeAuditList(deps: { db: DbPort }, user: AuthUser): Promise<AuditListScope> {
-    authorize(user, user.orgSlug, 'read', auditListSubjectFor(user))
+    authorize(user, user.orgSlug, 'read', await auditListSubjectFor(user))
     const tenantId = await tenantIdForSlug(deps.db, user.tenantSlug)
     const orgId = tenantId === null ? null : await orgIdForSlug(deps.db, tenantId, user.orgSlug)
     if (tenantId === null || orgId === null) throw new NotFoundError()
@@ -184,6 +201,12 @@ export interface AuditListRequest {
     query: AuditListQuery
     /** Where the page starts: a position from `parseDbKeysetCursor`, or null for the first page. */
     after: KeysetPosition | null
+    /**
+     * Offer the actors on a later page too (`AuditListPage.actors`), for a reader who lands mid-walk (a reload, a shared
+     * link, Back), whose screen has not read the first page. It costs a read of the team's whole trail, as a first page
+     * does: ask for it once, when the screen has no actors yet.
+     */
+    offerActors?: boolean
     limit: number
     /** The zone the reader's screen shows times in (an IANA name): the day filters' days are its days. */
     timeZone: string
@@ -208,7 +231,8 @@ export interface AuditListPage {
     groups: Array<Pick<AuditGroup, 'id' | 'owner'>>
     /**
      * The actors the filter offers, by id with the label the list shows: the org's people who acted, whom the reader's
-     * people source names. Only on a walk's first page (`after` null); an empty list hides the actor filter.
+     * people source names, then SSSB's writers who acted (`system:scheduler`, "The scheduler"). Only on a walk's first
+     * page (`after` null), or a later one the request asks them on (`offerActors`); an empty list hides the actor filter.
      */
     actors?: Array<{ id: string; label: string }>
 }
@@ -277,8 +301,9 @@ function plainIds(ids: readonly string[]): string[] {
  * One page of a team's audit trail, for the session's own org, after authorizing the read (`authorizeAuditList`).
  *
  * - **Filters.** A group is the verbs the list offers under it; an actor must be a person the reader's people source
- *   names who acted in the org (`auditActorActsIn`), on every page, so no pseudonym, machine or unnamed id is a
- *   filter; a day range is turned into instants in `request.timeZone` here, never in SQL.
+ *   names, or one of SSSB's writers the catalog names, who acted in the org (`auditActorActsIn`), on every page, so no
+ *   pseudonym, machine or unnamed id is a filter; a day range is turned into instants in `request.timeZone` here, never in SQL.
+ *   Failed sign-ins are listed only when the query asks for them (`failed`), in every group.
  * - **Search** resolves the term to lists of values first, then filters the log by them: the verbs whose label (in
  *   the reader's language) or name holds it, the offered people whose shown label holds it, SSSB's writers whose label
  *   holds it, and the subjects the app's `subjectSearch` finds. It never reads a row's `detail` or a hook's line, and
@@ -305,7 +330,8 @@ export async function loadAuditPage<Verb extends string = string>(
     const people = cachedPeople(peopleSourceFor(deps, user, parts.appPeople), scope.orgId)
     const context = hookContext(deps.db, scope, locale, people)
 
-    const filter: AuditRowFilter = {}
+    // Failed sign-ins only when the reader asks, in any group: the `sign-ins` group alone still leaves them out.
+    const filter: AuditRowFilter = query.failed === true ? { failedSignIns: true } : {}
     if (query.group !== undefined) {
         const group = groups.find((each) => each.id === query.group)
         if (group === undefined) throw new AuditListQueryError('group')
@@ -322,27 +348,29 @@ export async function loadAuditPage<Verb extends string = string>(
         filter.to = to
     }
 
-    // The actor filter takes a person the reader's source names, who acted in the org: the same answer on every page of
-    // a walk, whoever has acted since. An unnamed id, a `:` id and an id that never acted here are refused alike.
+    // The actor filter takes a person the reader's source names, or one of SSSB's writers the catalog names, who acted
+    // in the org: the same answer on every page of a walk, whoever has acted since. An unnamed id, any other `:` id and
+    // an id that never acted here are refused alike.
     if (query.actor !== undefined) {
         const actor = query.actor
+        const writer = auditSystemWriterName(actor)
         // Both asked, always, and refused alike: the answer never tells "the source names this id" from "this id acted
         // here". How long it takes may tell whether the id acted here (with no index on the actor, the read may scan the
         // team's whole trail for an id with none, safeinsights/sssb#507), which the reader may read anyway.
         const [names, acted] = await Promise.all([people([actor]), auditActorActsIn(deps.db, scope, actor)])
-        if (!names.names.has(actor) || !acted) throw new AuditListQueryError('actor')
+        const known = writer === null ? names.names.has(actor) : auditSystemWriters(translator).includes(writer)
+        if (!known || !acted) throw new AuditListQueryError('actor')
         filter.actorIds = [actor]
     }
 
-    // The people the filter offers, and search matches: the org's most recent actors, named by the reader's source. Read
-    // on a walk's first page, and on each page of a search, where a person who acts mid-walk may join them.
-    const needOffered = request.after === null || query.q !== undefined
+    // The actors the filter offers, and search matches: the org's most recent actors, people named by the reader's
+    // source and SSSB's writers the catalog names. Read on a walk's first page, and on each page of a search, where a
+    // person who acts mid-walk may join them.
+    const offering = request.after === null || request.offerActors === true
+    const needOffered = offering || query.q !== undefined
     const candidates = needOffered ? await listAuditActorIds(deps.db, scope) : []
-    const candidateNames = await people(candidates)
-    const offered = candidates.flatMap((id) => {
-        const view = resolveAuditActor({ orgId: candidateNames.orgId, actorUserId: id }, candidateNames)
-        return view.kind === 'person' && view.label !== null ? [{ id, label: view.label }] : []
-    })
+    const offered = auditActorOptions(candidates, await people(candidates), translator)
+    // Search matches people among those offered, and SSSB's writers by their labels (`resolveAuditSearch`).
     if (query.q !== undefined)
         filter.search = await resolveSearch(query.q, translator, locale, groups, offered, parts, context)
 
@@ -353,7 +381,7 @@ export async function loadAuditPage<Verb extends string = string>(
         items: toAuditListItems(page.rows, actors, extras),
         nextCursor: page.nextCursor,
         groups: groups.map(({ id, owner }) => ({ id, owner })),
-        ...(request.after === null ? { actors: offered } : {}),
+        ...(offering ? { actors: offered } : {}),
     }
 }
 

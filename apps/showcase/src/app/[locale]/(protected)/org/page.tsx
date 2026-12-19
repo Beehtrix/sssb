@@ -23,7 +23,7 @@ export default async function OrgPage({ params }: { params: Promise<{ locale: st
             {...await teamScreenProps(user)}
             simulated={isSimulated}
             locale={locale}
-            activityHref={canReadAuditList(user) ? `/${locale}/org/activity` : null}
+            activityHref={(await canReadAuditList(user)) ? `/${locale}/org/activity` : null}
         />
     )
 }

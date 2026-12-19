@@ -64,9 +64,9 @@ export interface PeopleDirectoryPerson {
 /**
  * The app's own rule for whom the directory records under a fixed org source, exported as `peopleDirectoryRecords`
  * from its server-only seam (`src/app-config/server.ts`), its abilities seam (`src/app-config/abilities.ts`), or both:
- * a person either admits is recorded (safeinsights/sssb#558). A fixed org source places everyone the identity provider
- * signs in in the home org, another product's people included on a shared instance, so the directory records nobody
- * there but those a rule admits: name them by `userId`, from the deployment's parameters or the app's own data read
+ * a person either admits is recorded (safeinsights/sssb#558), and so are their sign-ins on the audit trail
+ * (`sign-in.succeeded`). A fixed org source places everyone the identity provider signs in in the home org, another
+ * product's people included on a shared instance, so the directory records nobody there but those a rule admits: name them by `userId`, from the deployment's parameters or the app's own data read
  * through `ctx.db`, never by address. Only `true` records; anything else, a throw included, records nothing. Under the
  * provider's organizations no rule is asked: a person with standing in a bound team is recorded. The abilities module
  * is bundled for the browser too, so a rule there imports types only; the server-only module may import the

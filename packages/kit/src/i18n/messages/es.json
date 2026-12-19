@@ -843,7 +843,7 @@
             "someone": "Alguien",
             "erased": "Una persona borrada",
             "machine": "Una credencial de servicio ({id})",
-            "system": "La aplicación"
+            "system": "Sistema"
         },
         "systemActors": {
             "scheduler": "El programador de tareas",
@@ -895,6 +895,10 @@
                 "created": "creó un token de API personal",
                 "revoked": "revocó un token de API personal"
             },
+            "sign-in": {
+                "succeeded": "inició sesión",
+                "failed": "intentó usar un token de API personal que ya no funciona"
+            },
             "cli-login": {
                 "approved": "aprobó un inicio de sesión desde la línea de comandos"
             },
@@ -920,8 +924,15 @@
         "actor": {
             "machine": "Una credencial de servicio"
         },
+        "credential": {
+            "api-token": "con token de API",
+            "service-key": "con clave de servicio",
+            "inbound-email": "por correo electrónico",
+            "other": "con otra credencial"
+        },
         "groups": {
             "team": "Equipo",
+            "sign-ins": "Inicios de sesión",
             "jobs": "Trabajos y programaciones",
             "integrations": "Webhooks y correo entrante",
             "personal-data": "Borrado de datos"
@@ -942,12 +953,15 @@
         "open": "Abrir",
         "empty": "Todavía no hay actividad.",
         "emptyFiltered": "Nada coincide con estos filtros.",
-        "loadMore": "Mostrar más",
+        "previous": "Página anterior",
+        "next": "Página siguiente",
+        "pages": "Páginas de la actividad",
         "loading": "Cargando la actividad…",
         "failed": "No se pudo cargar la actividad. Cambia o quita los filtros y vuelve a intentarlo.",
-        "actorLabel": "Persona",
+        "actorLabel": "Quién",
         "shown": "{count, plural, one {# entrada} other {# entradas}} en pantalla",
         "searchTooShort": "Escribe al menos dos caracteres.",
-        "selectedGroup": "Tipo seleccionado"
+        "selectedGroup": "Tipo seleccionado",
+        "showFailed": "Mostrar los inicios de sesión fallidos"
     }
 }

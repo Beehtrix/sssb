@@ -1,9 +1,15 @@
 import { describe, expect, it } from 'vitest'
+import en from '../i18n/messages/en.json'
+import es from '../i18n/messages/es.json'
 import { FRAMEWORK_AUDIT_ACTIONS, PERSONAL_COPY_AUDIT_ACTIONS, auditActorsOf } from './audit'
+import { encodeKeysetCursor } from './keyset'
 import {
+    AUDIT_LIST_BACK_MAX,
+    type AuditListPosition,
     type AuditListRow,
     FRAMEWORK_AUDIT_GROUPS,
     auditActorWire,
+    auditCredentialLabelKey,
     auditGroupLabelKey,
     auditGroupsOf,
     auditHookRows,
@@ -11,7 +17,9 @@ import {
     auditRowExtra,
     auditVerbGroupProblems,
     filterAuditRowsInMemory,
+    nextAuditListPosition,
     parseAuditListQuery,
+    previousAuditListPosition,
     toAuditListItems,
 } from './audit-list'
 
@@ -19,6 +27,13 @@ import {
 // ../i18n/audit-list.test.ts's; its query in SQL is ../db/audit-list-proofs.ts's.
 
 const PSEUDONYM = 'erased:00000000-0000-4000-8000-000000000099'
+
+/** A cursor to the row at the `n`th second of a day, as a page's `nextCursor` names one. */
+const cursorAt = (n: number) =>
+    encodeKeysetCursor({
+        at: `2026-12-10T09:00:${String(n % 60).padStart(2, '0')}.000000Z`,
+        id: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`,
+    })
 
 describe('the groups', () => {
     it('put every framework verb in exactly one group, but a person’s own copy, which is never listed', () => {
@@ -36,6 +51,7 @@ describe('the groups', () => {
             'app:tickets',
             'app:people',
             'framework:team',
+            'framework:sign-ins',
             'framework:jobs',
             'framework:integrations',
             'framework:personal-data',
@@ -92,6 +108,7 @@ describe('the query a page holds in its URL', () => {
         expect(parsed).toEqual({
             kind: 'query',
             query: { group: 'team', actor: 'user_ada', from: '2026-12-01', to: '2026-12-06', q: 'Ada' },
+            position: {},
         })
         if (parsed.kind !== 'query') throw new Error('unreachable')
         expect(auditListQueryString(parsed.query)).toBe('group=team&actor=user_ada&from=2026-12-01&to=2026-12-06&q=Ada')
@@ -99,11 +116,98 @@ describe('the query a page holds in its URL', () => {
     })
 
     it('takes a page’s searchParams record, and reads an empty value as an absent one', () => {
-        expect(parseAuditListQuery({ group: '', q: '   ', from: '2026-12-01' })).toEqual({
+        expect(parseAuditListQuery({ group: '', q: '   ', from: '2026-12-01', cursor: '', back: '' })).toEqual({
             kind: 'query',
             query: { from: '2026-12-01' },
+            position: {},
         })
         expect(auditListQueryString({})).toBe('')
+    })
+
+    it('shows failed sign-ins only for failed=1, which it writes back after the filters and before the page', () => {
+        const c1 = cursorAt(1)
+        const parsed = parseAuditListQuery(new URLSearchParams(`group=sign-ins&failed=1&cursor=${c1}`))
+        expect(parsed).toEqual({
+            kind: 'query',
+            query: { group: 'sign-ins', failed: true },
+            position: { cursor: c1 },
+        })
+        if (parsed.kind !== 'query') throw new Error('unreachable')
+        expect(auditListQueryString(parsed.query, parsed.position)).toBe(`group=sign-ins&failed=1&cursor=${c1}`)
+        expect(parseAuditListQuery(new URLSearchParams(auditListQueryString(parsed.query, parsed.position)))).toEqual(
+            parsed,
+        )
+        // Absent, empty or false: not shown, and nothing written.
+        expect(parseAuditListQuery({ failed: '' })).toEqual({ kind: 'query', query: {}, position: {} })
+        expect(auditListQueryString({ failed: false })).toBe('')
+        for (const value of ['0', 'true', 'yes', '11'])
+            expect(parseAuditListQuery({ failed: value })).toEqual({ kind: 'invalid', field: 'failed' })
+        expect(parseAuditListQuery(new URLSearchParams('failed=1&failed=1'))).toEqual({
+            kind: 'invalid',
+            field: 'failed',
+        })
+    })
+
+    it('holds which page it shows: its cursor, and where the pages before it started', () => {
+        const [c1, c2, c3] = [1, 2, 3].map(cursorAt)
+        const parsed = parseAuditListQuery(new URLSearchParams(`group=team&cursor=${c3}&back=${c1}.${c2}`))
+        expect(parsed).toEqual({ kind: 'query', query: { group: 'team' }, position: { cursor: c3, back: [c1, c2] } })
+        if (parsed.kind !== 'query') throw new Error('unreachable')
+        expect(auditListQueryString(parsed.query, parsed.position)).toBe(`group=team&cursor=${c3}&back=${c1}.${c2}`)
+        // The filters alone, for the route and for new filters, which start from the first page.
+        expect(auditListQueryString(parsed.query)).toBe('group=team')
+        expect(parseAuditListQuery(new URLSearchParams(`cursor=${c1}`))).toMatchObject({ position: { cursor: c1 } })
+    })
+
+    it.each([
+        ['cursor', 'no cursor', 'cursor=not-a-cursor'],
+        ['cursor', 'two cursors', `cursor=${cursorAt(1)}&cursor=${cursorAt(2)}`],
+        ['back', 'earlier pages but no cursor', `back=${cursorAt(1)}`],
+        ['back', 'an earlier page that is no cursor', `cursor=${cursorAt(2)}&back=nope`],
+        ['back', 'an empty earlier page', `cursor=${cursorAt(2)}&back=${cursorAt(1)}..${cursorAt(1)}`],
+        [
+            'back',
+            `more than ${AUDIT_LIST_BACK_MAX} earlier pages`,
+            `cursor=${cursorAt(1)}&back=${Array.from({ length: AUDIT_LIST_BACK_MAX + 1 }, (_, i) => cursorAt(i + 2)).join('.')}`,
+        ],
+    ])('refuses a malformed position (%s: %s)', (field, _case, search) => {
+        expect(parseAuditListQuery(new URLSearchParams(search))).toEqual({ kind: 'invalid', field })
+    })
+
+    it('walks forward remembering each page, and back to the first, keeping the most recent pages', () => {
+        const [c1, c2, c3] = [1, 2, 3].map(cursorAt) as [string, string, string]
+        const second = nextAuditListPosition({}, c1)
+        expect(second).toEqual({ cursor: c1 })
+        const third = nextAuditListPosition(second, c2)
+        expect(third).toEqual({ cursor: c2, back: [c1] })
+        const fourth = nextAuditListPosition(third, c3)
+        expect(fourth).toEqual({ cursor: c3, back: [c1, c2] })
+        expect(previousAuditListPosition(fourth)).toEqual(third)
+        expect(previousAuditListPosition(third)).toEqual(second)
+        expect(previousAuditListPosition(second)).toEqual({})
+        expect(previousAuditListPosition({})).toEqual({})
+        // Past the bound the oldest are dropped: Previous from the oldest kept returns to the first page.
+        let far: AuditListPosition = {}
+        for (let index = 1; index <= AUDIT_LIST_BACK_MAX + 5; index++) far = nextAuditListPosition(far, cursorAt(index))
+        expect(far.back).toHaveLength(AUDIT_LIST_BACK_MAX)
+        expect(parseAuditListQuery(new URLSearchParams(auditListQueryString({}, far)))).toMatchObject({
+            kind: 'query',
+            position: far,
+        })
+        let steps = 0
+        while (far.cursor !== undefined) {
+            far = previousAuditListPosition(far)
+            steps += 1
+        }
+        expect(steps).toBe(AUDIT_LIST_BACK_MAX + 1)
+    })
+
+    it("takes one of SSSB's writers as an actor, by its system: id", () => {
+        expect(parseAuditListQuery(new URLSearchParams('actor=system%3Ascheduler'))).toEqual({
+            kind: 'query',
+            query: { actor: 'system:scheduler' },
+            position: {},
+        })
     })
 
     it.each([
@@ -111,7 +215,9 @@ describe('the query a page holds in its URL', () => {
         ['group', 'group=a/b'],
         ['group', 'group=team&group=jobs'],
         ['actor', `actor=${encodeURIComponent(PSEUDONYM)}`],
-        ['actor', 'actor=system%3Ascheduler'],
+        ['actor', 'actor=service-key%3Akey-9'],
+        ['actor', 'actor=system%3Aa%20writer'],
+        ['actor', 'actor=system%3A'],
         ['actor', `actor=${'x'.repeat(257)}`],
         ['from', 'from=2026-02-30'],
         ['from', 'from=1969-12-31'],
@@ -185,9 +291,36 @@ describe('what reaches a browser', () => {
             action: 'ticket.created',
             which: null,
             actor: { kind: 'person', label: null },
+            credentialKind: null,
             detail: 'to Bo',
         })
         expect(items[1]!.detail).toBeUndefined()
+    })
+
+    it('carries how each actor came, as recorded, and null where nothing was', () => {
+        const items = toAuditListItems(
+            [
+                row({ id: 'a', credentialKind: 'api-token' }),
+                row({ id: 'b', credentialKind: 'session' }),
+                row({ id: 'c', credentialKind: null }),
+                row({ id: 'd' }),
+            ],
+            null,
+        )
+        expect(items.map((item) => item.credentialKind)).toEqual(['api-token', 'session', null, null])
+    })
+
+    it("words a badge for every credential but a session's, never with the kind's own text", () => {
+        expect(auditCredentialLabelKey('api-token')).toBe('auditList.credential.api-token')
+        expect(auditCredentialLabelKey('service-key')).toBe('auditList.credential.service-key')
+        expect(auditCredentialLabelKey('inbound-email')).toBe('auditList.credential.inbound-email')
+        // An app's own kind, or anything a row was written with, is "another credential".
+        expect(auditCredentialLabelKey('fixture-badge')).toBe('auditList.credential.other')
+        expect(auditCredentialLabelKey('constructor')).toBe('auditList.credential.other')
+        for (const none of ['session', null, undefined]) expect(auditCredentialLabelKey(none)).toBeNull()
+        for (const locale of [en, es])
+            for (const key of ['api-token', 'service-key', 'inbound-email', 'other'])
+                expect(typeof (locale.auditList.credential as Record<string, unknown>)[key], key).toBe('string')
     })
 
     it('never repeats an erasure token through which thing a framework verb acted on', () => {
@@ -226,7 +359,10 @@ describe('what a detail hook sees and gives', () => {
             subjectType: 'Ticket',
             subjectId: 'ticket-1',
             detail: { assignee: 'user_bo' },
+            credentialKind: null,
         })
+        // How the actor came, which is no one's identifier, reaches the hook as it was recorded.
+        expect(auditHookRows([row({ credentialKind: 'api-token' })])[0]!.credentialKind).toBe('api-token')
     })
 
     it('keeps a string detail, cut to 120 code points, and a path on this origin, and drops the rest', () => {
@@ -314,5 +450,22 @@ describe('filterAuditRowsInMemory', () => {
         expect(ids({ search: { subjects: [{ type: 'Job', id: 't-2' }] } })).toEqual([])
         expect(ids({ search: {} })).toEqual([])
         expect(ids({ verbs: ['personal-data.export-downloaded'] })).toEqual([])
+    })
+
+    it('leaves failed sign-ins out unless the filter asks, whatever its verbs or search name', () => {
+        const signIns = [
+            row({ id: 'in', at: '2026-12-04T10:00:00Z', action: 'sign-in.succeeded' }),
+            row({ id: 'refused', at: '2026-12-05T10:00:00Z', action: 'sign-in.failed' }),
+        ]
+        const listed = (filter: Parameters<typeof filterAuditRowsInMemory>[2]) =>
+            filterAuditRowsInMemory(signIns, { orgId: 'org-a' }, filter).map((r) => r.id)
+        const group = [...FRAMEWORK_AUDIT_GROUPS['sign-ins']]
+        expect(listed({})).toEqual(['in'])
+        expect(listed({ verbs: group })).toEqual(['in'])
+        expect(listed({ verbs: ['sign-in.failed'] })).toEqual([])
+        expect(listed({ search: { verbs: ['sign-in.failed'] } })).toEqual([])
+        expect(listed({ failedSignIns: false })).toEqual(['in'])
+        expect(listed({ failedSignIns: true })).toEqual(['refused', 'in'])
+        expect(listed({ failedSignIns: true, verbs: ['sign-in.failed'] })).toEqual(['refused'])
     })
 })

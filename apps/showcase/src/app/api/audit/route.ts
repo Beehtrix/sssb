@@ -14,7 +14,7 @@ import { deskAuditDetails, deskSubjectSearch } from '@/domain/audit-hooks'
 import { withPortErrors } from '../respond'
 
 /**
- * GET /api/audit?group=&actor=&from=&to=&q=&tz=&cursor=&limit= — one page of the team's audit trail
+ * GET /api/audit?group=&actor=&from=&to=&q=&failed=&tz=&cursor=&limit=&actors= — one page of the team's audit trail
  * (safeinsights/sssb#473), for the team's activity page (`/org/activity`).
  *
  * Every parameter is untrusted. The filters are parsed for shape here (`parseAuditListQuery`) and judged by
@@ -25,7 +25,7 @@ import { withPortErrors } from '../respond'
 export async function GET(request: Request): Promise<Response> {
     return withPortErrors(request, async () => {
         const user = await auth.requireUser()
-        authorize(user, user.orgSlug, 'read', auditListSubjectFor(user))
+        authorize(user, user.orgSlug, 'read', await auditListSubjectFor(user))
         const params = new URL(request.url).searchParams
         const cursor = parseDbKeysetCursor(params.get('cursor'))
         if (cursor.kind === 'invalid') return Response.json({ error: 'invalid-cursor' }, { status: 400 })
@@ -40,6 +40,8 @@ export async function GET(request: Request): Promise<Response> {
                 {
                     query: parsed.query,
                     after: cursor.position ?? null,
+                    // A screen that lands on a later page asks once for the actors its filter offers.
+                    offerActors: params.get('actors') === '1',
                     limit: clampKeysetLimit(params.get('limit'), AUDIT_LIST_PAGE_SIZE),
                     timeZone: params.get('tz') || 'UTC',
                     translator,

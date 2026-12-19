@@ -22,7 +22,8 @@ import type { RlsProofSuite } from './rls-proofs'
  * the keyset proofs attack the pager: two orgs in one tenant and one in the other, a cursor minted in another org and
  * one crafted to name another tenant's row, and a batch of rows sharing one microsecond-precise instant. They also pin
  * what the list adds: each filter held on every page of a walk, a search's lists joined by OR, a filter that resolved
- * to nothing admitting nothing, and a person's own copy of their data never listed, whatever the filter asks.
+ * to nothing admitting nothing, a person's own copy of their data never listed, whatever the filter asks, and a failed
+ * sign-in listed only when the filter asks for them (`failedSignIns`).
  */
 export const auditListProofs: RlsProofSuite = async (context) => {
     const { db, dbPort, expect, alphaTenantId, demoTenantId } = context
@@ -60,8 +61,20 @@ export const auditListProofs: RlsProofSuite = async (context) => {
             ...Array.from({ length: 7 }, (_, index) =>
                 row(alphaOrg, alphaTenantId, batchAt, 'person-a', 'membership.invited', `member-${index}`),
             ),
-            row(alphaOrg, alphaTenantId, laterAt, 'person-b', 'job.submitted', 'job-1'),
+            // Submitted with a personal API token: the row says how its actor came.
+            {
+                ...row(alphaOrg, alphaTenantId, laterAt, 'person-b', 'job.submitted', 'job-1'),
+                credential_kind: 'api-token',
+                credential_id: `token-${stamp}`,
+            },
             row(alphaOrg, alphaTenantId, laterAt, 'person-b', 'job.submitted', 'job-2'),
+            // A refused personal API token: recorded in the org, listed only when the filter asks for failed sign-ins.
+            {
+                ...row(alphaOrg, alphaTenantId, laterAt, 'person-b', 'sign-in.failed', `token-${stamp}`),
+                subject_type: 'PersonalToken',
+                credential_kind: 'api-token',
+                credential_id: `token-${stamp}`,
+            },
             row(alphaOrg, alphaTenantId, latestAt, erased, 'membership.invited', 'member-erased'),
             row(alphaOrg, alphaTenantId, latestAt, 'system:scheduler', 'schedule.fired', 'schedule-1'),
             // A person's own copy of their data: recorded in the org, never listed.
@@ -116,15 +129,19 @@ export const auditListProofs: RlsProofSuite = async (context) => {
             .join(',')
 
     // (a) the whole trail, at a page size that cuts through the batch: every listed row once, newest first, only the
-    // org's own, and never the person's copy of their data.
+    // org's own, never the person's copy of their data, and no failed sign-in the filter did not ask for.
     const all = await walk(alpha, {}, 2)
     expect(all.length).toBe(11)
     expect(new Set(all.map((r) => r.id)).size).toBe(11)
     expect(all.every((r) => r.orgId === alphaOrg)).toBe(true)
     expect(all.some((r) => r.action === 'personal-data.export-downloaded')).toBe(false)
+    expect(all.some((r) => r.action === 'sign-in.failed')).toBe(false)
     expect(all.map((r) => r.at).join() === [...all.map((r) => r.at)].sort().reverse().join()).toBe(true)
     // The instant keeps its microseconds, as Postgres renders it, on every driver.
     expect(all.filter((r) => r.at === '2021-05-06T07:08:09.123456Z').length).toBe(7)
+    // Each row carries how its actor came (`credential_kind`), and null where its writer recorded none.
+    expect(all.find((r) => r.subjectId === 'job-1')?.credentialKind).toBe('api-token')
+    expect(all.filter((r) => r.subjectId !== 'job-1').every((r) => r.credentialKind === null)).toBe(true)
 
     // (b) each filter holds on every page of a walk.
     const byActor = await walk(alpha, { actorIds: ['person-a'] }, 3)
@@ -136,6 +153,27 @@ export const auditListProofs: RlsProofSuite = async (context) => {
     expect(subjects(await walk(alpha, { from: laterAt, to: latestAt }, 2))).toBe('job-1,job-2')
     expect((await walk(alpha, { to: batchAt }, 5)).length).toBe(0)
     expect((await walk(alpha, { from: latestAt }, 5)).length).toBe(2)
+    // Failed sign-ins: listed only with `failedSignIns`, on every page and beside every other filter; never otherwise,
+    // not even when a verb or a search names them.
+    const withFailed = await walk(alpha, { failedSignIns: true }, 2)
+    expect(withFailed.length).toBe(12)
+    expect(
+        withFailed
+            .filter((r) => r.action === 'sign-in.failed')
+            .map((r) => r.subjectId)
+            .join(),
+    ).toBe(`token-${stamp}`)
+    expect(subjects(await walk(alpha, { failedSignIns: true, verbs: ['sign-in.failed'] }, 1))).toBe(`token-${stamp}`)
+    expect((await walk(alpha, { verbs: ['sign-in.failed'] }, 1)).length).toBe(0)
+    expect(subjects(await walk(alpha, { failedSignIns: true, actorIds: ['person-b'] }, 1))).toBe(
+        `job-1,job-2,token-${stamp}`,
+    )
+    expect((await walk(alpha, { search: { verbs: ['sign-in.failed'] } }, 1)).length).toBe(0)
+    expect(subjects(await walk(alpha, { failedSignIns: true, search: { verbs: ['sign-in.failed'] } }, 1))).toBe(
+        `token-${stamp}`,
+    )
+    // ...and never another org's: the filter widens the verbs, not the scope.
+    expect((await walk(alphaOther, { failedSignIns: true }, 5)).every((r) => r.orgId === alphaOtherOrg)).toBe(true)
     // Asking for the person's copy by name still lists nothing.
     expect((await walk(alpha, { verbs: ['personal-data.export-downloaded'] }, 5)).length).toBe(0)
     expect((await walk(alpha, { actorIds: ['person-c'] }, 5)).length).toBe(0)
@@ -208,18 +246,20 @@ export const auditListProofs: RlsProofSuite = async (context) => {
     expect((await unpolicedSees(crossed, 'person-d')).join()).toBe('false,false,false')
     expect((await unpolicedSees(crossedBack, 'person-a')).join()).toBe('false,false,false')
 
-    // (e) the actor candidates: the org's people, most recently active first, never a `:` id (the erased person's
-    // pseudonym, a system writer), never someone whose only rows are their own copy, never another org's.
-    expect((await listAuditActorIds(dbPort, alpha)).join()).toBe('person-b,person-a')
-    expect((await listAuditActorIds(dbPort, alpha, 1)).join()).toBe('person-b')
+    // (e) the actor candidates: the org's people and SSSB's writers, most recently active first (the id breaking a
+    // tie), never another `:` id (the erased person's pseudonym), never someone whose only rows are their own copy,
+    // never another org's.
+    expect((await listAuditActorIds(dbPort, alpha)).join()).toBe('system:scheduler,person-b,person-a')
+    expect((await listAuditActorIds(dbPort, alpha, 1)).join()).toBe('system:scheduler')
     expect((await listAuditActorIds(dbPort, alphaOther)).join()).toBe('person-x')
 
     // (f) whether one actor acted in the org, as the actor filter asks on every page: only in the scope's own org, never
-    // for a `:` id, never for someone whose only rows are their own copy, never across the tenant.
+    // for a `:` id but a writer's, never for someone whose only rows are their own copy, never across the tenant.
     expect(await auditActorActsIn(dbPort, alpha, 'person-a')).toBe(true)
     expect(await auditActorActsIn(dbPort, alpha, 'person-x')).toBe(false)
     expect(await auditActorActsIn(dbPort, alpha, 'person-c')).toBe(false)
     expect(await auditActorActsIn(dbPort, alpha, erased)).toBe(false)
-    expect(await auditActorActsIn(dbPort, alpha, 'system:scheduler')).toBe(false)
+    expect(await auditActorActsIn(dbPort, alpha, 'system:scheduler')).toBe(true)
+    expect(await auditActorActsIn(dbPort, alphaOther, 'system:scheduler')).toBe(false)
     expect(await auditActorActsIn(dbPort, crossed, 'person-d')).toBe(false)
 }

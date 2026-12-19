@@ -63,6 +63,16 @@ export const FRAMEWORK_AUDIT_ACTIONS = [
     // `PersonalToken`, no id (the token does not exist until the CLI trades the code); detail `owner`. The trade itself
     // is the `personal-token.created` row it writes, whose detail says `via: 'cli-login'`.
     'cli-login.approved',
+    // A person's browser session, first seen acting in a team (safeinsights/sssb#959, ../adapters/sign-in-audit.ts):
+    // once per session per team, by the person, with the subject `User` and their id; detail `session`, the first 16
+    // hex digits of the SHA-256 of the identity provider's session id (never the id itself), and `startedAt`, when the
+    // session began, where the provider says.
+    'sign-in.succeeded',
+    // A personal API token that matches its row was refused (safeinsights/sssb#108, ../server-lib/failed-sign-ins.ts):
+    // by the token's owner, with the token as its credential, the subject `PersonalToken` and its id; detail `reason`
+    // (`revoked`, `expired`, or `standing`: its owner is no longer a member of its team). At most one per token in 15
+    // minutes. A token that matches no row names no team, and writes nothing. The list hides these unless asked.
+    'sign-in.failed',
     // A personal-data erasure's life (safeinsights/sssb#101, `@sssb/kit/server-lib/personal-data`), each with the
     // subject `PersonalDataRequest` and the request's id.
     'personal-data.erasure-requested',
@@ -137,6 +147,7 @@ const WHICH_KEY: Partial<Record<FrameworkAuditAction, string>> = {
     'org.time-zone-set': 'timeZone',
     'audit.purged': 'deleted',
     'personal-token.revoked': 'reason',
+    'sign-in.failed': 'reason',
     'personal-data.erasure-paused': 'reason',
     'personal-data.erasure-stuck': 'code',
     'personal-data.export-cancelled': 'reason',

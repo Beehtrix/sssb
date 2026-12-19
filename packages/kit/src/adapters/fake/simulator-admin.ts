@@ -9,6 +9,7 @@ import { dataDir } from './data-dir'
 import { closeFakeDb } from './db'
 import { assertSnapshotEngine } from './pglite-dialect'
 import { forgetSightings } from '../people-directory'
+import { forgetSignIns } from '../sign-in-audit'
 import { ERASURE_LOG_KEY_FILE } from './erasure-log-key'
 import { forgetDemoWorldUsage, WORLD_DIRS } from './world-budget'
 
@@ -183,8 +184,10 @@ export async function resetWorld(): Promise<void> {
 async function resetUnlocked(): Promise<void> {
     await closeFakeDb()
     wipeLiveDirsPreservingDevSecret()
-    // The directory's rows went with the world: what this process remembers writing must be written again.
+    // The directory's and the sign-ins' rows went with the world: what this process remembers writing must be written
+    // again.
     forgetSightings()
+    forgetSignIns()
 }
 
 /**
@@ -301,8 +304,10 @@ export async function restoreSnapshot(name: string): Promise<void> {
 
         await closeFakeDb()
         wipeLiveDirsPreservingDevSecret({ restoring: true })
-        // The restored world holds the directory as it was: what this process remembers writing may not be there.
+        // The restored world holds the directory and the trail as they were: what this process remembers writing may not
+        // be there.
         forgetSightings()
+        forgetSignIns()
         for (const dir of LIVE_DIRS) {
             const dirSrc = path.join(/*turbopackIgnore: true*/ src, dir)
             if (existsSync(/*turbopackIgnore: true*/ dirSrc)) {

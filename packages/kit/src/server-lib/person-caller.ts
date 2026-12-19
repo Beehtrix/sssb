@@ -61,6 +61,11 @@ import { personalTokens } from './personal-tokens'
  * SSSB's own personal API tokens plug in here as a verifier of their own, `personalTokens`
  * (`@sssb/kit/server-lib/personal-tokens`, safeinsights/sssb#108): `requirePersonCaller(request, personalTokens)`. An
  * app with a token of its own passes its own verifier, as before.
+ *
+ * A refusal is the same 401 whatever the reason. SSSB's verifier also records a token it refuses against its own row
+ * (revoked, expired, or, from `standingLost`, its owner no longer a member of its team) on that team's audit trail as
+ * `sign-in.failed`, at most once per token in 15 minutes, holding the refusal at most a second for it
+ * (./failed-sign-ins.ts). An app's verifier records nothing of the kind.
  */
 
 /** What a verifier proves of a token: whose it is, and the org and tenant the token is bound to. */

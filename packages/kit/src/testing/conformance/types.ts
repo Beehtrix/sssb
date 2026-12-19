@@ -7,6 +7,11 @@ export interface CheckContext {
     appDir: string
     /** What the checks hand the app's hooks as `context.app`, when the app passes it (`ConformanceOptions.appContext`). */
     appContext?: { readonly value: unknown }
+    /**
+     * What the `audit-seam` check judges as the server-only seam's `auditListSubject` when that seam does not load, when
+     * the app passes it (`ConformanceOptions.auditListSubject`).
+     */
+    auditListSubject?: { readonly value: unknown }
     /** The app's theme functions and its own variants, when it passes them (`ConformanceOptions.themeFunctions`). */
     theme?: { readonly functions?: MantineThemeOverride; readonly variants?: readonly string[] }
     /** The modules the `org-id-sources` check passes, each with its reason (`ConformanceOptions.orgIdSources`). */
