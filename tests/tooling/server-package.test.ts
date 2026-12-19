@@ -236,6 +236,42 @@ describe('materialize', () => {
         expect(report(path.join(scratch, 'out/apps/web'))).toEqual(before)
     })
 
+    it('keeps an app entry, a workspace package and a link into a package from changing what others resolve', () => {
+        const scratch = realpathSync(makeTestTmpDir('sssb-server-package-'))
+        const root = path.join(scratch, 'standalone')
+        const app = path.join(root, 'apps/web')
+        // The app has a real `s` of its own, and `m@2`, nested under it since the top holds `m@1`, declares `s@2`.
+        write(path.join(app, 'node_modules/s/package.json'), '{"name":"s","main":"index.js"}')
+        write(path.join(app, 'node_modules/s/index.js'), "module.exports = { id: 's-app' }\n")
+        storePackage(root, 's', '2.0.0', "module.exports = { id: 's2' }\n")
+        storePackage(root, 'm', '1.0.0', "module.exports = { id: 'm1' }\n")
+        storePackage(root, 'm', '2.0.0', "module.exports = { id: 'm2', s: require('s').id }\n", { s: '2.0.0' })
+        link(path.join(root, 'node_modules/m'), path.join(root, 'node_modules/.pnpm/m@1.0.0/node_modules/m'))
+        link(path.join(app, 'node_modules/m'), path.join(root, 'node_modules/.pnpm/m@2.0.0/node_modules/m'))
+        // A workspace package uses `y`, which only the top holds for it, while the app has `y@2`.
+        storePackage(root, 'y', '1.0.0', "module.exports = { id: 'y1' }\n")
+        storePackage(root, 'y', '2.0.0', "module.exports = { id: 'y2' }\n")
+        link(path.join(root, 'node_modules/y'), path.join(root, 'node_modules/.pnpm/y@1.0.0/node_modules/y'))
+        link(path.join(app, 'node_modules/y'), path.join(root, 'node_modules/.pnpm/y@2.0.0/node_modules/y'))
+        write(path.join(root, 'packages/foo/package.json'), '{"name":"@acme/foo","main":"index.js"}')
+        write(path.join(root, 'packages/foo/index.js'), "module.exports = { y: require('y').id }\n")
+        link(path.join(app, 'node_modules/@acme/foo'), path.join(root, 'packages/foo'))
+        // A link into a package's subdirectory, which resolves that package's own node_modules.
+        write(path.join(root, 'node_modules/w/package.json'), '{"name":"w"}')
+        write(path.join(root, 'node_modules/w/sub/index.js'), "module.exports = { k: require('k').id }\n")
+        write(path.join(root, 'node_modules/w/node_modules/k/package.json'), '{"name":"k","main":"index.js"}')
+        write(path.join(root, 'node_modules/w/node_modules/k/index.js'), "module.exports = { id: 'k-inner' }\n")
+        link(path.join(app, 'node_modules/sub'), path.join(root, 'node_modules/w/sub'))
+        write(
+            path.join(app, 'report.js'),
+            "console.log(JSON.stringify({ ms: require('m').s, fooY: require('@acme/foo').y, subK: require('sub').k, s: require('s').id }))\n",
+        )
+        const before = report(app)
+        expect(before).toEqual({ ms: 's2', fooY: 'y1', subK: 'k-inner', s: 's-app' })
+        materialize(root, path.join(scratch, 'out'))
+        expect(report(path.join(scratch, 'out/apps/web'))).toEqual(before)
+    })
+
     it("finds the app's own server.js before any other the build holds", () => {
         const scratch = realpathSync(makeTestTmpDir('sssb-server-package-'))
         write(path.join(scratch, 'aaa/server.js'), '')

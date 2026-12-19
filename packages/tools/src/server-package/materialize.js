@@ -11,14 +11,17 @@
 // MODULE_NOT_FOUND from `next/dist/shared/lib/constants.js`), and every package reached by two links is copied twice
 // (85 MB became 222 MB, against Lambda's 250 MB limit).
 //
-// WHAT THIS DOES INSTEAD. Every package directory is placed where Node's walk up the directories will find it, and
-// only there: the original tree's own links and real entries, and each package's dependencies (its pnpm siblings, and
-// anything in its own node_modules), are placed where the walk up would otherwise find nothing, or another package by
-// that name: at the top-level node_modules while that name is free there, else beside the package that needs it. So a
-// package used by many is copied once, at the top, and a second version is nested under whatever needs it, as npm's
-// hoisted layout does. Places are decided from the shallowest directory down, so a package placed
-// later never hides one an earlier, deeper decision relied on. pnpm's hoisting directory (`node_modules/.pnpm/node_modules`),
-// which serves dependencies a package uses without declaring them, is placed at the top, after the tree's own entries.
+// WHAT THIS DOES INSTEAD. Each package directory is copied to a place, and with it come its needs: every package it
+// could resolve from where it was, short of the tree's top levels (its pnpm siblings, what its own node_modules held,
+// an enclosing package's or app's entries), nearest first. A need the walk up from the copy already resolves to the
+// same package is met; one the walk resolves to nothing is placed at the top-level node_modules, where every later user
+// finds it too; one the walk resolves to another package is placed beside the copy, ahead of it. So a package used by
+// many is copied once, at the top, and a second version is nested under whatever needs it, as npm's hoisted layout
+// does. The tree's top levels, its own top-level entries and then pnpm's hoisting directory
+// (`node_modules/.pnpm/node_modules`, which serves dependencies a package uses without declaring them), go to the top
+// first. Two costs: a name a package resolved to nothing may now find a package placed at the top for another (an
+// optional `require` that found nothing finds it); and where the hoisting directory and the top-level entries hold
+// different versions of a name, a package that used it undeclared gets the top-level one.
 //
 // A link that points outside the standalone tree is refused: the server would have read it from the build machine,
 // and it is not in the bundle. A link that points nowhere is dropped, as Node would find nothing there either.
@@ -165,27 +168,34 @@ export function materialize(source, dest) {
         }
     }
 
+    /** The tree's own top levels, which the copy's top-level node_modules stands for. */
+    const topLevels = [path.join(root, 'node_modules'), path.join(root, 'node_modules', '.pnpm', 'node_modules')]
     /**
-     * The node_modules directory a package's directory is an entry of (a scope's member: the one above the scope).
+     * Every package a package's directory could resolve from where it was, below the tree's top levels: for each name,
+     * the nearest entry of the node_modules directories on its walk up (its own, its pnpm siblings', an enclosing
+     * package's or app's). Placed with these as its needs, a package resolves the same names to the same packages
+     * wherever it is put.
      * @param {string} target
+     * @returns {[string, string][]}
      */
-    const storeOf = (target) => {
-        const parent = path.dirname(target)
-        return path.basename(parent) === 'node_modules' ? parent : path.dirname(parent)
-    }
-    const virtualStore = path.join(root, 'node_modules', '.pnpm')
-    /**
-     * Whether a package may move to the top: what it resolves from where it was is all in the copy's top, or among the
-     * needs placed for it. True of a package in pnpm's store (`.pnpm/<id>/node_modules/<name>`: its siblings are its
-     * needs, and above them lie only pnpm's hoisting directory and the tree's top) and of an entry of the tree's top
-     * node_modules. Not of one inside another package's node_modules, or an app's, which also resolves what lies
-     * between it and the top: it stays beside the package or app that holds it, under the same directories.
-     * @param {string} target
-     */
-    const movable = (target) => {
-        const store = storeOf(target)
-        if (store === path.join(root, 'node_modules')) return true
-        return path.basename(store) === 'node_modules' && path.dirname(path.dirname(store)) === virtualStore
+    const contextOf = (target) => {
+        /** @type {[string, string][]} */
+        const found = []
+        // A name is what the nearest entry holds, the package itself included: a farther one is never reached.
+        const seen = new Set()
+        for (let dir = target; dir !== root && dir !== path.dirname(dir); dir = path.dirname(dir)) {
+            if (path.basename(dir) === 'node_modules') continue
+            const modules = path.join(dir, 'node_modules')
+            if (topLevels.includes(modules) || !existsSync(modules)) continue
+            for (const [name, entry] of packagesIn(modules)) {
+                if (seen.has(name)) continue
+                const real = realOf(entry)
+                if (!real) continue
+                seen.add(name)
+                if (real !== target && statSync(real).isDirectory()) found.push([name, real])
+            }
+        }
+        return found
     }
 
     copyDir(root, dest, [])
@@ -208,12 +218,12 @@ export function materialize(source, dest) {
             const key = `${owner}\0${name}`
             if (decided.has(key)) continue
             decided.add(key)
-            if (resolve(owner, name) === target) continue
-            // At the top, where every user of it finds it, while no other package holds that name there and the
-            // package resolves nothing the top does not hold for it; else beside its user. A top placement changes no
-            // earlier decision: the name was placed nowhere, so whoever looked for it before found nothing.
-            const top = path.join(dest, 'node_modules', name)
-            const slot = !placements.has(top) && movable(target) ? top : path.join(owner, 'node_modules', name)
+            // At the top, where every later user of it finds it too, when the walk up from `owner` finds nothing by
+            // that name (so nothing between them hides it); else beside its user, ahead of what the walk found. A top
+            // placement changes no earlier decision: the name was placed nowhere, so whoever looked for it found nothing.
+            const found = resolve(owner, name)
+            if (found === target) continue
+            const slot = path.join(found === undefined ? dest : owner, 'node_modules', name)
             if (depthOf(slot) > MAX_DEPTH) {
                 throw new MaterializeError(
                     `${name} would be nested deeper than ${MAX_DEPTH} directories under ${path.relative(dest, owner)}: ` +
@@ -221,17 +231,9 @@ export function materialize(source, dest) {
                 )
             }
             placements.set(slot, target)
-            // A package's pnpm siblings are its dependencies; what its own node_modules holds comes first (copyDir).
+            // What its own node_modules holds comes first (copyDir), then what lay above it (contextOf).
             copyDir(target, slot, [target])
-            const store = storeOf(target)
-            if (path.basename(store) === 'node_modules' && store !== path.join(root, 'node_modules')) {
-                for (const [sibling, entry] of packagesIn(store)) {
-                    const real = realOf(entry)
-                    if (real && real !== target && statSync(real).isDirectory()) {
-                        want({ owner: slot, name: sibling, target: real })
-                    }
-                }
-            }
+            for (const [needed, real] of contextOf(target)) want({ owner: slot, name: needed, target: real })
         }
     }
     return { files, packages: placements.size }
