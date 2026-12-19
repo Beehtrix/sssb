@@ -463,9 +463,11 @@ describe('sssb package-server and sssb check-server', () => {
         // The fixture itself must see a wide bind: the same server, listening on 0.0.0.0 as the function's does.
         const wide = appWithBuild(LOOPBACK_SERVER.replace('process.env.HOSTNAME', "'0.0.0.0'"))
         expect(sssb(wide, 'package-server').status).toBe(0)
-        const refused = sssb(wide, 'check-server', '--timeout', '20')
+        const refused = sssb(wide, 'check-server', '--timeout', '5')
         expect(refused.status).toBe(1)
-        expect(refused.stderr).toContain('GET /api/health answered 500')
+        // Asked where its port was proved free: on a machine whose `localhost` is `::1` first, an IPv4 wildcard is not
+        // there, and nothing answers; on one whose `localhost` is `127.0.0.1`, the server answers its 500.
+        expect(refused.stderr).toMatch(/GET \/api\/health answered 500|nothing answered GET \/api\/health/)
     })
 
     it('fails a bundle whose run.sh Lambda could not run, and passes --env to the server', () => {
@@ -873,6 +875,26 @@ describe('sssb package-server and the links in public/ and .next/static', () => 
         expect(looped.status).toBe(1)
         expect(looped.stderr).toContain('public/assets/loop links back to a directory that holds it')
 
+        expect(readFileSync(zip).equals(before)).toBe(true)
+    })
+
+    it('refuses a public that is not a directory, or a link to a file, before the output is touched', () => {
+        const app = appWithBuild(HEALTHY_SERVER)
+        expect(sssb(app, 'package-server').status).toBe(0)
+        const zip = path.join(app, '.next', 'sssb-server', 'server.zip')
+        const before = readFileSync(zip)
+        const publicDir = path.join(app, 'public')
+        renameSync(publicDir, path.join(app, 'public-moved'))
+        write(publicDir, 'not a directory')
+        const file = sssb(app, 'package-server')
+        expect(file.status).toBe(1)
+        expect(file.stderr).toContain('public is not a directory')
+        expect(file.stderr).not.toContain('EISDIR')
+        rmSync(publicDir)
+        link(publicDir, path.join(app, 'public-moved', 'assets', 'logo.txt'))
+        const linked = sssb(app, 'package-server')
+        expect(linked.status).toBe(1)
+        expect(linked.stderr).toContain('public is not a directory')
         expect(readFileSync(zip).equals(before)).toBe(true)
     })
 })
