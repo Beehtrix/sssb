@@ -46,8 +46,9 @@ const KIT_FETCH_ATTEMPT_TIMEOUT_MS = 32_000
 /**
  * How many times in a row a read is asked again after a network failure, an attempt that got no answer at all (not one
  * the cut ended): a blip mends in that, and the server behind a waking database answers rather than drops the
- * connection, so a third in a row is thrown, after about 3 seconds of back-off rather than the 70 of the cap. While
- * the browser says it is offline (`navigator.onLine`), none is asked again.
+ * connection, so a third in a row is thrown, after two of the back-off's waits (1 and 2 seconds on a read that met
+ * nothing else first) rather than at the cap. While the browser says it is offline (`navigator.onLine`), none is asked
+ * again.
  */
 const NETWORK_RETRIES = 2
 /** Too little of the cap to start another attempt with: the last outcome is answered instead. */
@@ -353,8 +354,8 @@ export async function kitFetch(
             attempt++
         }
     } finally {
-        // Ended with another outcome (an abort during the wait, say): the response it held is let go, with its hold on
-        // the caller's signal.
+        // Ended with another outcome (an abort during the wait, a wait that failed): the response it held is let go, and
+        // its listener on the caller's signal too, where an abort has not already taken it off.
         if (last?.response !== undefined && last.response !== answered) {
             last.release()
             await last.response.body?.cancel().catch(() => undefined)

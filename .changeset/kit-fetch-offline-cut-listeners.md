@@ -10,7 +10,8 @@
 
 **What changed.** A read whose connection fails was ridden out like a waking database, so one made offline threw only
 after about a minute, with the waking notice up. Now a read with no answer at all is asked again twice in a row at
-most, after 1 and 2 seconds, and not at all while the browser says it is offline. A read cut at its attempt timeout
+most, after the back-off's 1 and 2 seconds when nothing was retried first, and not at all while the browser says it is
+offline. A read cut at its attempt timeout
 (32 seconds, past what a server function runs by default) was sent again with the same timeout. Under a raised
 `params.server.timeoutSeconds`, a read the server would have answered was cut and repeated until the 70-second cap,
 doing the server's work again each time. Each attempt after a cut may now run twice as long, within the cap. The

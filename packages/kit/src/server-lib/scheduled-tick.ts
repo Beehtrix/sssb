@@ -183,6 +183,7 @@ const COLD_WAKE_MS = 1_000
  * seconds measured) fits in. A longer limit moves the last start later with the windows, but a database that has not
  * answered in 30 seconds is not resuming: waiting on to 168 seconds under a 180-second limit would spend the whole
  * invocation on a silent database. Past this the tick answers 503, nothing having run, and the scheduler tries again.
+ * A deployment that raised its transport's resume wait past it moves it later (`wakeGiveUpMs`).
  */
 export const WAKE_GIVE_UP_CEILING_MS = 30_000
 
