@@ -761,3 +761,25 @@ describe('team management (safeinsights/sssb#123)', () => {
         expect((await fakeAuth.getMember('annex', 'fixture-crew'))?.role).toBe('member')
     })
 })
+
+describe('the session a sign-in starts (safeinsights/sssb#959)', () => {
+    test('names one session, kept across a team switch and a step-up, and a new one at the next sign-in', async () => {
+        const { fakeAuth, fakeIdentitySource, markSessionSecondFactorPassed } = await import('./auth')
+        // The world's own control, which asks no second factor whatever an earlier test enrolled.
+        const { signInAsWorldControl } = await import('./world-sign-in')
+        await signInAsWorldControl('fixture-lead')
+        const first = (await fakeAuth.getCurrentUser())?.session
+        expect(first?.id).toMatch(/^sess_sim_[0-9a-f]{24}$/)
+        expect(Number.isNaN(Date.parse(first?.startedAt ?? ''))).toBe(false)
+        expect((await fakeIdentitySource.current())?.session).toEqual(first)
+        await fakeAuth.setActiveOrg('annex')
+        expect((await fakeAuth.getCurrentUser())?.orgSlug).toBe('annex')
+        expect((await fakeAuth.getCurrentUser())?.session).toEqual(first)
+        expect(await markSessionSecondFactorPassed('fixture-lead')).toBe(true)
+        expect((await fakeAuth.getCurrentUser())?.session).toEqual(first)
+        await signInAsWorldControl('fixture-lead')
+        const second = (await fakeAuth.getCurrentUser())?.session
+        expect(second?.id).toMatch(/^sess_sim_/)
+        expect(second?.id).not.toBe(first?.id)
+    })
+})

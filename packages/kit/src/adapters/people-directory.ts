@@ -402,7 +402,7 @@ class RuleThrew extends Error {
 }
 
 /** Whether the database could not take the write at all (no answer in time, a connection or resource error). */
-function unavailable(error: unknown): boolean {
+export function unavailable(error: unknown): boolean {
     if (typeof error !== 'object' || error === null) return true
     const code = (error as { code?: unknown }).code
     return typeof code !== 'string' || !SQLSTATE.test(code) || UNAVAILABLE.test(code)
@@ -454,7 +454,7 @@ function ruleSaysUnavailable(error: unknown): boolean {
  * A failed write, as the log may hold it: the error's SQLSTATE and constraint when the driver gives them, else its
  * class. Never its message or detail, which for a CHECK or a unique violation print the whole row, name and address.
  */
-function describeFailure(error: unknown): string {
+export function describeFailure(error: unknown): string {
     if (typeof error !== 'object' || error === null) return 'unknown error'
     const fields = error as { code?: unknown; constraint?: unknown; name?: unknown; message?: unknown }
     const code = typeof fields.code === 'string' && SQLSTATE.test(fields.code) ? fields.code : null

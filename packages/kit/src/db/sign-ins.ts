@@ -61,9 +61,9 @@ export async function recordSessionSignIn(db: DbPort, sighting: SessionSighting,
                 eb.cast<string>(eb.val('User'), 'text').as('subject_type'),
                 eb.cast<string>(eb.val(userId), 'text').as('subject_id'),
                 eb.cast<string>(eb.val('session'), 'text').as('credential_kind'),
-                (worldClock === undefined ? family.writeTime() : eb.cast<string>(eb.val(worldClock), 'timestamptz')).as(
-                    'at',
-                ),
+                worldClock === undefined
+                    ? family.writeTime().as('at')
+                    : eb.cast<string>(eb.val(worldClock), 'timestamptz').as('at'),
                 family.json(detail).as('detail'),
             ])
             .where(({ not, exists, selectFrom }) =>
@@ -78,12 +78,15 @@ export async function recordSessionSignIn(db: DbPort, sighting: SessionSighting,
                     ),
                 ),
             )
-            .where((eb) => eb(family.writeTime(), '<', eb.cast(eb.val(deadline.toISOString()), 'timestamptz')))
+            .where((eb) => eb(family.writeTime(), '<', eb.cast<string>(eb.val(deadline.toISOString()), 'timestamptz')))
             .where((eb) =>
                 eb(
                     family.writeTime(),
                     '>',
-                    eb.cast(eb.val(new Date(deadline.getTime() - DEADLINE_LEAD_MAX_MS).toISOString()), 'timestamptz'),
+                    eb.cast<string>(
+                        eb.val(new Date(deadline.getTime() - DEADLINE_LEAD_MAX_MS).toISOString()),
+                        'timestamptz',
+                    ),
                 ),
             )
             .where((eb) =>

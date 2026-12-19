@@ -70,6 +70,22 @@ export interface AuthUser {
     providerOrgId?: string
     /** Limited-access seam: restricted members see a reduced feature surface. */
     restricted: boolean
+    /**
+     * The identity provider's session this user was read from (safeinsights/sssb#959): its id (Clerk's `sid`, the
+     * simulated sign-in's own), and when it began where the adapter already knows it without asking the provider again
+     * (the simulated one does; Clerk's session token does not say). What the audit trail's `sign-in.succeeded` is keyed
+     * on, by a hash of the id, never the id itself. Optional: absent for a stand-in written before it existed, and for a
+     * session that names none, which then records no sign-in. Not a secret (the browser holds it), but never log it.
+     */
+    session?: AuthSession
+}
+
+/** The identity provider's session an `AuthUser` was read from (`AuthUser.session`). */
+export interface AuthSession {
+    /** The provider's id for the session: stable for its whole life, across a team switch and a second factor. */
+    id: string
+    /** When the session began, an ISO 8601 instant, where the adapter knows it. */
+    startedAt?: string
 }
 
 /**

@@ -13,6 +13,7 @@ import type {
     AccountLookup,
     AuthPort,
     AuthRefusal,
+    AuthSession,
     AuthUser,
     CreatedInvite,
     MemberStanding,
@@ -32,6 +33,7 @@ import {
 } from '../ports/errors'
 import { type AuthSettings, fixedOrgProblem } from './auth-tenancy'
 import type { PeopleDirectoryStrategy } from './people-directory'
+import type { SignInAudit } from './sign-in-audit'
 
 /** A signed-in person as the identity provider knows them: who they are, and any tenant they claim. */
 export interface ProviderIdentity {
@@ -55,6 +57,8 @@ export interface ProviderIdentity {
      * refuses.
      */
     tenantClaim: string | null | undefined
+    /** `AuthUser.session`: the provider's session the person was read from, left out when it names none. */
+    session?: AuthSession
 }
 
 /** Another account, as `getMember` needs it: its tenant claim, and how to reach it. */
@@ -406,6 +410,11 @@ export function configuredAuth(
      * port resolved; left out (a test), nothing is recorded.
      */
     people?: Pick<PeopleDirectoryStrategy, 'seen'>,
+    /**
+     * The audit trail's sign-in recorder (`signInAuditOf`, ./sign-in-audit.ts), whose `seen` records a session's first
+     * sight in a team (`sign-in.succeeded`); left out (a test), nothing is recorded.
+     */
+    signIns?: Pick<SignInAudit, 'seen'>,
 ): AuthPort {
     const { tenancy, orgSource, secondFactor } = settings
     const problem = fixedOrgProblem(orgSource, staffOrgSlug)
@@ -697,6 +706,7 @@ export function configuredAuth(
                 tenantSlug: tenancy.kind === 'single' ? tenancy.tenantSlug : '',
                 orgSlug: fixed.homeOrgSlug,
                 restricted: fixedRestricted,
+                ...(identity.session ? { session: identity.session } : {}),
             }
             return { user, row: null }
         }
@@ -720,22 +730,24 @@ export function configuredAuth(
     }
 
     /**
-     * Hands the people directory a session the port resolved, of a person acting in a team (./people-directory.ts):
-     * only from `getCurrentUser` and `requireUser`, after the second-factor check, so a session still owing a required
-     * factor, a refused one and a credential (`getMember`) are never recorded. The directory never throws and waits a
-     * bounded time; a failure here still never fails the request.
+     * Hands the people directory (./people-directory.ts) and the audit trail's sign-in recorder (./sign-in-audit.ts) a
+     * session the port resolved, of a person acting in a team: only from `getCurrentUser` and `requireUser`, after the
+     * second-factor check, so a session still owing a required factor, a refused one and a credential (`getMember`) are
+     * never recorded. Both at once; each never throws and waits a bounded time, and a failure here still never fails
+     * the request.
      */
     const see = async (resolved: { user: AuthUser; row: OrgBinding | null }): Promise<void> => {
-        if (!people?.seen || resolved.user.orgSlug === '') return
+        if (resolved.user.orgSlug === '' || (!people?.seen && !signIns?.seen)) return
         const { user, row } = resolved
-        try {
-            await people.seen({
-                user,
-                org: row ? { tenantId: row.tenantId, orgId: row.id, providerOrgId: row.providerOrgId } : null,
-            })
-        } catch {
-            // The directory reports its own failures; a sighting is never worth a request.
+        const session = {
+            user,
+            org: row ? { tenantId: row.tenantId, orgId: row.id, providerOrgId: row.providerOrgId } : null,
         }
+        // Each reports its own failures; a sighting or a sign-in row is never worth a request.
+        await Promise.all([
+            people?.seen?.(session).catch(() => undefined),
+            signIns?.seen?.(session).catch(() => undefined),
+        ])
     }
 
     /**

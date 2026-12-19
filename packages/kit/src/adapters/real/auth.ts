@@ -12,6 +12,7 @@ import {
 } from '../../core/second-factor'
 import type {
     AuthPort,
+    AuthSession,
     AuthUser,
     CreatedInvite,
     InviteInput,
@@ -299,6 +300,15 @@ function secondFactorsFreshness(
         const predates = await sessionPredatesSecondFactor(user, sessionId, secondFactorsSeenDeps)
         return predates === undefined ? {} : { sessionPredatesSecondFactor: predates }
     })
+}
+
+/**
+ * `AuthUser.session`, as a spread: the session token's `sid`, read locally with the rest of `auth()`, never a call to
+ * Clerk. Its start is left out: the token does not carry it, and reading the session from Clerk on every request to
+ * learn it would cost a call the audit row does not need.
+ */
+function sessionOf(sessionId: string | null | undefined): { session?: AuthSession } {
+    return typeof sessionId === 'string' && sessionId !== '' ? { session: { id: sessionId } } : {}
 }
 
 /** Every org membership of the signed-in person, once per request. */
@@ -639,6 +649,7 @@ export const realAuth: AuthPort = {
             // standing only where an org row is bound to this id (../configured-auth.ts, safeinsights/sssb#438).
             ...(active ? { providerOrgId: active.organization.id } : {}),
             restricted: isRestricted(metadata.restricted, role),
+            ...sessionOf(sessionId),
         }
     },
 
@@ -928,6 +939,7 @@ export const clerkIdentitySource: ProviderIdentitySource = {
             locale: localeFrom(user.publicMetadata),
             ...timeZoneFrom(user.publicMetadata),
             tenantClaim: tenantClaim(user.publicMetadata),
+            ...sessionOf(sessionId),
         }
     },
     orgId: (orgSlug) => organizationIdOrNull(orgSlug, true),

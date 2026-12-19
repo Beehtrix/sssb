@@ -4,6 +4,7 @@ import { authSettings } from '../auth-tenancy'
 import { configuredAuth } from '../configured-auth'
 import { orgRowsOf } from '../org-rows'
 import { peopleDirectoryOf } from '../people-directory'
+import { signInAuditOf } from '../sign-in-audit'
 import { secondFactorRuleOver } from '../second-factor-rule'
 import { fakeAuth, fakeIdentitySource } from './auth'
 import { fakeDb } from './db'
@@ -33,6 +34,7 @@ export function simulatedAuth(): AuthPort {
             orgRowsOf(fakeDb),
             secondFactorRuleOver(fakeDb),
             peopleDirectoryOf(fakeDb),
+            signInAuditOf(fakeDb),
         )
     }
     return cached
