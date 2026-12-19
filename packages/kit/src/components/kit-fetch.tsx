@@ -273,6 +273,7 @@ export async function kitFetch(
                 if (response === undefined) throw failure
                 return response
             }
+            // Held, unread, through the wait: the call answers it if the cap runs out before another attempt.
             last = outcome
             await sleep(delay, signal)
             waited += delay

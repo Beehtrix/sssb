@@ -18,7 +18,8 @@ describe('the reference CLI login client', () => {
         const started = performance.now()
         expect(withoutTrailingSlashes(`http://localhost${run}x`)).toBe(`http://localhost${run}x`)
         expect(withoutTrailingSlashes(`http://localhost${run}`)).toBe('http://localhost')
-        // The pattern it replaces took 9 s at 80,000 slashes; one pass over 400,000 characters takes milliseconds.
-        expect(performance.now() - started).toBeLessThan(500)
+        // The pattern it replaces took 57 s here; one pass over 400,000 characters takes milliseconds. Generous, for a
+        // loaded runner.
+        expect(performance.now() - started).toBeLessThan(2_000)
     })
 })

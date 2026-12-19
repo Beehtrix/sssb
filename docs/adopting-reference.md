@@ -1178,7 +1178,9 @@ takes a token passes SSSB's verifier, `personalTokens` from `@sssb/kit/server-li
 their data; a token stops when it is revoked, when it expires, and when its person is no longer a member of its team.
 A stopped token that is sent again is a 401 like any other, and SSSB's verifier writes `sign-in.failed` on its team's
 audit trail, as its owner, with the token as the credential and the reason (`revoked`, `expired` or `standing`), at
-most once per token, and 100 rows per team, in 15 minutes ("Showing the audit trail"). It writes none for a token
+most once per token, about 20 rows per person per team and about 500 per team, in 15 minutes (counted without a lock,
+so writes at the same instant can pass a cap by about their number; a `standing` row is never capped) ("Showing the
+audit trail"). It writes none for a token
 that stopped more than 7 days ago, nor for one revoked because its owner left the team (`standing`, `member-removed`),
 beyond the one `standing` row of the refusal that found them gone. A token that matches no stored token names no team: it is
 a line in the server's log, at most one a minute.

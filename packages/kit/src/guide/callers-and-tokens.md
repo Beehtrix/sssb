@@ -62,8 +62,8 @@ Read this before accepting a personal API token, a service key, a machine upload
   with a `calls` gate on the function that redeems the code.
 - SSSB's own verifier, `personalTokens`, records a token it refuses against its stored token (revoked, expired, or its
   owner no longer a member of its team) on that team's audit trail as `sign-in.failed`, as the owner, at most once per
-  token and 100 per team in 15 minutes, never for a token stopped over 7 days ago or revoked when its owner left the
-  team, and holds the 401 at most a second for it; the answer is the same 401 whether a row was written or not. The tenant, team and person are the stored token's, never the request's. A token that matches none is a line
+  token, about 20 per person per team and about 500 per team in 15 minutes, never for a token stopped over 7 days ago
+  or revoked when its owner left the team, and holds the 401 at most a second for it; the answer is the same 401 whether a row was written or not. The tenant, team and person are the stored token's, never the request's. A token that matches none is a line
   in the server's log. A verifier of your own records nothing of the kind.
 - A `service/` route, one a machine calls with a service key, is a call to SSSB's
   `withServiceCaller` (`@sssb/kit/server-lib/service-caller`):
