@@ -14,6 +14,14 @@ optional. The changesets were corrected in place, since none had been released.
   `personal_tokens_unnoted_idx`; its check constraints are on SSSB's own tables, so "constraint" left the list. 0045:
   three indexes and `sssb_sweep_logins(integer)`. Each entry carries wave 2's step (rename on 0.35, deploy, run the
   migrator, then upgrade) and a guarded sample. 0045 was a patch with Action none; it is now a minor, as 0038 was.
+- **A name collides as a relation or as a type.** Every table brings a row type of its name, so the claims recheck
+  found an app's composite type `device_logins`, enum `personal_token_restore_guard` or materialized view
+  `device_login_rates` failing 0043 or 0044 too; the entries said "a table, view, index or sequence", as wave 2's had.
+  They now say "a relation ... or a type". A materialized view is renamed by the sample's `ALTER TABLE`. A type is not
+  (`ALTER TABLE` refuses a composite type, and `to_regclass` misses an enum), and a table's block left beside an app's
+  type renamed SSSB's table on a fresh database, so 0043's entry gives a type block to use in place of the table's:
+  `ALTER TYPE`, only where the type is no table's row type. Run through the migrations with all three: deployed 0.35,
+  fresh 0.35 and fresh 0.36 pass, and without the type blocks the upgrade fails at 0043.
 - **The samples were run through SSSB's real migrations on pglite as a non-superuser owner**, by a scratch script, with
   app objects of every listed name.
   For each: deployed 0.35 plus the sample then upgraded, fresh 0.35 then upgraded, and fresh 0.36 all pass, and SSSB's

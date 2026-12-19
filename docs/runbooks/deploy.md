@@ -22,8 +22,9 @@
   `.next/static`, into a directory such as `.git`, `.ssh` or `.aws`, or to a file named like a credential
   (`packages/tools/src/server-package/assets.js`). That last list is a deny-list, and it fails open: a file placed in
   `public/` under any other name (`.envrc`, `.npmrc`, `id_rsa`), a link to a secret under a name it does not know
-  (`.vault-token`, `kubeconfig`, `token.json`, a `.der` key, a database dump), a hard link, and a `public/` that is
-  itself a link are published as they are. Keep secrets out of the app's directory, or check `public/` for them in your
+  (`.vault-token`, `kubeconfig`, `token.json`, a `.der` key, a database dump), and a hard link are published as they
+  are. A `public/` that is itself a link is checked as a link (one into `.git` or out of the app is refused), but the
+  files in it are judged as placed files, by their dotenv name alone. Keep secrets out of the app's directory, or check `public/` for them in your
   pipeline before this step (an allowlist is safeinsights/sssb#1041).
 - Stack: `apps/<app>/infra/`, one stack holding SSSB's `SssbApp` construct
   (`packages/cdk`) — server Lambda + Web Adapter layer, CloudFront, S3 assets, migrator Lambda, Aurora

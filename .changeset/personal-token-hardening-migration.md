@@ -19,8 +19,8 @@ use after the upgrade, and the person mints again; elsewhere, that happens once 
 **To adopt.** Where `AUTH_SECOND_FACTOR` is on, or before you turn it on, tell the people it covers that their tokens
 will need minting again.
 
-Beyond that, required only of an app whose database already has a table, view, index or sequence of one of the
-schema-wide names 0044 creates, unguarded: the table `personal_token_restore_guard` and the index
+Beyond that, required only of an app whose database already has a relation (a table, view, materialized view, index
+or sequence) or a type of one of the schema-wide names 0044 creates, unguarded: the table `personal_token_restore_guard` and the index
 `personal_tokens_unnoted_idx`. (Its check constraints are named on SSSB's own tables, and an index
 `personal_token_restore_guard_pkey` alone fails nothing, since SSSB's primary key then takes the next free name.) On
 such a database 0044 fails and the upgrade's migrate stops. A migration of yours sorts after 0044, so rename yours in a
@@ -47,6 +47,8 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 }
 ```
 
-Keep the block for each name yours holds, and drop the other. Apart from such a name, the migration names only the
+Keep the block for each name yours holds, and drop the other. Where yours named `personal_token_restore_guard` is a
+type (an enum, a domain, or a composite type made with `CREATE TYPE`), put the type block the entry for migration 0043
+shows, with this name, in place of the first block. Apart from such a name, the migration names only the
 objects it creates or changes, so it runs the same before or after your own migrations, and an app migration needs no
 reordering.

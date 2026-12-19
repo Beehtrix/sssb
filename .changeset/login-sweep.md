@@ -24,8 +24,8 @@ than a regex that backtracks on a long run of them. The migration creates, ungua
 indexes `cli_login_codes_tenant_expires_idx`, `device_logins_tenant_expires_idx` and
 `device_login_rates_tenant_window_idx`, and the function `sssb_sweep_logins(integer)`.
 
-**To adopt.** Required only of an app whose database already has a table, view, index or sequence of one of those
-names (an index of your own on `cli_login_codes`, say, made for a sweep of your own), or a function of that name that
+**To adopt.** Required only of an app whose database already has a relation (a table, view, materialized view, index
+or sequence) or a type of one of those names (an index of your own on `cli_login_codes`, say, made for a sweep of your own), or a function of that name that
 takes one `integer`. On such a database 0045 fails and the upgrade's migrate stops. Rename yours in a release still on
 0.35, deploy it and run its migrator, then upgrade, as the entry for migration 0043 shows (its sample already renames
 the two indexes on an app's own `device_logins` and `device_login_rates`). For the other two names:

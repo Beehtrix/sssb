@@ -22,8 +22,8 @@ key constraint (an index) `device_login_rates_pk`, and the function `sssb_device
 foreign-key constraints, policies and the trigger are named on their own tables alone. What the app mounts is the entry
 "A device login: a CLI with no browser gets a personal API token from the person's own session", under Seam changes.
 
-**To adopt.** Required only of an app whose database already has a table, view, index or sequence of one of those
-names, or that function with no arguments (an app that built its own device login is the likely one; an index
+**To adopt.** Required only of an app whose database already has a relation (a table, view, materialized view, index
+or sequence) or a type of one of those names, or that function with no arguments (an app that built its own device login is the likely one; an index
 `device_logins_pkey` alone fails nothing, since SSSB's primary key then takes the next free name,
 `device_logins_pkey1`). On such a database 0043 fails (`relation "device_logins" already exists`) and the upgrade's
 migrate stops; on a fresh one, 0043 runs first and your own migration fails instead. A migration of yours sorts after
@@ -65,8 +65,22 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 Keep in the sample each of SSSB's names your tables, their constraints, their indexes and your functions hold, and
 drop the rest (renaming a constraint's index renames the constraint). It also renames the indexes migration 0045 adds
 to these tables (`device_logins_tenant_expires_idx`, `device_login_rates_tenant_window_idx`), where yours hold those
-names. Then rename the tables everywhere your app names them: queries, the schema types, the personal-data inventory
-and the RLS proofs. Apart from such a name, the migration names only the objects it creates or replaces, so it runs the
+names. A view or materialized view of a table's name is renamed by its block too. A type of yours of a table's name
+(an enum, a domain, or a composite type made with `CREATE TYPE`) fails 0043 as well, and that block would not rename
+it: on a fresh database it would try to rename SSSB's table instead. Inside the sample's `DO` block, put this one in
+place of that table's, before the others:
+
+```sql
+IF EXISTS (SELECT FROM pg_catalog.pg_type ty LEFT JOIN pg_catalog.pg_class c ON c.oid = ty.typrelid
+           WHERE ty.typnamespace = 'public'::regnamespace AND ty.typname = 'device_logins'
+             AND (c.oid IS NULL OR c.relkind = 'c'))
+    AND to_regtype('public.app_device_logins') IS NULL THEN
+    ALTER TYPE public.device_logins RENAME TO app_device_logins;
+END IF;
+```
+
+It renames the type only where it is no table's row type. Then rename the tables (or types) everywhere your app names
+them: queries, the schema types, the personal-data inventory and the RLS proofs. Apart from such a name, the migration names only the objects it creates or replaces, so it runs the
 same before or after your own migrations.
 
 **Now deletable.** An app-built device login's request and rate tables and the migration that created them, once
