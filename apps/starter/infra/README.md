@@ -76,7 +76,9 @@ the database's security group admits nothing.
 because the deploy pipeline is the piece most tied to an organisation's accounts and approval gates.
 The shape this stack assumes: a pipeline that uploads the standalone build zip the `Server` function
 expects (the construct's placeholder asset is a `run.sh` that execs `node server.js`) and invokes the
-`Migrator` before shifting traffic. A `cdk deploy` puts the placeholder back on the live function whenever the template's `Server` `Code`
+`Migrator` before shifting traffic. `pnpm exec sssb package-server`, run in the app after its real-mode `next build`,
+writes that zip (`.next/sssb-server/server.zip`) and the assets bucket's files (`.next/sssb-server/static/`), and
+`pnpm exec sssb check-server` boots the zip with stand-in values before you upload it. A `cdk deploy` puts the placeholder back on the live function whenever the template's `Server` `Code`
 changes, which `cdk diff` shows: SSSB's deploy runbook (`docs/runbooks/deploy.md` in its repository) says how to order a deploy around it. The construct sets the server's `HOSTNAME` to `0.0.0.0`: a `run.sh` that sets
 another value breaks requests through the auth provider's proxy, so leave it out of yours. Cutover row `deploy-pipeline` is where that gets built.
 

@@ -6,10 +6,15 @@
 
 ## The moving parts (ADR-0001)
 
-- Artifact: the `output: 'standalone'` build zipped with `run.sh` at its root (the exact thing
-  `pnpm start:demo` runs locally via `sssb serve-standalone`). `run.sh` leaves `HOSTNAME` alone: `SssbApp` sets it to
-  `0.0.0.0` in the function's environment, and a `run.sh` that exports another value (`sssb serve-standalone`'s
-  `127.0.0.1`, say) breaks requests through the auth provider's proxy (ADR-0001, addendum 2026-11-19).
+- Artifact: `sssb package-server`, run in the app after its real-mode `next build`, writes it under
+  `.next/sssb-server/` (ADR-0001, addendum 2026-12-18): `server/`, the standalone build with no links in it, its static
+  files beside its server.js and a `run.sh` at its root; `server.zip`, the same, the same bytes for the same build; and
+  `static/`, the assets bucket's files at their keys (`_next/static/...`, and `public/`'s, `assets/...` among them).
+  `sssb check-server` then unpacks the zip, starts it with stand-in values, and fails unless `GET /api/health` answers
+  2xx. Both run offline, with no credentials. `run.sh` leaves `HOSTNAME` alone: `SssbApp` sets it to `0.0.0.0` in the
+  function's environment, and a `run.sh` that exports another value (`sssb serve-standalone`'s `127.0.0.1`, say)
+  breaks requests through the auth provider's proxy (ADR-0001, addendum 2026-11-19); `check-server` fails such a bundle:
+  its health request is never answered.
 - Stack: `apps/<app>/infra/`, one stack holding SSSB's `SssbApp` construct
   (`packages/cdk`) — server Lambda + Web Adapter layer, CloudFront, S3 assets, migrator Lambda, Aurora
   Serverless v2, in one of two network shapes (`apps/showcase/infra/README.md`: the Lambdas in the VPC with a
@@ -26,9 +31,11 @@
 `SssbApp`'s `serverCode` (ADR-0001, addendum 2026-12-18) makes the stack deploy ship the server's code, where the
 sequence below ships it with `update-function-code`:
 
-- `code` is the zip's contents as a Lambda `Code` (`aws_lambda.Code.fromAsset(dir)`, `run.sh` at its root).
-- `staticAssets` are sources copied into the assets bucket at their own keys (a directory holding `_next/static/...`
-  and `assets/...`), never pruned.
+- `code` is the server as a Lambda `Code`: `aws_lambda.Code.fromAsset('<app>/.next/sssb-server/server.zip')`, which CDK
+  uploads as it is. Never `fromAsset` of a standalone directory: CDK's zip follows pnpm's links, and the server then
+  cannot load its own dependencies.
+- `staticAssets` are sources copied into the assets bucket at their own keys, never pruned:
+  `[aws_s3_deployment.Source.asset('<app>/.next/sssb-server/static')]`.
 
 A deploy is then `cdk deploy` alone:
 
@@ -52,20 +59,22 @@ Two cautions:
    roots and every connection fails). Run `cdk diff` first: a stack deploy leaves the server's live code alone unless it
    lists a change to the `Server` function's `Code` (next section). When it does, build and upload first (steps 1
    and 2), deploy the stack, then run steps 3 and 4 at once.
-1. ⛔ Pipeline builds `pnpm build` (real mode env), zips the app's `.next/standalone` + static assets
-   (build outputs live under the app — `apps/showcase/` today). Monorepo caveat: Next nests the
-   standalone output under the app's path relative to the workspace root, so `server.js` is NOT at the
-   zip root — `packages/tools/src/commands/serve-standalone.js` shows where to find it and where the static assets have
-   to land beside it.
-2. ⛔ Put the zip where Lambda can take it (`SssbApp` builds no deploy bucket: a bucket of your pipeline's, or the
-   zip passed directly while it is under Lambda's upload limit); sync the app's `.next/static` + `public/` to the assets bucket
-   (`/_next/static/*` and `/assets/*` behaviors are served from S3, not the Lambda).
+1. ⛔ Pipeline builds the app in real mode (`pnpm build` in `apps/<app>/`, `APP_MODE=real`), then runs
+   `pnpm exec sssb package-server` and `pnpm exec sssb check-server` there (a deployment whose optional ports are not
+   at their defaults passes its switches, `--env STORAGE_PROVIDER=none` say, as its stack sets them). The build needs
+   every variable a real deployment requires: Next imports each route to collect its configuration, and the real
+   adapters refuse a missing one. Give it the deployment's own public values (`NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`,
+   which the build compiles in) and the deployment's environment, or stand-ins for its secrets.
+2. ⛔ Put `.next/sssb-server/server.zip` where Lambda can take it (`SssbApp` builds no deploy bucket: a bucket of your
+   pipeline's, or the zip passed directly while it is under Lambda's upload limit); sync `.next/sssb-server/static/` to
+   the assets bucket (`/_next/static/*` and `/assets/*` behaviors are served from S3, not the Lambda).
 3. ⛔ Invoke the **Migrator** Lambda and require success before traffic shifts — it runs the same
    `packages/kit/src/db/migrations` registry unit and contract tests run.
 4. ⛔ Update the server Lambda's code to the new zip (`aws lambda update-function-code`). `SssbApp` builds no
    version or alias: its Function URL, which CloudFront calls, is on the unqualified function, so the code update is
    the traffic shift.
-5. Verify: `GET /api/health` returns `{ ok: true, mode: "real" }`; smoke the sign-in page.
+5. Verify: `GET /api/health` returns `{ ok: true, mode: "real" }` (an app without the route takes the
+   starter's, `apps/starter/src/app/api/health/route.ts`); smoke the sign-in page.
 6. Record cold-start p50/p95 after the FIRST staging deploy in a build note (`docs/build-notes/`), and size the
    function from the measurement rather than from a guess. It is not a cutover row — nothing is gated on
    it — but it is the number every later performance question starts from.
