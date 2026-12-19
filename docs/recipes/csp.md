@@ -112,6 +112,11 @@ The spec checks four things:
   govern;
 - the page hydrates: a form round-trips through React.
 
+Run the second check on the production build only: under `next dev` the dev client inserts scripts without the nonce
+(Turbopack's HMR client, which a nonced script loads and `'strict-dynamic'` allows, and an empty inline script, which
+runs nothing), and a production build has neither, so under `next dev` that check fails while the policy is sound. The other three hold under both, but for
+`'unsafe-eval'`, which React's development build needs and only `next dev` is given.
+
 Every other spec of your suite then runs under the policy too, so a page the policy breaks fails there.
 
 ## Real mode

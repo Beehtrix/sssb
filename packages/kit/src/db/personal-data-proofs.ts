@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { sql } from 'kysely'
 import type { AuditDetail } from './audit'
 import { jsonb } from './jsonb'
@@ -308,6 +308,8 @@ async function proveErasePerson(context: RlsProofContext) {
         second: `erasee2.${tag}@example.test`,
     }
     const other = { id: `proof-keeper-${tag}`, email: `keeper.${tag}@example.test` }
+    /** The hash a sign-in's row holds of its session (16 hex digits), fresh each run: 0041 holds one row per session. */
+    const sessionHash = randomBytes(8).toString('hex')
 
     /** Every framework row that names the person (and some that name the other), in one tenant. */
     const seed = async (tenantId: string, orgId: string) => {
@@ -598,7 +600,87 @@ async function proveErasePerson(context: RlsProofContext) {
             .values(directoryRow(`proof-earlier-${tag}`, person.second.toUpperCase()))
             .returning('id')
             .execute()
+        // Their personal API tokens (0039), one live and one revoked, in this team and the one they left: all deleted. The
+        // other person's beside them: kept.
+        const tokenRow = (userId: string, label: string, org = orgId) => ({
+            tenant_id: tenantId,
+            org_id: org,
+            user_id: userId,
+            label,
+            token_hash: createHash('sha256').update(`${tag}-${tenantId}-${userId}-${label}`).digest('hex'),
+        })
+        const [ownToken] = await db
+            .insertInto('personal_tokens')
+            .values(tokenRow(person.id, 'laptop'))
+            .returning('id')
+            .execute()
+        const [revokedToken] = await db
+            .insertInto('personal_tokens')
+            .values({
+                ...tokenRow(person.id, 'old', elsewhereOrg!.id),
+                revoked_at: new Date('2026-08-01T00:00:00.000Z'),
+                revoked_reason: 'owner',
+            })
+            .returning('id')
+            .execute()
+        const [otherToken] = await db
+            .insertInto('personal_tokens')
+            .values(tokenRow(other.id, 'laptop'))
+            .returning('id')
+            .execute()
+        // Their command-line login code (0040): deleted. The other person's: kept.
+        const codeRow = (userId: string) => ({
+            tenant_id: tenantId,
+            org_id: orgId,
+            user_id: userId,
+            code_hash: createHash('sha256').update(`code-${tag}-${tenantId}-${userId}`).digest('hex'),
+            code_challenge: 'A'.repeat(43),
+            redirect_uri: 'http://127.0.0.1:53682/callback',
+            label: 'cli',
+            expires_in_days: null,
+            expires_at: new Date(Date.now() + 5 * 60 * 1_000),
+        })
+        // Their sign-ins on the trail (0041): a session's first request in the team, and a refusal of a token of theirs.
+        // Both kept, as evidence, under the pseudonym; neither the session's hash nor the token's id names them.
+        const [signedIn] = await db
+            .insertInto('audit_events')
+            .values({
+                tenant_id: tenantId,
+                org_id: orgId,
+                actor_user_id: person.id,
+                action: 'sign-in.succeeded',
+                subject_type: 'User',
+                subject_id: person.id,
+                credential_kind: 'session',
+                detail: jsonb({ session: sessionHash, startedAt: '2026-08-01T09:00:00.000Z' }),
+            })
+            .returning('id')
+            .execute()
+        const [signInRefused] = await db
+            .insertInto('audit_events')
+            .values({
+                tenant_id: tenantId,
+                org_id: orgId,
+                actor_user_id: person.id,
+                action: 'sign-in.failed',
+                subject_type: 'PersonalToken',
+                subject_id: revokedToken!.id,
+                credential_kind: 'api-token',
+                credential_id: revokedToken!.id,
+                detail: jsonb({ reason: 'revoked' }),
+            })
+            .returning('id')
+            .execute()
+        const [ownCode] = await db.insertInto('cli_login_codes').values(codeRow(person.id)).returning('id').execute()
+        const [otherCode] = await db.insertInto('cli_login_codes').values(codeRow(other.id)).returning('id').execute()
         return {
+            signedIn: signedIn!.id,
+            signInRefused: signInRefused!.id,
+            ownCode: ownCode!.id,
+            otherCode: otherCode!.id,
+            ownToken: ownToken!.id,
+            revokedToken: revokedToken!.id,
+            otherToken: otherToken!.id,
             ownDirectory: ownDirectory!.id,
             staleDirectory: staleDirectory!.id,
             otherDirectory: otherDirectory!.id,
@@ -639,6 +721,8 @@ async function proveErasePerson(context: RlsProofContext) {
         'notifications',
         'notification_prefs',
         'people_directory',
+        'personal_tokens',
+        'cli_login_codes',
         'agreement_acceptances',
         'audit_events',
         'jobs',
@@ -717,8 +801,10 @@ async function proveErasePerson(context: RlsProofContext) {
             notifications: 2,
             notification_prefs: 1,
             people_directory: 3,
+            personal_tokens: 2,
+            cli_login_codes: 1,
             agreement_acceptances: 3,
-            audit_events: 6,
+            audit_events: 8,
             jobs: 2,
             job_schedules: 1,
             webhook_endpoints: 1,
@@ -749,6 +835,24 @@ async function proveErasePerson(context: RlsProofContext) {
         db.selectFrom('people_directory').selectAll().where('id', '=', alpha.earlierDirectory).executeTakeFirst(),
     )
     expect(`${earlierAccount.name} ${String(earlierAccount.email)}`).toBe('Keeper null')
+    const tokensLeft = await db
+        .selectFrom('personal_tokens')
+        .select('id')
+        .where('id', 'in', [alpha.ownToken, alpha.revokedToken])
+        .execute()
+    expect(`their tokens deleted: ${tokensLeft.length === 0}`).toBe('their tokens deleted: true')
+    const codesLeft = await db
+        .selectFrom('cli_login_codes')
+        .select('user_id')
+        .where('id', 'in', [alpha.ownCode, alpha.otherCode])
+        .execute()
+    expect(JSON.stringify(codesLeft.map((r) => r.user_id))).toBe(JSON.stringify([other.id]))
+    const otherToken = await db
+        .selectFrom('personal_tokens')
+        .select('user_id')
+        .where('id', '=', alpha.otherToken)
+        .execute()
+    expect(otherToken[0]?.user_id).toBe(other.id)
     const otherKept = await db
         .selectFrom('people_directory')
         .select('user_id')
@@ -774,6 +878,27 @@ async function proveErasePerson(context: RlsProofContext) {
     expect(aboutThem.actor_user_id).toBe(other.id)
     expect((await audit(alpha.byAddress)).subject_id).toBe(pseudonym)
     expect((await audit(alpha.actorByAddress)).actor_user_id).toBe(pseudonym)
+    // their sign-ins: the person replaced by the pseudonym, as actor and (for a session's) as subject; the session's hash,
+    // the token's id and the reason kept; nothing of theirs left in either row
+    const signedIn = await audit(alpha.signedIn)
+    expect(JSON.stringify([signedIn.actor_user_id, signedIn.subject_id, signedIn.credential_kind])).toBe(
+        JSON.stringify([pseudonym, pseudonym, 'session']),
+    )
+    expect(JSON.stringify(signedIn.detail)).toBe(
+        JSON.stringify({ session: sessionHash, startedAt: '2026-08-01T09:00:00.000Z' }),
+    )
+    const signInRefused = await audit(alpha.signInRefused)
+    expect(JSON.stringify([signInRefused.actor_user_id, signInRefused.subject_id, signInRefused.credential_id])).toBe(
+        JSON.stringify([pseudonym, alpha.revokedToken, alpha.revokedToken]),
+    )
+    for (const row of [signedIn, signInRefused]) {
+        const held = JSON.stringify(row).toLowerCase()
+        for (const theirs of [person.id, person.email, person.second]) {
+            expect(`${row.action} names them: ${held.includes(theirs.toLowerCase())}`).toBe(
+                `${row.action} names them: false`,
+            )
+        }
+    }
     // inside detail: exact string values at any depth, never a key, never a substring, never another type
     expect(JSON.stringify((await audit(alpha.inDetail)).detail)).toBe(
         JSON.stringify({
@@ -886,9 +1011,14 @@ async function proveErasePerson(context: RlsProofContext) {
         `people_directory:${alpha.ownDirectory}`,
         `people_directory:${alpha.staleDirectory}`,
         `people_directory:${alpha.earlierDirectory}`,
+        `personal_tokens:${alpha.ownToken}`,
+        `personal_tokens:${alpha.revokedToken}`,
+        `cli_login_codes:${alpha.ownCode}`,
         `notifications:${alpha.naming}`,
         `agreement_acceptances:${alpha.acceptance}`,
         `audit_events:${alpha.byThem}`,
+        `audit_events:${alpha.signedIn}`,
+        `audit_events:${alpha.signInRefused}`,
         `audit_events:${alpha.aboutThem}`,
         `audit_events:${alpha.byAddress}`,
         `audit_events:${alpha.inDetail}`,

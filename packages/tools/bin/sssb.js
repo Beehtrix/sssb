@@ -26,6 +26,15 @@ const COMMANDS = {
         load: () => import('../src/commands/serve-standalone.js'),
         summary: "serve the app's standalone production build, as the Lambda would",
     },
+    'package-server': {
+        load: () => import('../src/commands/package-server.js'),
+        summary: "package the app's standalone build as the server's deployable artifact (zip, bundle, static assets)",
+    },
+    'check-server': {
+        load: () => import('../src/commands/check-server.js'),
+        summary:
+            'unpack the packaged server, start it with stand-in values, and fail unless it answers a health request',
+    },
     'e2e-profile': {
         load: () => import('../src/commands/e2e-profile.js'),
         summary: 'run playwright test and rank where the wall clock went',

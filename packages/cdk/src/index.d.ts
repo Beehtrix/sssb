@@ -143,8 +143,8 @@ export interface SssbAppProps {
      */
     readonly slug: string
     /**
-     * The app's deployment params (`config/params.ts`); the construct reads `database.transport`, `ports`, `auth` and
-     * `ui`.
+     * The app's deployment params (`config/params.ts`); the construct reads `database.transport`, `ports`, `auth`,
+     * `ui`, `audit` and `server`.
      */
     readonly params: {
         readonly database: { readonly transport: DatabaseTransport }
@@ -156,6 +156,22 @@ export interface SssbAppProps {
          * `theme`: the theme tokens, checked and not set (safeinsights/sssb#456).
          */
         readonly ui?: { readonly timeZone?: string | undefined; readonly theme?: ThemeTokensParams }
+        /**
+         * The audit trail. `retentionDays`: how long it is kept, a whole number of days from 30 to 36,500
+         * (safeinsights/sssb#982), set as `AUDIT_RETENTION_DAYS`, after which the scheduled tick deletes a row; left
+         * undefined, the trail is kept forever.
+         */
+        readonly audit?: { readonly retentionDays?: number | undefined }
+        /**
+         * The server. `timeoutSeconds`: its function's timeout, a whole number of seconds from 30 to 180, 30 when left
+         * out (safeinsights/sssb#951). Set as `SERVER_TIMEOUT_SECONDS`, from which `@sssb/kit` derives the scheduled
+         * tick's windows: every one but the sweep's moves later by as much as the limit exceeds 30 seconds, so a job
+         * that a schedule or a retry runs inline under the in-process runner leaves the drains after it their time. The
+         * tick's function's timeout follows (two of the server's invocations and the wait between them). Requests
+         * through the distribution still get CloudFront's 30 seconds to answer: the longer limit is for the tick, which
+         * invokes the server directly. Work longer than the limit allows belongs on the CodeBuild jobs runner.
+         */
+        readonly server?: { readonly timeoutSeconds?: number | undefined }
     }
     /** The deployment's name, as the app's own policy spells it (`Staging`, `Production`). */
     readonly environment: string

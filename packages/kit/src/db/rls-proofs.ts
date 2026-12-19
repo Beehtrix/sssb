@@ -7,8 +7,12 @@ import type { DbPort } from '../ports/db'
 import { jsonb } from './jsonb'
 import { keysetPage, parseDbKeysetCursor } from './keyset'
 import { peopleDirectoryProofs } from './people-directory-proofs'
+import { personalTokensProofs } from './personal-tokens-proofs'
+import { cliLoginCodesProofs } from './cli-login-codes-proofs'
 import { personalDataReplayProofs } from './personal-data-replay-proofs'
 import { personalDataProofs } from './personal-data-proofs'
+import { auditRetentionProofs } from './audit-retention-proofs'
+import { signInsProofs } from './sign-ins-proofs'
 import { webhookReplayProofs } from './webhook-replay-proofs'
 import type { DB } from './schema'
 import { runWithTenant } from './with-tenant'
@@ -1638,6 +1642,18 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
     // (./people-directory-proofs.ts); its erasure is proved with the eraser's, above.
     await peopleDirectoryProofs(context)
 
+    // ---- personal API tokens: `personal_tokens` (0039, safeinsights/sssb#108) ----
+    //
+    // Tenant isolation, the column grant and the stay-revoked trigger, no DELETE, the CHECKs, and the store's own
+    // statements as app_user. In its own module (./personal-tokens-proofs.ts); its erasure is proved with the eraser's.
+    await personalTokensProofs(context)
+
+    // ---- the command-line login's codes: `cli_login_codes` (0040, safeinsights/sssb#108) ----
+    //
+    // Tenant isolation, DELETE but no UPDATE, the CHECKs, and the store's approval and once-only take as app_user. In
+    // its own module (./cli-login-codes-proofs.ts); its erasure is proved with the eraser's.
+    await cliLoginCodesProofs(context)
+
     // ---- the replay's progress: `personal_data_replay_scans`, `personal_data_replay_targets` (0034, #401) ----
     //
     // Tenant isolation of both, and the replay's own functions on them as app_user. In its own module
@@ -1649,4 +1665,18 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
     // Not tenant-scoped and not app_user's: no grant, no read or write from a request transaction. Two stores built
     // apart over one database share their claims. In its own module (./webhook-replay-proofs.ts).
     await webhookReplayProofs(context)
+
+    // ---- audit retention's purge: `sssb_purge_audit_events` (0038, safeinsights/sssb#982) ----
+    //
+    // The one way a row leaves `audit_events`: a definer function only its owner may call, never app_user, that keeps to
+    // the tenant named, the cut-off and its limit, and the tick's run that records its audit rows. In its own module
+    // (./audit-retention-proofs.ts).
+    await auditRetentionProofs(context)
+
+    // ---- sign-in rows: `sign-in.succeeded` and `sign-in.failed` (0041, safeinsights/sssb#959, #108) ----
+    //
+    // Once per tenant, team and session, through a partial unique index and an insert that does nothing on a conflict;
+    // once per refused token in its window; and the trail still append-only for app_user. In its own module
+    // (./sign-ins-proofs.ts).
+    await signInsProofs(context)
 }

@@ -1,6 +1,7 @@
 import type { MantineThemeOverride } from '@mantine/core'
 import { existsSync, realpathSync } from 'node:fs'
 import type { AppContext } from '../../core/app-context'
+import type { ServerAuditListSubjectOf } from '../../core/audit-list'
 import path from 'node:path'
 import { expect } from 'vitest'
 import { auditSeam } from './audit-seam'
@@ -83,6 +84,15 @@ export interface ConformanceOptions {
      */
     appContext?: AppContext
     /**
+     * What the `audit-seam` check judges as the server-only seam's `auditListSubject` (`src/app-config/server.ts`,
+     * `ServerAuditListSubjectOf` from `@sssb/kit/core/audit-list`) when that seam does not load under Vitest, as an
+     * app's that imports its registry, and so `server-only`, does not. Pass the same function, over your fakes:
+     * `auditListSubject: (user) => deskSubjectFor(user, fakeDesks)`. Without it, a seam that does not load and whose
+     * source exports `auditListSubject` fails the check (opt the check out with a reason instead); one whose source does
+     * not name it leaves the audit seam's `auditListSubject` to be judged alone. A seam that loads is judged as it is, and this is not read.
+     */
+    auditListSubject?: ServerAuditListSubjectOf
+    /**
      * The parts of the app's theme that are functions or class maps, as it hands them to `ThemeProvider` and `DemoShell`
      * (`themeFunctions`): the `theme-contrast` check merges them into every theme it judges and asks their
      * `variantColorResolver` for Mantine's variants.
@@ -145,6 +155,7 @@ export function conformanceSuite(options: ConformanceOptions): void {
         ...(options.optOut ? { optOut: options.optOut } : {}),
         ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
         ...('appContext' in options ? { appContext: options.appContext } : {}),
+        ...(options.auditListSubject === undefined ? {} : { auditListSubject: options.auditListSubject }),
         ...(options.themeFunctions ? { themeFunctions: options.themeFunctions } : {}),
         ...(options.themeVariants ? { themeVariants: options.themeVariants } : {}),
         ...(options.orgIdSources === undefined ? {} : { orgIdSources: options.orgIdSources }),
@@ -187,6 +198,7 @@ export function registerConformanceSuite(options: ConformanceOptions & { appDirO
     const context: CheckContext = {
         appDir: path.resolve(options.appDir),
         ...('appContext' in options ? { appContext: { value: options.appContext } } : {}),
+        ...(options.auditListSubject === undefined ? {} : { auditListSubject: { value: options.auditListSubject } }),
         ...(options.orgIdSources === undefined ? {} : { orgIdSources: options.orgIdSources }),
         ...(options.themeFunctions || options.themeVariants
             ? {

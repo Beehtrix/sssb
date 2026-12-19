@@ -518,7 +518,8 @@ analyser — and importing one fails
 `pnpm lint` with the rule `sssb/public-surface`, which reads that map directly. Your Playwright specs may import
 less: Node loads a spec without your seam and without compiling anything under `node_modules`, so a spec reaches
 SSSB only through `@sssb/kit/testing/e2e`, which ships compiled and seam-free (today, the webhook signature
-verifier). A spec that needs one of your app's constants reads it from a module that imports nothing from SSSB
+verifier, the TOTP code a second-factor spec types, and the tour walk, `walkTour` and its parts, which `/sssb:new-tour`
+sets up). A spec that needs one of your app's constants reads it from a module that imports nothing from SSSB
 but types, as the showcase's pagination spec reads `apps/showcase/src/domain/ticket-page-size.ts`. If you find yourself
 reaching for an internal, that is a signal the capability needs a seam, not a wider fence; if a module
 really is part of the contract and merely has no importer yet, that is an SSSB change, which reaches you in a release
@@ -787,7 +788,7 @@ SSSB's demonstration app (`apps/showcase/src/app/api/audit/route.ts`):
 export async function GET(request: Request): Promise<Response> {
     return withPortErrors(request, async () => {
         const user = await auth.requireUser()
-        authorize(user, user.orgSlug, 'read', auditListSubjectFor(user))
+        authorize(user, user.orgSlug, 'read', await auditListSubjectFor(user))
         const params = new URL(request.url).searchParams
         const cursor = parseDbKeysetCursor(params.get('cursor'))
         if (cursor.kind === 'invalid') return Response.json({ error: 'invalid-cursor' }, { status: 400 })
@@ -800,6 +801,7 @@ export async function GET(request: Request): Promise<Response> {
                 {
                     query: parsed.query,
                     after: cursor.position ?? null,
+                    offerActors: params.get('actors') === '1', // a screen that lands on a later page asks once
                     limit: clampKeysetLimit(params.get('limit'), AUDIT_LIST_PAGE_SIZE),
                     timeZone: params.get('tz') || 'UTC',
                     translator: await getTranslations({ locale: user.locale }),
@@ -818,12 +820,34 @@ export async function GET(request: Request): Promise<Response> {
 
 The page and its glue are that app's `apps/showcase/src/app/[locale]/(protected)/org/activity/page.tsx` and
 `apps/showcase/src/app/[locale]/(protected)/org/activity/activity-glue.tsx`, and its hooks
-`apps/showcase/src/domain/audit-hooks.ts`. If you built your own index on `audit_events` to page it, drop it: SSSB's
+`apps/showcase/src/domain/audit-hooks.ts`. The page holds its filters and the page it shows in its URL:
+`parseAuditListQuery` reads both (`query` and `position`, a `cursor` and the `back` cursors of the pages before it,
+at most 20), and the glue moves between pages with `nextAuditListPosition` and `previousAuditListPosition`, pushing a
+history entry, so a reload, Back and a shared link land on the same page. Past the 20 most recent pages, Previous
+returns to the first. If you built your own index on `audit_events` to page it, drop it: SSSB's
 migration 0029 adds `audit_events_org_at_id_idx`. Each page of a search reads the team's whole trail for the people it
 may match, and a search that finds few rows walks most of it, so on a very long trail search is slow.
 
+The trail records sign-ins, which the list groups under "Sign-ins" (`sign-ins`, safeinsights/sssb#959):
+
+- **`sign-in.succeeded`**, a browser session's first request in a team: once per session per team, by the person, at
+  the moment the auth port first resolves it (`auth.getCurrentUser()` or `auth.requireUser()`), never for a session
+  still owing a required second factor or for a credential. Its detail is `session`, the first 16 hex digits of the
+  SHA-256 of the identity provider's session id (`AuthUser.session`), and `startedAt` where the provider says (the
+  simulated world does; Clerk's session token does not). It is written for the people the people directory records:
+  under the provider's organizations, a person with standing in a team bound to its provider organization; under a
+  fixed org source, only a person your `peopleDirectoryRecords` admits, and nobody without one, since a fixed org source
+  places everyone the provider signs in in the home org, another product's people included on a shared instance.
+  Migration 0041's partial unique index keeps it to one row however many servers see the session at
+  once, and a process asks the database once per session per team (again only after a write that failed or came too
+  late); the write holds a request at most a second and never fails one.
+- **`sign-in.failed`**, a personal API token refused against its own stored token ("People who call with a personal
+  API token"). The list leaves these out unless the reader asks: the screen's "Show failed sign-ins", `failed=1` in the
+  URL, which `parseAuditListQuery` reads as `query.failed` and `auditListQueryString` writes. That holds in every group,
+  the `sign-ins` group included, and in a search: choosing the group alone shows the successful ones.
+
 To show rows some other way, a page reads its org's rows of `audit_events` itself, inside `db.withTenant()`, after
-`authorize(user, user.orgSlug, 'read', auditListSubjectFor(user))` (or a narrower subject of your own), never
+`authorize(user, user.orgSlug, 'read', await auditListSubjectFor(user))` (or a narrower subject of your own), never
 `Membership` or `Org`, which every member may read. It leaves out `PERSONAL_COPY_AUDIT_ACTIONS`
 (`@sssb/kit/core/audit`), as the list does: a person's copy of their own data is theirs alone. It makes each row one
 line, who did what to which, with `describeAuditEvent(t, row, actors)` from `@sssb/kit/core/audit`.
@@ -847,6 +871,26 @@ wrote, `erased:<uuid>`: `resolveAuditActor` returns it unchanged and nothing loo
 person" without it, since one string ties all their rows together for whoever reads the trail. SSSB's own writers
 (`system:scheduler`) and machine credentials are labelled, never looked up. To name actors from a member list you
 already hold and may show, build the names with `auditActorsOf(orgId, members)`: it trusts you on both.
+
+### Keeping the audit trail for a period: `params.audit.retentionDays`
+
+By default the trail is kept forever. Set `params.audit.retentionDays` in `apps/<app>/config/params.ts` to a whole
+number of days from 30 to 36,500, and `SssbApp` sets `AUDIT_RETENTION_DAYS` on the server (a deployment not built by
+`SssbApp` sets the variable itself; one outside those bounds purges nothing, and every tick says so as an error line).
+The scheduled tick then deletes the rows written before the start of the UTC day that many days ago, last of its work:
+in each tenant, in a fresh random order, at most 1,000 of the oldest per tick, through `sssb_purge_audit_events`
+(framework migration 0038), a function only the server's own database connection may call and `app_user` never can. A
+row is kept for up to a day longer than the period, so a team's rows of one day go together. Each team where it purged
+anything but its own earlier markers gets an `audit.purged` row, by "Audit retention", saying how many rows went and the period, and a tick that deleted anything
+logs one line, `SSSB audit retention: purged deleted=… tenants=… retentionDays=… more=…`, whose terms
+`@sssb/kit/core/log-terms` exports as the record line `auditPurged` for a metric filter (`cloudWatchFilterPattern`);
+`SssbApp` builds no alarm from it. The tick's answer says what the purge did (`auditRetention`).
+
+An erasure's rows and a person's copy's go at the same age as the rest, but not while their request is open or has a
+run due: SSSB reads a request's own rows as its state (whether its hold was announced, what a replay found). The
+erasure log, the request rows and the agreement acceptances are not audit rows, and the purge never touches them. A
+deployment under a legal hold leaves the period undefined until the hold ends. Purged rows stay in database backups
+until those age out, and a restore brings them back for the next ticks to purge again.
 
 ## Where your data lives, and what SSSB guarantees for it
 
@@ -996,10 +1040,18 @@ the conformance suite's `job-schedules` check fails an app kind the seed alone s
       long daily job, so the personal-data work that job's tick had no time for runs soon (safeinsights/sssb#475,
       #486). Ticks that overlap both run every drain (safeinsights/sssb#922), so space them further apart than a tick
       runs.
-    - **A longer server timeout** is not a prop: the tick's windows below are written for the server's 30 seconds,
-      and nothing yet derives them from another (safeinsights/sssb#951). An app that raises it by an escape hatch
-      passes `runScheduledTick` a budget of its own.
-- **How much one tick does** is bounded, so a backlog cannot run the route past the server's 30-second limit: a tick's
+    - **A longer server timeout** is `params.server.timeoutSeconds` in `apps/<app>/config/params.ts` (30 to 180, 30 by
+      default; safeinsights/sssb#951): `SssbApp` sets the server function's timeout and `SERVER_TIMEOUT_SECONDS` from
+      it, and gives the tick's function two of those invocations and the wait between them. The kit derives the
+      tick's windows from it: every one but the sweep's moves later by as much as the limit exceeds 30 seconds, so a
+      job a schedule or a retry runs inline under the in-process runner leaves the drains after it their time, while
+      each keeps its distance from the end of the server's time. Requests through the distribution still get
+      CloudFront's 30 seconds; the longer limit serves the tick, which invokes the server directly. A budget of your
+      own written for a longer limit by hand (the deliveries' and retries' windows at the timeout less 14 seconds) can
+      go.
+- **How much one tick does** is bounded, so a backlog cannot run the route past the server's limit (the numbers below
+  are for the default 30 seconds; under a longer `params.server.timeoutSeconds` each but the sweep's is later by as
+  much): a tick's
   sweep for lost jobs fails at most 100, starting none after its first 2 seconds (this window, the schedules' and the
   retries' counted from the database's wake, below) (a CodeBuild read already under way
   may run past them: safeinsights/sssb#267); it spawns at most 100 due schedules, in
@@ -1012,8 +1064,10 @@ the conformance suite's `job-schedules` check fails an app kind the seed alone s
   number of tenants it can list in that time, it serves a fresh random set of them each tick, not none, and the rest
   wait for a later tick. What a tick leaves is not touched and the next tick takes it; the
   route's JSON says how much it left (`deferred`, at least that many, for schedules and inside `retries` and
-  `deliveries`; the sweep's is not reported) and why (`stoppedBy`: `'items'`, `'time'` or `null`). A server with a different limit passes its own
-  bounds: `runScheduledTick({ budget: { maxDeliveries: 50, deliveriesWindowMs: 40_000 } })`, every field optional, and one that is not a usable bound (`NaN`, `0`) throws.
+  `deliveries`; the sweep's is not reported) and why (`stoppedBy`: `'items'`, `'time'` or `null`). A route that wants
+  other bounds passes its own: `runScheduledTick({ budget: { maxDeliveries: 50, deliveriesWindowMs: 40_000 } })`, every
+  field optional (one left out is the default the server's limit gives it), and one that is not a usable bound (`NaN`,
+  `0`) throws.
 - **The database is woken first** (safeinsights/sssb#361): the tick's first call is a one-row read, through the RDS Data
   API driver's wait for a paused cluster, and the sweep's, the schedules' and the retries' windows count from when it
   answers, so a 14-second resume costs them none of their time. Two limits keep the tick in the server's 30 seconds
@@ -1111,28 +1165,54 @@ and its `release()` when the handler throws or answers 5xx, as SSSB's showcase d
   handler throws or answers 5xx the message is released, so a copy of it can run the handler again. In `pnpm dev` both
   wrappers verify against the per-checkout dev secret instead of the variable.
 
-## People who call with a token of your own
+## People who call with a personal API token
 
-A route a person may call from a command-line tool, with a personal API token your app issued, as well as from the
-browser with their session, resolves its caller with `requirePersonCaller` (`@sssb/kit/server-lib/person-caller`) and
-authorizes the actor it returns. One handler serves both:
+SSSB ships personal API tokens (safeinsights/sssb#108). A person mints one on their profile, through their session
+(and a recent second factor where the deployment requires one), names it, picks an expiry, and copies it once: SSSB
+keeps only its hash. A command-line tool, a script or an agent sends it in `x-sssb-token` and acts as that person in
+the team they were acting in when they minted it. To offer them, mount the kit's three handlers
+(`@sssb/kit/server-lib/personal-token-handlers`, the guide's `callers-and-tokens` topic says where) and render
+`PersonalTokensSection` (`@sssb/kit/components/personal-tokens/personal-tokens-section`) on the profile. A route that
+takes a token passes SSSB's verifier, `personalTokens` from `@sssb/kit/server-lib/personal-tokens`, to
+`requirePersonCaller`, below. A person's tokens are erased with them and listed, without their hashes, in their copy of
+their data; a token stops when it is revoked, when it expires, and when its person is no longer a member of its team.
+A stopped token that is sent again is a 401 like any other, and SSSB's verifier writes `sign-in.failed` on its team's
+audit trail, as its owner, with the token as the credential and the reason (`revoked`, `expired` or `standing`), at
+most once per token, about 20 rows per person per team and about 500 per team, in 15 minutes (counted without a lock,
+so writes at the same instant can pass a cap by about their number; a `standing` row is never capped) ("Showing the
+audit trail"). It writes none for a token
+that stopped more than 7 days ago, nor for one revoked because its owner left the team (`standing`, `member-removed`),
+beyond the one `standing` row of the refusal that found them gone. A token that matches no stored token names no team: it is
+a line in the server's log, at most one a minute.
+A command-line tool on the person's own machine gets its token through SSSB's loopback login: the CLI opens your
+approval page with a PKCE challenge and its `127.0.0.1` redirect, the person approves from their session, and the CLI
+trades the one-time code it is sent back for a token. Mount the kit's two handlers
+(`@sssb/kit/server-lib/cli-login-handlers`) and the approval screen as the guide's `callers-and-tokens` topic says, and
+copy SSSB's reference client into your CLI (SSSB's recipe `docs/recipes/cli-login.md`). A login your app approves
+itself (a device login for a machine with no browser: SSSB's is a later phase of #108) issues its token with
+`issuePersonalToken` after its own `authorize` and step-up.
+
+A route a person may call from a command-line tool, with a personal API token, as well as from the browser with their
+session, resolves its caller with `requirePersonCaller` (`@sssb/kit/server-lib/person-caller`) and authorizes the actor
+it returns. One handler serves both:
 
 ```ts
 import { authorize } from '@sssb/kit/authz/authorize'
 import { requirePersonCaller } from '@sssb/kit/server-lib/person-caller'
-import { cliTokens } from '@/domain/cli-tokens'
+import { personalTokens } from '@sssb/kit/server-lib/personal-tokens'
 import { withPortErrors } from '../respond'
 
 export async function POST(request: Request): Promise<Response> {
     return withPortErrors(request, async () => {
-        const { actor, tenantId, org } = await requirePersonCaller(request, cliTokens)
+        const { actor, tenantId, org } = await requirePersonCaller(request, personalTokens)
         authorize(actor, 'create', { type: 'Item', orgId: org.id })
         // … db.withTenant(tenantId, …)
     })
 }
 ```
 
-- **The verifier is yours**, `{ header, verify }` (`PersonCredentialVerifier`), in a module of its own and imported by
+- **The verifier is SSSB's or yours.** SSSB's is `personalTokens`; one of your own, for a token your app issues, is
+  `{ header, verify }` (`PersonCredentialVerifier`), in a module of its own and imported by
   name, or as a member of a namespace import (`import * as tokens from …`, then `tokens.cli`): the authorization check
   refuses one written in the route, which could return anyone, and a property of an imported object, which any module
   can replace. `header` is `x-` and
@@ -1154,7 +1234,10 @@ export async function POST(request: Request): Promise<Response> {
   `Sec-Fetch-Site`, and sends a JSON body on a POST, PUT or PATCH; a file goes through a storage upload target, as a
   browser's does.
 - **A login trade** (a route that turns a one-time code a signed-in person approved in the browser into a token) acts
-  as nobody yet: the approval, made with the session, is where `authorize` runs. Name the trade in your
+  as nobody yet: the approval, made with the session, is where `authorize` runs. A command-line login's trade is
+  SSSB's, `cliLoginTokenPOST` mounted at `cli-login/token/route.ts`, which SSSB's own exemption covers: an entry of
+  yours for that path, or a prefix over it, overlaps SSSB's and fails the check, and a route of your own there is
+  judged by SSSB's entry. A trade for a login of your own (a device login) lives at another path: name it in your
   `authz-exemptions.mjs`, its reason the possession of the approved code, with a `calls` gate on the function that
   redeems it (`{ kind: 'calls', callees: ['redeemLoginCode'] }`), as SSSB exempts its invite acceptance. A handler whose
   exemption's gate holds passes whatever it does or does not authorize.
@@ -1162,7 +1245,7 @@ export async function POST(request: Request): Promise<Response> {
   the header through `headers()` inside itself is out of its sight: it would pass unseen, which is exactly the shape
   `requirePersonCaller` replaces.
 
-SSSB issues, stores and revokes no tokens yet (safeinsights/sssb#108); when it does, its verifier plugs in here.
+An app's own verifier records no `sign-in.failed`: that row is SSSB's personal API tokens' alone.
 
 ## Machines that call your app: service keys
 
@@ -1478,7 +1561,8 @@ sets `AUTH_PEOPLE_DIRECTORY` from it.
 - **`'sign-in'`** (the default): the auth port records each signed-in person in `people_directory` from their own
   session, per team they act in: their name and, only while the provider says it is verified, their primary address.
   Under the provider's organizations it records a person with standing in a bound team; under a fixed org source,
-  only those a `peopleDirectoryRecords` admits, and nobody without one: export it from
+  only those a `peopleDirectoryRecords` admits, and nobody without one (the same rule decides whose sign-ins the audit
+  trail records): export it from
   `apps/<app>/src/app-config/server.ts`, the server-only seam, where it may read your deployment's parameters (admins
   the deployment configures), or from the abilities seam, which the browser bundles too (safeinsights/sssb#558).
   `loadPeopleNames` and
@@ -1818,6 +1902,8 @@ in them. The steps say why each is there:
 1. **Read the notes of every release after yours, in order.** Every entry sits in one of four sections, which are always there ("Seam changes", "Framework migrations", "Operator
    actions", "Scaffold changes to apply by hand"), or under "Other changes", and says whether its action is required,
    optional or none, what changed, what to do ("To adopt") and the local code it makes deletable ("Now deletable").
+   An entry whose action is required may ask for a change made and deployed on the release you are leaving (a rename
+   a new framework migration would otherwise collide with): make it before step 2.
 2. **Move every `@sssb/*` package to the new version, together.** Each package of the workspace that uses one
    declares it: the root `package.json` (`@sssb/tools`), `apps/<app>/package.json` (`@sssb/kit`, `@sssb/tools`,
    `@sssb/eslint-plugin`) and `apps/<app>/infra/package.json` (`@sssb/cdk`, `@sssb/tools`), plus any package of your

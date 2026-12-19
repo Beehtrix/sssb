@@ -768,3 +768,48 @@ describe('AuditEvent', () => {
             expect(defineAbilitiesFor(machine(kind)).can('read', trail)).toBe(false)
     })
 })
+
+describe('PersonalToken', () => {
+    const own = { type: 'PersonalToken' as const, ownerId: 'user-1', orgId: ORG_A }
+
+    test('its owner, through a session, may mint, list and revoke their own, and do nothing else with it', () => {
+        for (const role of ['admin', 'member', 'restricted', 'none'] as const) {
+            const ability = defineAbilitiesFor(actor({ role, restricted: role === 'restricted' || role === 'none' }))
+            for (const action of ['create', 'read', 'delete'] as const) expect(ability.can(action, own)).toBe(true)
+            for (const action of ['update', 'manage', 'erase'] as const) expect(ability.can(action, own)).toBe(false)
+        }
+    })
+
+    test("nobody acts on another person's token, nor on one naming no owner", () => {
+        const ability = defineAbilitiesFor(actor({ role: 'admin' }))
+        for (const action of ['create', 'read', 'delete'] as const) {
+            expect(ability.can(action, { ...own, ownerId: 'user-2' })).toBe(false)
+            expect(ability.can(action, { ...own, ownerId: '' })).toBe(false)
+            expect(ability.can(action, { type: 'PersonalToken', orgId: ORG_A })).toBe(false)
+        }
+    })
+
+    test("an operator's manageAll reaches no one else's token: it is decided before the superpower", () => {
+        const operator = defineAbilitiesFor(actor({ role: 'admin', manageAll: true }))
+        expect(operator.can('manage', { type: 'Org', orgId: ORG_B })).toBe(true)
+        for (const action of ['create', 'read', 'delete'] as const) {
+            expect(operator.can(action, { ...own, ownerId: 'user-2' })).toBe(false)
+        }
+    })
+
+    test("a token or an email never mints one, though it may list and revoke its own person's", () => {
+        for (const kind of ['api-token', 'inbound-email', 'fixture-badge'] as const) {
+            const ability = defineAbilitiesFor(actor({ role: 'admin', credential: { kind, id: 'c-1' } }))
+            expect(ability.can('create', own)).toBe(false)
+            expect(ability.can('read', own)).toBe(true)
+        }
+        // An actor that states no credential is no session either.
+        expect(defineAbilitiesFor(actor({ role: 'admin', credential: undefined })).can('create', own)).toBe(false)
+    })
+
+    test('a machine may do nothing with one', () => {
+        for (const action of ['create', 'read', 'delete'] as const) {
+            expect(defineAbilitiesFor(machine()).can(action, own)).toBe(false)
+        }
+    })
+})

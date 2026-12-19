@@ -38,7 +38,8 @@ async function mount(props: Partial<Parameters<typeof AuditListScreen>[0]> = {})
     document.body.append(container)
     const root = createRoot(container)
     const onQueryChange = vi.fn<(query: AuditListQuery) => void>()
-    const onLoadMore = vi.fn(async () => {})
+    const onPrevious = vi.fn<() => void>()
+    const onNext = vi.fn<() => void>()
     const draw = () =>
         root.render(
             <NextIntlClientProvider locale="en" messages={mergeMessages(enFramework as MessageTree, APP)}>
@@ -51,8 +52,10 @@ async function mount(props: Partial<Parameters<typeof AuditListScreen>[0]> = {})
                             { id: 'jobs', owner: 'framework' },
                         ]}
                         actors={[{ id: 'fixture-lead', label: 'Ada Keeper' }]}
-                        hasMore={false}
-                        onLoadMore={onLoadMore}
+                        hasPrevious={false}
+                        hasNext={false}
+                        onPrevious={onPrevious}
+                        onNext={onNext}
                         onQueryChange={onQueryChange}
                         {...latest}
                     />
@@ -72,7 +75,7 @@ async function mount(props: Partial<Parameters<typeof AuditListScreen>[0]> = {})
     const all = (id: string) => [...container.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)]
     const one = (id: string) => all(id)[0]
     const text = () => container.textContent ?? ''
-    return { container, one, all, text, onQueryChange, onLoadMore, rerender }
+    return { container, one, all, text, onQueryChange, onPrevious, onNext, rerender }
 }
 
 /** React's controlled inputs ignore a plain value write: set it through the element's own setter. */
@@ -118,6 +121,33 @@ describe('AuditListScreen', () => {
         expect(one('audit-list-detail')?.textContent).toBe('only a line')
     })
 
+    it('badges how an actor came when it was not a session, in words, never the kind itself', async () => {
+        const { all } = await mount({
+            rows: [
+                row({ id: 'token', credentialKind: 'api-token' }),
+                row({ id: 'key', credentialKind: 'service-key' }),
+                row({ id: 'mail', credentialKind: 'inbound-email' }),
+                row({ id: 'app', credentialKind: 'fixture-badge' }),
+                row({ id: 'session', credentialKind: 'session' }),
+                row({ id: 'none', credentialKind: null }),
+                row({ id: 'unsaid' }),
+            ],
+        })
+        const badges = all('audit-list-row').map(
+            (tr) => tr.querySelector('[data-testid="audit-list-credential"]')?.textContent ?? null,
+        )
+        expect(badges).toEqual([
+            'by API token',
+            'by service key',
+            'by email',
+            'by another credential',
+            null,
+            null,
+            null,
+        ])
+        expect(all('audit-list-table')[0]!.textContent).not.toContain('fixture-badge')
+    })
+
     it('shows the filters, with SSSB’s and the app’s group labels', async () => {
         const { one } = await mount()
         const options = [...one('audit-list-group')!.querySelectorAll('option')].map((o) => o.textContent)
@@ -140,6 +170,37 @@ describe('AuditListScreen', () => {
             from: '2026-12-01',
             q: 'moor',
         })
+    })
+
+    it('leaves failed sign-ins out until asked, and hands the choice back with the other filters', async () => {
+        const { one, onQueryChange, container } = await mount({ query: { group: 'jobs' } })
+        const failed = one('audit-list-failed') as HTMLInputElement
+        expect(failed.type).toBe('checkbox')
+        expect(failed.checked).toBe(false)
+        expect(container.textContent).toContain('Show failed sign-ins')
+        await act(async () => {
+            failed.click()
+        })
+        // Applied with the form, as every filter is.
+        expect(onQueryChange).not.toHaveBeenCalled()
+        await submit(one('audit-list-filters')!)
+        expect(onQueryChange).toHaveBeenLastCalledWith({ group: 'jobs', failed: true })
+        await act(async () => {
+            failed.click()
+        })
+        await submit(one('audit-list-filters')!)
+        expect(onQueryChange).toHaveBeenLastCalledWith({ group: 'jobs' })
+    })
+
+    it('starts with failed sign-ins shown when the query asks, and clears that too', async () => {
+        const { one, onQueryChange } = await mount({ query: { failed: true } })
+        const failed = one('audit-list-failed') as HTMLInputElement
+        expect(failed.checked).toBe(true)
+        await act(async () => {
+            one('audit-list-clear')!.click()
+        })
+        expect(onQueryChange).toHaveBeenCalledWith({})
+        expect(failed.checked).toBe(false)
     })
 
     it('starts from the query, offers to clear it, and keeps a chosen person who is not offered', async () => {
@@ -191,40 +252,39 @@ describe('AuditListScreen', () => {
         expect(status.textContent).toContain('2 entries shown')
     })
 
-    it('keeps the focus on “show more”, then moves it to the status line once there is no more', async () => {
-        // As the glue and the demo do: the new rows are in before the promise resolves.
-        let landed = () => {}
-        const { one, rerender } = await mount({
-            hasMore: true,
-            rows: [row({})],
-            onLoadMore: () => new Promise<void>((resolve) => (landed = resolve)),
-        })
-        const more = one('audit-list-load-more')!
-        more.focus()
+    it('keeps the focus on the page button pressed, marking it unavailable once there is no page that way', async () => {
+        const { one, rerender, onNext } = await mount({ hasNext: true, rows: [row({})] })
+        const next = one('audit-list-next')!
+        next.focus()
         await act(async () => {
-            more.click()
+            next.click()
         })
-        expect(document.activeElement).toBe(more)
-        expect(more.getAttribute('aria-disabled')).toBe('true')
-        expect(one('audit-list-status')!.textContent).toContain('Loading')
-        await rerender({ hasMore: false })
+        expect(onNext).toHaveBeenCalledTimes(1)
+        // The glue loads the next page: neither button acts meanwhile, and both stay, the focus with them.
+        await rerender({ loading: true, rows: [], hasPrevious: true, hasNext: false })
+        expect(one('audit-list-next')).toBe(next)
+        expect(document.activeElement).toBe(next)
+        expect(next.getAttribute('aria-disabled')).toBe('true')
+        expect(one('audit-list-previous')!.getAttribute('aria-disabled')).toBe('true')
+        // The last page landed: Previous acts, Next does not, and pressing it does nothing.
+        await rerender({ loading: false, rows: [row({})] })
+        expect(one('audit-list-previous')!.getAttribute('aria-disabled')).toBe('false')
         await act(async () => {
-            landed()
+            next.click()
         })
-        expect(document.activeElement).toBe(one('audit-list-status'))
+        expect(onNext).toHaveBeenCalledTimes(1)
+        expect(document.activeElement).toBe(next)
     })
 
-    it('leaves focus on a filter control after “show more” when more remains', async () => {
-        const { one, rerender } = await mount({ hasMore: true, rows: [row({})] })
-        await act(async () => {
-            one('audit-list-load-more')!.click()
-        })
+    it('leaves focus on a filter control when new filters replace the pages', async () => {
+        const { one, rerender } = await mount({ hasNext: true, rows: [row({})] })
         const apply = one('audit-list-apply')!
         await submit(one('audit-list-filters')!)
         apply.focus()
-        // The new query's page is not in yet: no button, and focus stays where the person put it.
-        await rerender({ hasMore: false, loading: true, query: { group: 'jobs' } })
+        // The new query's page is not in yet: no pager, and focus stays where the person put it.
+        await rerender({ hasNext: false, loading: true, query: { group: 'jobs' } })
         expect(document.activeElement).toBe(apply)
+        expect(one('audit-list-pager')).toBeUndefined()
     })
 
     it('clears what was typed and not applied, and reads a pasted tab as a space', async () => {
@@ -254,12 +314,21 @@ describe('AuditListScreen', () => {
         expect((await mount({ loading: true })).one('audit-list-loading')).toBeDefined()
     })
 
-    it('offers more only when there is more, and asks for it', async () => {
-        expect((await mount()).one('audit-list-load-more')).toBeUndefined()
-        const { one, onLoadMore } = await mount({ hasMore: true, rows: [row({})] })
+    it('offers Previous and Next only when there is a page that way, in a labelled nav, and asks for it', async () => {
+        expect((await mount()).one('audit-list-pager')).toBeUndefined()
+        const { one, onNext, onPrevious } = await mount({ hasPrevious: true, hasNext: true, rows: [row({})] })
+        expect(one('audit-list-pager')!.tagName).toBe('NAV')
+        expect(one('audit-list-pager')!.getAttribute('aria-label')).toBe('Pages of activity')
+        expect(one('audit-list-previous')!.textContent).toBe('Previous page')
+        expect(one('audit-list-next')!.textContent).toBe('Next page')
         await act(async () => {
-            one('audit-list-load-more')!.click()
+            one('audit-list-previous')!.click()
+            one('audit-list-next')!.click()
         })
-        expect(onLoadMore).toHaveBeenCalledTimes(1)
+        expect(onPrevious).toHaveBeenCalledTimes(1)
+        expect(onNext).toHaveBeenCalledTimes(1)
+        // The first page: Next alone acts.
+        const first = await mount({ hasNext: true, rows: [row({})] })
+        expect(first.one('audit-list-previous')!.getAttribute('aria-disabled')).toBe('true')
     })
 })

@@ -630,6 +630,10 @@
             "peopleDirectory": {
                 "title": "Your name in each team",
                 "description": "The name and verified email address the app recorded from your own sessions, in each team you used, and when it first and last saw you there."
+            },
+            "personalTokens": {
+                "title": "Your personal API tokens",
+                "description": "The personal API tokens you made, in each team: what you called each, when you made it, when it expires, when it was last used, and when and why it was revoked. Never the token itself, which the app does not keep."
             }
         },
         "readme": {
@@ -672,6 +676,82 @@
         "eraseStatusBlocked": "Waiting: something still has to be handed over first",
         "eraseCancel": "Cancel the erasure",
         "error": "That did not work, and nothing changed. Try again, or ask an operator for help."
+    },
+    "personalTokens": {
+        "title": "Personal API tokens",
+        "hint": "A token lets a command-line tool act as you. Send it in the {header} request header.",
+        "labelLabel": "What is it for?",
+        "expiryLabel": "Expires",
+        "expiryDays": "After {days, plural, one {# day} other {# days}}",
+        "expiryNever": "Never",
+        "create": "Create token",
+        "secretTitle": "Your new token",
+        "secretHint": "Copy it now. It will not be shown again.",
+        "copy": "Copy",
+        "copied": "Copied",
+        "done": "Done",
+        "empty": "You have no tokens.",
+        "columns": {
+            "label": "Name",
+            "team": "Team",
+            "created": "Created",
+            "expires": "Expires",
+            "lastUsed": "Last used",
+            "status": "Status",
+            "actions": "Actions"
+        },
+        "blank": "—",
+        "never": "Never",
+        "neverUsed": "Never used",
+        "status": {
+            "active": "Active",
+            "expired": "Expired",
+            "revoked": "Revoked"
+        },
+        "revokedReason": {
+            "owner": "Revoked by you",
+            "standing": "Revoked: you no longer have access",
+            "member-removed": "Revoked: you left the team"
+        },
+        "revoke": "Revoke",
+        "revokeAria": "Revoke the token {label}",
+        "revokeConfirm": "Revoke?",
+        "yes": "Yes",
+        "no": "No",
+        "errors": {
+            "invalid-label": "Give the token a name of up to 100 characters.",
+            "invalid-expiry": "Choose how long the token lasts.",
+            "too-many": "You have too many tokens. Revoke one, or try again tomorrow.",
+            "erasing": "Tokens can't be made while your data is being erased.",
+            "failed": "That did not work, and nothing changed. Try again.",
+            "revokeFailed": "The token could not be revoked. Try again."
+        }
+    },
+    "cliLogin": {
+        "title": "Sign in a command-line tool",
+        "intro": "Approving gives this tool a personal API token that acts as you in the team {team}.",
+        "address": "The tool is waiting at {address}. Approve only if you started it in your terminal.",
+        "labelLabel": "Token name",
+        "defaultLabel": "Command-line tool",
+        "expiryLabel": "Expires",
+        "expiryDays": "{days} days",
+        "expiryNever": "Never",
+        "approve": "Approve",
+        "deny": "Deny",
+        "done": "Approved. You can return to your terminal.",
+        "denied": "Denied. You can return to your terminal.",
+        "invalidRedirect": "This sign-in link is not valid.",
+        "invalidRequest": "The request from the tool is not valid.",
+        "returnToTool": "Return to the tool",
+        "errors": {
+            "failed": "Could not approve. Try again.",
+            "invalid-request": "The request from the tool is not valid.",
+            "invalid-label": "Enter a token name of up to 100 characters.",
+            "invalid-expiry": "That expiry is not allowed.",
+            "erasing": "Your data is being erased, so a token cannot be made.",
+            "too-many": "Too many sign-ins approved today. Try again tomorrow.",
+            "late": "That took too long. Approve again."
+        }
     },
     "personalDataRequests": {
         "title": "Personal data requests",
@@ -763,13 +843,15 @@
             "someone": "Someone",
             "erased": "An erased person",
             "machine": "A service credential ({id})",
-            "system": "The app"
+            "system": "System"
         },
         "systemActors": {
             "scheduler": "The scheduler",
             "webhooks": "Webhook delivery",
             "inbound-email": "Inbound email",
-            "erasure-replay": "Erasure replay"
+            "erasure-replay": "Erasure replay",
+            "audit-retention": "Audit retention",
+            "personal-tokens": "Personal API tokens"
         },
         "actions": {
             "membership": {
@@ -806,6 +888,20 @@
                 "time-zone-set": "changed the team's time zone",
                 "renamed": "renamed the team"
             },
+            "audit": {
+                "purged": "deleted audit entries older than the retention period"
+            },
+            "personal-token": {
+                "created": "made a personal API token",
+                "revoked": "revoked a personal API token"
+            },
+            "sign-in": {
+                "succeeded": "signed in",
+                "failed": "tried to use a personal API token that no longer works"
+            },
+            "cli-login": {
+                "approved": "approved a command-line sign-in"
+            },
             "personal-data": {
                 "erasure-requested": "asked for a person's data to be erased",
                 "erasure-approved": "approved a person's erasure",
@@ -828,8 +924,15 @@
         "actor": {
             "machine": "A service credential"
         },
+        "credential": {
+            "api-token": "by API token",
+            "service-key": "by service key",
+            "inbound-email": "by email",
+            "other": "by another credential"
+        },
         "groups": {
             "team": "Team",
+            "sign-ins": "Sign-ins",
             "jobs": "Jobs and schedules",
             "integrations": "Webhooks and inbound email",
             "personal-data": "Data erasures"
@@ -850,12 +953,15 @@
         "open": "Open",
         "empty": "No activity yet.",
         "emptyFiltered": "Nothing matches these filters.",
-        "loadMore": "Show more",
+        "previous": "Previous page",
+        "next": "Next page",
+        "pages": "Pages of activity",
         "loading": "Loading activity…",
         "failed": "The activity could not be loaded. Change or clear the filters and try again.",
-        "actorLabel": "Person",
+        "actorLabel": "Who",
         "shown": "{count, plural, one {# entry} other {# entries}} shown",
         "searchTooShort": "Type at least two characters.",
-        "selectedGroup": "Selected type"
+        "selectedGroup": "Selected type",
+        "showFailed": "Show failed sign-ins"
     }
 }

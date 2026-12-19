@@ -1,24 +1,22 @@
 import { worldNow } from '../adapters/fake/clock'
 import { publicOrigin } from '../adapters/edge-headers'
+import { auditRetentionDays } from '../adapters/audit-retention'
 import { auth, db, erasureLog, isSimulated, jobs, personalDataExportMaxBytes, storageInUse } from '../adapters/index'
 import {
     beforeDeadline,
     DEFAULT_DRAIN_MAX_ITEMS,
     DEFAULT_ERASURE_REPLAY_MAX_ITEMS,
     DELIVERIES_WINDOW_MS,
-    ERASURE_REPLAY_WINDOW_MS,
-    PERSONAL_DATA_ERASE_DEADLINE_MS,
-    PERSONAL_DATA_EXPORT_DEADLINE_MS,
     PERSONAL_DATA_EXPORT_MIN_START_MS,
-    PERSONAL_DATA_EXPORTS_WINDOW_MS,
     PERSONAL_DATA_MAX_SHIFT_MS,
     PERSONAL_DATA_WINDOW_MS,
-    RETRIES_WINDOW_MS,
-    SCHEDULES_WINDOW_MS,
     START_LEEWAY_MS,
-    SWEEP_WINDOW_MS,
     resolveDrainBudget,
+    type DrainBudget,
+    tickWindowsFor,
 } from '../db/drain-budget'
+import { deploymentServerTimeoutMs } from '../adapters/server-timeout'
+import { SERVER_TIMEOUT_DEFAULT_MS } from '../core/server-timeout'
 import { runDueRetries } from '../db/jobs'
 import type { PersonalDataDrainResult } from '../db/personal-data-drain'
 import { runDueSchedules } from '../db/schedules'
@@ -29,6 +27,7 @@ import { DatabaseUnavailableError } from '../ports/errors'
 import type { PersonalDataRunDeps } from './personal-data'
 import type { ErasureReplayResult } from './personal-data-replay'
 import { runPersonalDataTick } from './personal-data-tick'
+import { type AuditRetentionResult, runAuditRetention } from './audit-retention'
 import { dispatchWebhook } from './webhook-dispatch'
 
 /**
@@ -70,7 +69,8 @@ import { dispatchWebhook } from './webhook-dispatch'
  * the windows count from when it answers, so a cluster that takes 14 seconds to resume costs the drains none of theirs.
  * Each window keeps its length after the wake, but no sweep, spawn or retry starts later than `START_LEEWAY_MS` after
  * the deliveries' window, and the deliveries' window still counts from the request's start, since what follows its last
- * delivery (the POST's 10 seconds) fills the rest of the server's 30. The personal-data work's windows count from the
+ * delivery (the POST's 10 seconds) fills the rest of the server's limit (30 seconds unless the deployment declares a
+ * longer one, from which every window but the sweep's is derived: safeinsights/sssb#951). The personal-data work's windows count from the
  * request's start too, for the same reason, and it runs only after the wake answered. When the drains before it ran past
  * the deliveries' window (a long wake, a slow delivery, or a job the in-process jobs runner ran inline from a schedule or
  * a retry), its windows move later by as much, at most 4 seconds (safeinsights/sssb#471). On a database that answers at
@@ -127,6 +127,11 @@ export interface ScheduledTickResult {
      * that is up, the resume on one that was paused (safeinsights/sssb#361).
      */
     wakeMs: number
+    /**
+     * What the audit purge did in this tick (safeinsights/sssb#982, ./audit-retention.ts): present only where the
+     * deployment sets a period (`AUDIT_RETENTION_DAYS`) and the purge ran.
+     */
+    auditRetention?: AuditRetentionResult
 }
 
 /** The parts of a tick, in the order it runs them. */
@@ -179,8 +184,9 @@ const PERSONAL_DATA_ERASURES_KEPT_MS = PERSONAL_DATA_WINDOW_MS - DELIVERIES_WIND
 const MAX_TIMER_MS = 2_147_483_647
 
 /**
- * How much one tick may start (../db/drain-budget.ts, safeinsights/sssb#97). The defaults suit SSSB's deployment, a
- * server with a 30-second limit: change them only for a server whose limit differs, or to drain less per tick.
+ * How much one tick may start (../db/drain-budget.ts, safeinsights/sssb#97). The default windows are derived from the
+ * server's time limit, 30 seconds unless the deployment declares a longer one (`params.server.timeoutSeconds`, which
+ * `SssbApp` passes as `SERVER_TIMEOUT_SECONDS`; safeinsights/sssb#951): change them only to drain less per tick.
  */
 export interface TickBudget {
     /** The most lost jobs one tick's sweep fails (safeinsights/sssb#252); optional, so a full budget written before it still is one. */
@@ -205,9 +211,9 @@ export interface TickBudget {
     retriesWindowMs: number
     /**
      * Milliseconds from the tick's start, the request's, after which no delivery is attempted: what follows the last
-     * delivery (its POST's 10 seconds) has to fit in the server's limit however long the wake took. A server whose limit
-     * differs sets this to its limit less 14 seconds, and the latest start of the sweep, the schedules and the retries
-     * (`START_LEEWAY_MS` after it) moves with it.
+     * delivery (its POST's 10 seconds) has to fit in the server's limit however long the wake took. By default the
+     * server's limit less 14 seconds (16 under a 30-second limit); the latest start of the sweep, the schedules and the
+     * retries (`START_LEEWAY_MS` after it) moves with it.
      */
     deliveriesWindowMs: number
     /** The most due personal-data erasures one tick runs (safeinsights/sssb#101); optional, as `maxSweep`. */
@@ -232,23 +238,37 @@ export interface TickBudget {
      * optional, as `maxSweep`.
      */
     erasureReplayWindowMs?: number
+    /** The most tenants one tick's audit purge gives a batch (safeinsights/sssb#982); optional, as `maxSweep`. */
+    maxAuditRetention?: number
+    /** Milliseconds from the tick's start after which the audit purge starts no batch; optional, as `maxSweep`. */
+    auditRetentionWindowMs?: number
 }
 
-const DEFAULT_TICK_BUDGET: Required<TickBudget> = {
-    maxSweep: DEFAULT_DRAIN_MAX_ITEMS,
-    sweepWindowMs: SWEEP_WINDOW_MS,
-    maxSchedules: DEFAULT_DRAIN_MAX_ITEMS,
-    maxRetries: DEFAULT_DRAIN_MAX_ITEMS,
-    maxDeliveries: DEFAULT_DRAIN_MAX_ITEMS,
-    schedulesWindowMs: SCHEDULES_WINDOW_MS,
-    retriesWindowMs: RETRIES_WINDOW_MS,
-    deliveriesWindowMs: DELIVERIES_WINDOW_MS,
-    maxPersonalData: DEFAULT_DRAIN_MAX_ITEMS,
-    personalDataWindowMs: PERSONAL_DATA_WINDOW_MS,
-    maxPersonalDataExports: DEFAULT_DRAIN_MAX_ITEMS,
-    personalDataExportsWindowMs: PERSONAL_DATA_EXPORTS_WINDOW_MS,
-    maxErasureReplay: DEFAULT_ERASURE_REPLAY_MAX_ITEMS,
-    erasureReplayWindowMs: ERASURE_REPLAY_WINDOW_MS,
+/**
+ * The tick's default budget for a server whose time limit is `serverTimeoutMs` (safeinsights/sssb#951): the windows of
+ * `tickWindowsFor` (../db/drain-budget.ts), the same as SSSB's constants at 30 seconds, and the item bounds, which a
+ * longer limit does not raise (a drain's bound on what it starts is about one tick's share of the work, not its time).
+ */
+function defaultTickBudget(serverTimeoutMs: number): Required<TickBudget> {
+    const windows = tickWindowsFor(serverTimeoutMs)
+    return {
+        maxSweep: DEFAULT_DRAIN_MAX_ITEMS,
+        sweepWindowMs: windows.sweepWindowMs,
+        maxSchedules: DEFAULT_DRAIN_MAX_ITEMS,
+        maxRetries: DEFAULT_DRAIN_MAX_ITEMS,
+        maxDeliveries: DEFAULT_DRAIN_MAX_ITEMS,
+        schedulesWindowMs: windows.schedulesWindowMs,
+        retriesWindowMs: windows.retriesWindowMs,
+        deliveriesWindowMs: windows.deliveriesWindowMs,
+        maxPersonalData: DEFAULT_DRAIN_MAX_ITEMS,
+        personalDataWindowMs: windows.personalDataWindowMs,
+        maxPersonalDataExports: DEFAULT_DRAIN_MAX_ITEMS,
+        personalDataExportsWindowMs: windows.personalDataExportsWindowMs,
+        maxErasureReplay: DEFAULT_ERASURE_REPLAY_MAX_ITEMS,
+        erasureReplayWindowMs: windows.erasureReplayWindowMs,
+        maxAuditRetention: DEFAULT_DRAIN_MAX_ITEMS,
+        auditRetentionWindowMs: windows.auditRetentionWindowMs,
+    }
 }
 
 /** The options `runScheduledTick` and `scheduledTickResponse` take. */
@@ -259,12 +279,20 @@ export interface ScheduledTickOptions {
     clock?: () => number
     /** The draws that shuffle the tenants and their rows: `Math.random` unless a test passes its own. */
     random?: () => number
+    /**
+     * The server's time limit in milliseconds, which the default windows and the personal-data work's deadlines are
+     * derived from (safeinsights/sssb#951): the deployment's `SERVER_TIMEOUT_SECONDS` (30 seconds when unset) unless a
+     * test passes its own. A whole number of seconds from 30 to 180, or the tick throws a RangeError before the
+     * database is touched.
+     */
+    serverTimeoutMs?: number
 }
 
 /**
  * Runs one tick: the wake, then the jobs port's sweep, then the due schedules, then the due job retries, then the due
- * deliveries, then the due personal-data erasures, the replay after a backup restore and the due exports, each drain
- * bounded by `options.budget` (the defaults, for any value left out) and fair across tenants.
+ * deliveries, then the due personal-data erasures, the replay after a backup restore and the due exports, then the
+ * one-time second-factor sweep and the audit purge, each drain bounded by `options.budget` (the defaults, for any value
+ * left out) and fair across tenants.
  * `options.clock` is the wall clock the wake and the windows are read against, `Date.now` unless a test passes its own;
  * it never sets "now" for what is due. `options.random` is the draws that shuffle the tenants and their rows,
  * `Math.random` unless a test passes its own.
@@ -280,24 +308,29 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
     const wallStart = Date.now()
     const clock = options.clock ?? Date.now
     const startedAt = clock()
+    // The server's limit, and what it sets: the default windows and the deadlines no budget field names.
+    const serverTimeoutMs = options.serverTimeoutMs ?? deploymentServerTimeoutMs()
+    const windows = tickWindowsFor(serverTimeoutMs)
+    const defaults = defaultTickBudget(serverTimeoutMs)
     // Field by field, so a field given as `undefined` (an unset environment value, say) means the default, never a hole.
     const given = options.budget ?? {}
     const budget: Required<TickBudget> = {
-        maxSweep: given.maxSweep ?? DEFAULT_TICK_BUDGET.maxSweep,
-        sweepWindowMs: given.sweepWindowMs ?? DEFAULT_TICK_BUDGET.sweepWindowMs,
-        maxSchedules: given.maxSchedules ?? DEFAULT_TICK_BUDGET.maxSchedules,
-        maxRetries: given.maxRetries ?? DEFAULT_TICK_BUDGET.maxRetries,
-        maxDeliveries: given.maxDeliveries ?? DEFAULT_TICK_BUDGET.maxDeliveries,
-        schedulesWindowMs: given.schedulesWindowMs ?? DEFAULT_TICK_BUDGET.schedulesWindowMs,
-        retriesWindowMs: given.retriesWindowMs ?? DEFAULT_TICK_BUDGET.retriesWindowMs,
-        deliveriesWindowMs: given.deliveriesWindowMs ?? DEFAULT_TICK_BUDGET.deliveriesWindowMs,
-        maxPersonalData: given.maxPersonalData ?? DEFAULT_TICK_BUDGET.maxPersonalData,
-        personalDataWindowMs: given.personalDataWindowMs ?? DEFAULT_TICK_BUDGET.personalDataWindowMs,
-        maxPersonalDataExports: given.maxPersonalDataExports ?? DEFAULT_TICK_BUDGET.maxPersonalDataExports,
-        personalDataExportsWindowMs:
-            given.personalDataExportsWindowMs ?? DEFAULT_TICK_BUDGET.personalDataExportsWindowMs,
-        maxErasureReplay: given.maxErasureReplay ?? DEFAULT_TICK_BUDGET.maxErasureReplay,
-        erasureReplayWindowMs: given.erasureReplayWindowMs ?? DEFAULT_TICK_BUDGET.erasureReplayWindowMs,
+        maxSweep: given.maxSweep ?? defaults.maxSweep,
+        sweepWindowMs: given.sweepWindowMs ?? defaults.sweepWindowMs,
+        maxSchedules: given.maxSchedules ?? defaults.maxSchedules,
+        maxRetries: given.maxRetries ?? defaults.maxRetries,
+        maxDeliveries: given.maxDeliveries ?? defaults.maxDeliveries,
+        schedulesWindowMs: given.schedulesWindowMs ?? defaults.schedulesWindowMs,
+        retriesWindowMs: given.retriesWindowMs ?? defaults.retriesWindowMs,
+        deliveriesWindowMs: given.deliveriesWindowMs ?? defaults.deliveriesWindowMs,
+        maxPersonalData: given.maxPersonalData ?? defaults.maxPersonalData,
+        personalDataWindowMs: given.personalDataWindowMs ?? defaults.personalDataWindowMs,
+        maxPersonalDataExports: given.maxPersonalDataExports ?? defaults.maxPersonalDataExports,
+        personalDataExportsWindowMs: given.personalDataExportsWindowMs ?? defaults.personalDataExportsWindowMs,
+        maxErasureReplay: given.maxErasureReplay ?? defaults.maxErasureReplay,
+        erasureReplayWindowMs: given.erasureReplayWindowMs ?? defaults.erasureReplayWindowMs,
+        maxAuditRetention: given.maxAuditRetention ?? defaults.maxAuditRetention,
+        auditRetentionWindowMs: given.auditRetentionWindowMs ?? defaults.auditRetentionWindowMs,
     }
     const random = options.random && { random: options.random }
     // Every bound is checked before the database is touched, so a malformed one (NaN, 0) throws rather than unbounding a
@@ -310,6 +343,7 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
         [budget.maxPersonalData, budget.personalDataWindowMs],
         [budget.maxErasureReplay, budget.erasureReplayWindowMs],
         [budget.maxPersonalDataExports, budget.personalDataExportsWindowMs],
+        [budget.maxAuditRetention, budget.auditRetentionWindowMs],
     ] as const) {
         resolveDrainBudget({ maxItems, deadline: startedAt + windowMs })
     }
@@ -365,12 +399,14 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
         { maxItems: budget.maxRetries, deadline: fromWake(budget.retriesWindowMs), clock, ...random },
         notifyRetryEnd,
     )
-    const deliveries = await runDueDeliveries(db, now, dispatchWebhook, {
-        maxItems: budget.maxDeliveries,
-        deadline: startedAt + budget.deliveriesWindowMs,
-        clock,
-        ...random,
-    })
+    const deliveries = await runDueDeliveries(
+        db,
+        now,
+        dispatchWebhook,
+        { maxItems: budget.maxDeliveries, deadline: startedAt + budget.deliveriesWindowMs, clock, ...random },
+        // A delivery claimed late in a longer tick keeps its claim past its POST (safeinsights/sssb#951).
+        { leaseExtraMs: serverTimeoutMs - SERVER_TIMEOUT_DEFAULT_MS },
+    )
     // An erasure waits days in its hold, and an export one tick leaves a later tick runs, so the personal-data work comes
     // after the deliveries (../db/drain-budget.ts): the erasures, the replay after a backup restore (a request it reopens
     // is due at once, for the next tick's erasures), then the exports, so that one a restore brought back meets the
@@ -398,10 +434,12 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
         db,
         now,
         tickPersonalDataDeps(
-            wallStart + PERSONAL_DATA_EXPORT_DEADLINE_MS,
-            wallStart + PERSONAL_DATA_ERASE_DEADLINE_MS + shift,
+            wallStart + windows.personalDataExportDeadlineMs,
+            wallStart + windows.personalDataEraseDeadlineMs + shift,
             // Only where the windows moved: an unmoved tick's exports run as they always did, with a second's floor.
             shift > 0 ? PERSONAL_DATA_EXPORT_MIN_START_MS : undefined,
+            // A run's claim outlasts what a longer limit lets it run (safeinsights/sssb#951); none at 30 seconds.
+            serverTimeoutMs - SERVER_TIMEOUT_DEFAULT_MS,
         ),
         {
             erasures: drainBudget(budget.maxPersonalData, budget.personalDataWindowMs),
@@ -409,6 +447,15 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
             exports: drainBudget(budget.maxPersonalDataExports, budget.personalDataExportsWindowMs),
         },
     )
+    // Last, on whatever time the rest left: the audit purge, where the deployment keeps its trail for a period
+    // (safeinsights/sssb#982). It never fails the tick: a period that does not parse, or a purge that stopped, is a line
+    // in the log, and a later tick purges what this one left.
+    const auditRetention = await purgeAuditTrail(now, {
+        maxItems: budget.maxAuditRetention,
+        deadline: startedAt + budget.auditRetentionWindowMs,
+        clock,
+        ...random,
+    })
     const result: ScheduledTickResult = {
         spawned,
         failed,
@@ -422,6 +469,7 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
         exportsLeftForTime: personal.exportsLeftForTime,
         personalDataShiftMs: shift,
         wakeMs,
+        ...(auditRetention && { auditRetention }),
     }
 
     // A drain that stopped on its window having started nothing, after a wake that waited for the database.
@@ -443,6 +491,30 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
     }
     if (starved.length > 0 || sweepFailed) throw new ScheduledTickIncompleteError(result, { starved, sweepFailed })
     return result
+}
+
+/**
+ * The audit purge (./audit-retention.ts) over the registry's database, with the deployment's period, or null when it
+ * keeps its trail forever. A period that does not parse (`AUDIT_RETENTION_DAYS` set by hand: `SssbApp` checks the one it
+ * sets) purges nothing and says so on every tick, as an error line; a purge that throws (it isolates each tenant's
+ * failures itself, so only listing the tenants can) is a warning. Neither costs the tick's answer: the rest of its work
+ * is done by then.
+ */
+async function purgeAuditTrail(now: Date, budget: DrainBudget): Promise<AuditRetentionResult | null> {
+    let retentionDays: number | null
+    try {
+        retentionDays = auditRetentionDays()
+    } catch (error) {
+        console.error(`SSSB tick: no audit purge: ${error instanceof Error ? error.message : String(error)}`)
+        return null
+    }
+    if (retentionDays === null) return null
+    try {
+        return await runAuditRetention(db, { retentionDays, now, budget })
+    } catch (error) {
+        console.warn(`SSSB tick: the audit purge stopped: ${error instanceof Error ? error.message : String(error)}`)
+        return null
+    }
 }
 
 /**
@@ -562,6 +634,7 @@ export function tickPersonalDataDeps(
     exportDeadline?: number,
     eraseDeadline?: number,
     exportMinBudgetMs?: number,
+    leaseExtraMs?: number,
 ): PersonalDataRunDeps {
     return {
         get auth() {
@@ -580,6 +653,7 @@ export function tickPersonalDataDeps(
         ...(exportDeadline !== undefined && { exportDeadline }),
         ...(eraseDeadline !== undefined && { eraseDeadline }),
         ...(exportMinBudgetMs !== undefined && { exportMinBudgetMs }),
+        ...(leaseExtraMs !== undefined && leaseExtraMs > 0 && { leaseExtraMs }),
         publicOrigin: () => publicOrigin(),
     }
 }

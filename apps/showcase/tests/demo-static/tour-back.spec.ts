@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { tours } from '../../src/app-config/tours'
-import { expectNoMisses, onStep, startTour } from './support/tours'
+import { expectReportClean, onStep, startTour } from '@sssb/kit/testing/e2e'
 
 /**
  * Back, and a reload, in the `file://` demo (safeinsights/sssb#614, #619).
@@ -22,7 +22,7 @@ test('Back across a switch and a submission replays the tour, and the walkthroug
 }) => {
     test.setTimeout(240_000)
     await page.goto(indexUrl)
-    await startTour(page, { id: tour.id })
+    await startTour(page, tour)
 
     // Step 1 is the switch scene; its Next becomes Dana. Back from step 2 replays to it: the start world again, the scene
     // up again, waiting for Next.
@@ -53,12 +53,12 @@ test('Back across a switch and a submission replays the tour, and the walkthroug
     }
     const report = page.getByTestId('tour-report')
     await expect(report).toBeVisible()
-    await expectNoMisses(report, 'the run report')
+    await expectReportClean(page)
 })
 
 test('a reload mid-tour asks first, and one made anyway ends the tour with a notice', async ({ page }) => {
     await page.goto(indexUrl)
-    await startTour(page, { id: tour.id })
+    await startTour(page, tour)
     await page.getByTestId('tour-next').click()
     await onStep(page, 2)
 
@@ -85,7 +85,7 @@ for (const each of tours) {
     test(`tour "${each.id}" walks forwards and backwards with nothing missed`, async ({ page }) => {
         test.setTimeout(420_000)
         await page.goto(indexUrl)
-        await startTour(page, { id: each.id })
+        await startTour(page, each)
         for (let step = 1; step <= each.steps.length; step += 1) {
             await onStep(page, step)
             if (step > 1) {
@@ -102,6 +102,6 @@ for (const each of tours) {
         }
         const report = page.getByTestId('tour-report')
         await expect(report).toBeVisible()
-        await expectNoMisses(report, 'the run report')
+        await expectReportClean(page)
     })
 }

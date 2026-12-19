@@ -3,7 +3,7 @@ import path from 'node:path'
 import AxeBuilder from '@axe-core/playwright'
 import { expect, type Page, test } from '@playwright/test'
 import { tours } from '../../src/app-config/tours'
-import { onStep } from './support/tours'
+import { onStep, waitForStep } from '@sssb/kit/testing/e2e'
 
 /**
  * The tour's cards as frames (safeinsights/sssb#677), read back from a real browser. Every card is a frame round one
@@ -61,8 +61,8 @@ async function start(page: Page, locale: string) {
 
 /**
  * From the opening page, press Next until the tour is on `step`, each step before it clean, as a viewer's run would leave
- * it. Below 720 px the steps are not checked for misses: step 2's light misses there as covered (safeinsights/sssb#747),
- * and this spec is about the cards.
+ * it. Below 720 px each step settles but is not checked for misses: step 2's light misses there as covered
+ * (safeinsights/sssb#747), and this spec is about the cards.
  */
 async function walkTo(page: Page, step: number) {
     if (await page.getByTestId('tour-intro').isVisible()) {
@@ -78,15 +78,12 @@ async function walkTo(page: Page, step: number) {
         await onStep(page, step)
         return
     }
-    for (;;) {
-        const at = Number(await page.getByTestId('tour-progress').getAttribute('data-step'))
-        if (at >= step) break
-        await expect(page.getByTestId('tour-replay-veil')).toHaveCount(0, { timeout: 60_000 })
+    const at = Number(await page.getByTestId('tour-progress').getAttribute('data-step'))
+    for (let next = at; next < step; next += 1) {
+        await waitForStep(page, next)
         await page.getByTestId('tour-next').click()
-        await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', String(at + 1), {
-            timeout: 60_000,
-        })
     }
+    await waitForStep(page, step)
 }
 
 /**

@@ -90,3 +90,29 @@ describe('the demo twin of the people directory', () => {
         expect(seen(world, 'fixture-crew')).toEqual([])
     })
 })
+
+describe('the demo twin of the sign-in rows (safeinsights/sssb#959)', () => {
+    const signIns = (world: { current: World }) =>
+        world.current.auditEntries
+            .filter((entry) => entry.action === 'sign-in.succeeded')
+            .map((entry) => ({ actor: entry.actorUserId, org: entry.orgSlug, session: entry.detail?.['session'] }))
+
+    it('writes one row per session per team, and a new session at the next sign-in', async () => {
+        const world = await renderWorld()
+        act(() => void world.current.signIn('fixture-lead'))
+        act(() => world.current.setActiveOrgSlug('annex'))
+        act(() => world.current.setActiveOrgSlug('depot'))
+        const first = signIns(world)
+        expect(first.map(({ actor, org }) => [actor, org])).toEqual([
+            ['fixture-lead', 'annex'],
+            ['fixture-lead', 'depot'],
+        ])
+        expect(first[0]!.session).toMatch(/^[0-9a-f]{16}$/)
+        expect(first[1]!.session).toBe(first[0]!.session)
+        act(() => world.current.signOut())
+        act(() => void world.current.signIn('fixture-lead'))
+        const again = signIns(world)
+        expect(again).toHaveLength(3)
+        expect(again[0]!.session).not.toBe(first[0]!.session)
+    })
+})

@@ -21,6 +21,12 @@ const seen = vi.hoisted(() => ({
     exportMinBudgetMs: undefined as number | undefined,
     /** The erasures' deadline less the exports' copy deadline, both on the wall clock, as the tick hands them over. */
     eraseLessExportDeadline: undefined as number | undefined,
+    /** The erasures' and the exports' wall-clock deadlines, as the tick hands them over (#951). */
+    eraseDeadline: undefined as number | undefined,
+    exportDeadline: undefined as number | undefined,
+    /** How much longer than their backoff the personal-data runs and the deliveries hold their claims (#951). */
+    personalLeaseExtraMs: undefined as number | undefined,
+    deliveryLeaseExtraMs: undefined as number | undefined,
     db: undefined as unknown,
 }))
 
@@ -57,8 +63,15 @@ vi.mock('../db/jobs', async (importOriginal) => ({
 }))
 vi.mock('../db/webhooks', async (importOriginal) => ({
     ...(await importOriginal<typeof import('../db/webhooks')>()),
-    runDueDeliveries: async (_db: unknown, _now: unknown, _dispatch: unknown, budget: DrainBudget) => {
+    runDueDeliveries: async (
+        _db: unknown,
+        _now: unknown,
+        _dispatch: unknown,
+        budget: DrainBudget,
+        options?: { leaseExtraMs?: number },
+    ) => {
         seen.deadlines['deliveries'] = budget.deadline
+        seen.deliveryLeaseExtraMs = options?.leaseExtraMs
         if (seen.deliveriesEndAt !== undefined) seen.t = seen.deliveriesEndAt
         return { delivered: 0, failed: 0, dead: 0, deferred: 0, stoppedBy: null }
     },
@@ -68,10 +81,13 @@ vi.mock('./personal-data-tick', () => ({
     runPersonalDataTick: async (
         _db: unknown,
         _now: unknown,
-        deps: { eraseDeadline?: number; exportDeadline?: number; exportMinBudgetMs?: number },
+        deps: { eraseDeadline?: number; exportDeadline?: number; exportMinBudgetMs?: number; leaseExtraMs?: number },
         budgets: { erasures: DrainBudget; replay: DrainBudget; exports: DrainBudget },
     ) => {
         seen.eraseLessExportDeadline = deps.eraseDeadline! - deps.exportDeadline!
+        seen.eraseDeadline = deps.eraseDeadline
+        seen.exportDeadline = deps.exportDeadline
+        seen.personalLeaseExtraMs = deps.leaseExtraMs
         seen.exportMinBudgetMs = deps.exportMinBudgetMs
         seen.deadlines['erasures'] = budgets.erasures.deadline
         seen.deadlines['replay'] = budgets.replay.deadline
@@ -134,6 +150,7 @@ async function tickAfterWake(
     budget?: Record<string, number>,
     schedulesEndAt?: number,
     deliveriesEndAt?: number,
+    serverTimeoutMs?: number,
 ): Promise<Record<string, number>> {
     const { runScheduledTick, ScheduledTickIncompleteError } = await import('./scheduled-tick')
     seen.wakeMs = wakeMs
@@ -141,13 +158,15 @@ async function tickAfterWake(
     seen.deliveriesEndAt = deliveriesEndAt
     await freshTick()
     seen.shiftMs = undefined
-    const result = await runScheduledTick({ clock: () => seen.t, ...(budget && { budget }) }).catch(
-        (error: unknown) => {
-            // A wake past every window starts nothing, and says so; the deadlines it handed out are still the ones to check.
-            if (!(error instanceof ScheduledTickIncompleteError)) throw error
-            return error.result
-        },
-    )
+    const result = await runScheduledTick({
+        clock: () => seen.t,
+        ...(budget && { budget }),
+        ...(serverTimeoutMs !== undefined && { serverTimeoutMs }),
+    }).catch((error: unknown) => {
+        // A wake past every window starts nothing, and says so; the deadlines it handed out are still the ones to check.
+        if (!(error instanceof ScheduledTickIncompleteError)) throw error
+        return error.result
+    })
     seen.shiftMs = result.personalDataShiftMs
     return seen.deadlines
 }
@@ -294,5 +313,130 @@ describe("the personal-data work's windows after drains that ran long (#471)", (
             expect(deadlines['replay']! - endedAt, String(endedAt)).toBe(4_000)
             expect(deadlines['exports']! - endedAt, String(endedAt)).toBe(5_000)
         }
+    })
+})
+
+describe("the tick's windows under a deployment's server limit (#951)", () => {
+    /** Where each window closes under a server limit of `limitMs`: every one but the sweep's as far before the end. */
+    const windowsFor = (limitMs: number) => {
+        const later = limitMs - SERVER_LIMIT_MS
+        return {
+            sweep: 2_000,
+            schedules: 6_000 + later,
+            retries: 10_000 + later,
+            deliveries: 16_000 + later,
+            erasures: PERSONAL.erasures + later,
+            replay: PERSONAL.replay + later,
+            exports: PERSONAL.exports + later,
+        }
+    }
+
+    test('30 seconds, said or not, is the tick it always was', async () => {
+        const unsaid = await tickAfterWake(0)
+        expect(await tickAfterWake(0, undefined, undefined, undefined, 30_000)).toEqual(unsaid)
+        expect(unsaid).toEqual(windowsFor(30_000))
+    })
+
+    test('a 120-second server keeps every window but the sweep as far from its end as a 30-second one does', async () => {
+        const before = Date.now()
+        const deadlines = await tickAfterWake(0, undefined, undefined, undefined, 120_000)
+        const after = Date.now()
+        expect(deadlines).toEqual({
+            sweep: 2_000,
+            schedules: 96_000,
+            retries: 100_000,
+            deliveries: 106_000,
+            erasures: 108_000,
+            replay: 110_000,
+            exports: 111_000,
+        })
+        // The deadlines handed to the personal-data runs, on the wall clock from the tick's start: an erasure starts no
+        // step after 109 seconds, and an export's copy ends by 117, three before the server's end.
+        expect(seen.exportDeadline).toBeGreaterThanOrEqual(before + 117_000)
+        expect(seen.exportDeadline).toBeLessThanOrEqual(after + 117_000)
+        expect(seen.eraseLessExportDeadline).toBe(ERASE_DEADLINE_MS - EXPORT_DEADLINE_MS)
+    })
+
+    test('the deployment says it through SERVER_TIMEOUT_SECONDS', async () => {
+        process.env['SERVER_TIMEOUT_SECONDS'] = '120'
+        try {
+            expect(await tickAfterWake(0)).toEqual(windowsFor(120_000))
+            // A test's own limit wins over the deployment's.
+            expect(await tickAfterWake(0, undefined, undefined, undefined, 60_000)).toEqual(windowsFor(60_000))
+        } finally {
+            delete process.env['SERVER_TIMEOUT_SECONDS']
+        }
+    })
+
+    test.each([29_000, 181_000, 45_500, Number.NaN, Number.POSITIVE_INFINITY])(
+        'a limit of %s ms throws before the database is touched',
+        async (limitMs) => {
+            const { runScheduledTick } = await import('./scheduled-tick')
+            await freshTick()
+            const touched = vi.fn()
+            seen.db = { ...(seen.db as DbPort), ready: touched } satisfies DbPort
+            await expect(runScheduledTick({ clock: () => seen.t, serverTimeoutMs: limitMs })).rejects.toThrow(
+                RangeError,
+            )
+            expect(touched).not.toHaveBeenCalled()
+        },
+    )
+
+    test.each(['abc', '120.5', '29', '181', ' 60', '1e2'])(
+        'a SERVER_TIMEOUT_SECONDS of %j throws, naming the variable',
+        async (raw) => {
+            const { runScheduledTick } = await import('./scheduled-tick')
+            await freshTick()
+            process.env['SERVER_TIMEOUT_SECONDS'] = raw
+            try {
+                await expect(runScheduledTick({ clock: () => seen.t })).rejects.toThrow(/SERVER_TIMEOUT_SECONDS/)
+            } finally {
+                delete process.env['SERVER_TIMEOUT_SECONDS']
+            }
+        },
+    )
+
+    test.each([30_000, 45_000, 60_000, 90_000, 120_000, 180_000])(
+        "under a %i ms limit, nothing starts so late that what follows it outruns the server's end, after any wake",
+        async (limitMs) => {
+            for (const wakeMs of [0, 5_000, limitMs - 16_000, limitMs - 12_000, limitMs - 1_000]) {
+                const deadlines = await tickAfterWake(wakeMs, undefined, undefined, undefined, limitMs)
+                const at = `${limitMs}/${wakeMs}`
+                expect(deadlines['deliveries']! + DELIVERY_TAIL_MS, at).toBe(limitMs)
+                for (const drain of ['schedules', 'retries'] as const) {
+                    if (deadlines[drain] === undefined) continue
+                    expect(deadlines[drain]! + START_TAIL_MS, `${at} ${drain}`).toBeLessThanOrEqual(limitMs)
+                }
+                // The personal-data work: its windows from the request's start, moved by at most 4 seconds, with the
+                // tails of a 30-second tick's after them.
+                expect(deadlines['exports']! + 2_000 + 3_000, at).toBeLessThanOrEqual(limitMs)
+                expect(seen.exportDeadline! - seen.eraseDeadline!, at).toBeGreaterThanOrEqual(4_000)
+            }
+        },
+    )
+
+    test("a job a schedule runs inline for 50 seconds of a 120-second tick leaves the retries' and the deliveries' windows open", async () => {
+        // Spawned at a second, ended at 51: the retries may start until 100, the deliveries until 106, and the
+        // personal-data work keeps its windows unmoved.
+        const deadlines = await tickAfterWake(0, undefined, 51_000, undefined, 120_000)
+        expect(deadlines['retries']).toBeGreaterThan(51_000)
+        expect(deadlines['deliveries']).toBeGreaterThan(51_000)
+        expect(seen.shiftMs).toBe(0)
+        expect(deadlines).toMatchObject({ erasures: 108_000, replay: 110_000, exports: 111_000 })
+    })
+
+    test('the claims of the personal-data runs and the deliveries outlast a longer tick, and are unchanged at 30 seconds', async () => {
+        await tickAfterWake(0)
+        expect(seen.personalLeaseExtraMs).toBeUndefined()
+        expect(seen.deliveryLeaseExtraMs).toBe(0)
+        await tickAfterWake(0, undefined, undefined, undefined, 180_000)
+        expect(seen.personalLeaseExtraMs).toBe(150_000)
+        expect(seen.deliveryLeaseExtraMs).toBe(150_000)
+    })
+
+    test('a budget field still wins over the derived default', async () => {
+        const deadlines = await tickAfterWake(0, { retriesWindowMs: 20_000 }, undefined, undefined, 120_000)
+        expect(deadlines['retries']).toBe(20_000)
+        expect(deadlines['deliveries']).toBe(106_000)
     })
 })

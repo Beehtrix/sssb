@@ -1,7 +1,6 @@
 import type { AuditListItem } from '../core/audit-list'
 import { AuditListScreen } from './audit-list-screen'
 
-const accepted = () => Promise.resolve()
 const ignore = () => {}
 
 const rows: AuditListItem[] = [
@@ -49,21 +48,37 @@ const screen = (props: Partial<Parameters<typeof AuditListScreen>[0]>) => (
         query={{}}
         groups={groups}
         actors={actors}
-        hasMore
-        onLoadMore={accepted}
+        hasPrevious={false}
+        hasNext
+        onPrevious={ignore}
+        onNext={ignore}
         onQueryChange={ignore}
         {...props}
     />
 )
 
-/** A team's activity, with more to load. */
+/** A team's activity, its first page, with a next one. */
 export const Activity = () => screen({})
 
+/** A later page: Previous and Next. */
+export const LaterPage = () => screen({ hasPrevious: true })
+
+/** Rows recorded with a credential other than a session: an API token, a service key, an app's own kind. */
+export const Credentials = () =>
+    screen({
+        rows: [
+            { ...rows[0]!, id: 'token', credentialKind: 'api-token' },
+            { ...rows[0]!, id: 'key', credentialKind: 'service-key' },
+            { ...rows[0]!, id: 'app', credentialKind: 'an-apps-own' },
+        ],
+        hasNext: false,
+    })
+
 /** Filtered to nothing. */
-export const NothingMatches = () => screen({ rows: [], query: { q: 'zz' }, hasMore: false })
+export const NothingMatches = () => screen({ rows: [], query: { q: 'zz' }, hasNext: false })
 
 /** The server refused the query. */
 export const Refused = () => screen({ failed: true, query: { group: 'jobs' } })
 
 /** The first page is loading. */
-export const Loading = () => screen({ rows: [], loading: true, hasMore: false })
+export const Loading = () => screen({ rows: [], loading: true, hasNext: false })

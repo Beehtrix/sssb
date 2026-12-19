@@ -31,6 +31,15 @@ stops turns it red.
 
 ## Changes
 
+- **2026-12-18, 1194000 → 1233000**, for personal API tokens (`feat/personal-api-tokens`, safeinsights/sssb#108,
+  on `int-p2-wave2`): this branch's one raise. The demo measured 1193188 on the base (CI's `demo-static (showcase)`
+  for #993, 812 bytes under) and 1197092 at the end, +3904. Nearly all of it is the framework catalog, which the demo
+  inlines whole in both locales though it renders no token section: the `personalTokens` namespace (about 2.9 KB for
+  `en` and `es`), the copy's `personalTokens` section labels (about 0.55 KB) and the two audit verbs' labels; the
+  `PersonalToken` ability rule is the rest. Tried first: the input's description is gone (it also failed the
+  contrast check), and the refusal copy is short; no catalog namespace can be left out of the demo today, since the
+  framework's catalog is imported whole. 1233000 is 3.00% over 1197092 (35908 bytes of room), and below the unpruned
+  demo, about 1336000 (1197092 plus the 139109 bytes the Mantine pruning reports removing from the stylesheet).
 - **2026-12-14, 1161000 → 1194000**, for the guided tour's changes (`int-tour-changes`, raised in its last slice,
   `tour-changes/s7-backdrop-scene`): this branch's one raise. The demo measured about 1149854 at v0.27.0 (fd40226d), where
   the branch was cut, and 1159529 at the end: 1154249 after the bar alone moving a tour (#664) and the press timing

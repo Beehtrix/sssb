@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { expect, type Page, test } from '@playwright/test'
 import { tours } from '../../src/app-config/tours'
-import { onStep, startTour } from './support/tours'
+import { onStep, startTour } from '@sssb/kit/testing/e2e'
 
 /**
  * The browser's own Back mid-tour, in the `file://` demo (safeinsights/sssb#665). This demo routes by hash, so a Back is a
@@ -28,7 +28,7 @@ test("the browser's Back mid-tour is held and asked about, and Continue keeps th
 }) => {
     test.setTimeout(120_000)
     await page.goto(indexUrl)
-    await startTour(page, { id: tour.id })
+    await startTour(page, tour)
     await onStep(page, 1, { notDerailed: true })
     await page.getByTestId('tour-next').click()
     await onStep(page, 2, { notDerailed: true })
@@ -51,7 +51,7 @@ test("the browser's Back mid-tour is held and asked about, and Continue keeps th
 test("Leave the tour ends the tour, then makes the browser's Back the viewer asked for", async ({ page }) => {
     test.setTimeout(120_000)
     await page.goto(indexUrl)
-    await startTour(page, { id: tour.id })
+    await startTour(page, tour)
     await onStep(page, 1, { notDerailed: true })
     await page.getByTestId('tour-next').click()
     await onStep(page, 2, { notDerailed: true })
@@ -68,7 +68,7 @@ test("a Back during step 3's long typing ends with the page and the bar on the s
     test.setTimeout(240_000)
     // At Normal, so the typing is still under way when the Back comes.
     await page.goto(indexUrl)
-    await startTour(page, { id: tour.id, speed: 'normal' })
+    await startTour(page, tour, { speed: 'normal' })
     await onStep(page, 1, { notDerailed: true })
     await page.getByTestId('tour-next').click()
     await onStep(page, 2, { notDerailed: true })

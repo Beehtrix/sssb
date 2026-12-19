@@ -36,6 +36,8 @@ export const FRAMEWORK_NAMESPACES = [
     'jobTimeline',
     'personalData',
     'yourData',
+    'personalTokens',
+    'cliLogin',
     'personalDataRequests',
     'heldNotice',
     'auditTrail',

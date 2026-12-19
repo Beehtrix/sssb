@@ -476,6 +476,19 @@ describe('the Clerk adapter, whether the session passed a second factor (safeins
     })
 })
 
+describe('the Clerk adapter, the session a user is read from (safeinsights/sssb#959)', () => {
+    it("names the session token's sid, with no call to Clerk for its start", async () => {
+        h.myMemberships = [myMembership(1, 'member')]
+        h.user = PAT
+        const { clerkIdentitySource, realAuth } = await import('./auth')
+        const before = h.clientCalls
+        expect((await realAuth.getCurrentUser())?.session).toEqual({ id: 'sess_1' })
+        expect((await clerkIdentitySource.current())?.session).toEqual({ id: 'sess_1' })
+        // The session's own read (`sessions.getSession`) is never asked for it: the client is built for the memberships alone.
+        expect(h.clientCalls - before).toBeLessThanOrEqual(1)
+    })
+})
+
 describe('the Clerk adapter, an account with no membership', () => {
     it('is signed in as none in no org, with no org-scoped ability', async () => {
         h.myMemberships = []

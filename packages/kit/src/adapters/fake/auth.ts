@@ -9,6 +9,7 @@ import { canonicalPersonTimeZone } from '../../core/time-zone'
 import { isRestricted, isRole, type Role } from '../../core/roles'
 import type {
     AuthPort,
+    AuthSession,
     AuthUser,
     CreatedInvite,
     InviteInput,
@@ -48,6 +49,7 @@ import {
     SESSION_COOKIE,
     SESSION_ISSUER,
     sessionSecret,
+    type SimulatedSession,
     startSession,
     writeSession,
 } from './session'
@@ -230,7 +232,12 @@ export function personTimeZone(userId: string): string | undefined {
  * signs in as the real adapter reads such an account (../real/auth.ts): the role `none`, in no org (''), which the
  * ability layer refuses as an org id, so they have no org-scoped ability (safeinsights/sssb#332).
  */
-function toUser(person: SeedPerson, activeOrgSlug: string, secondFactorAt?: number): AuthUser {
+function toUser(
+    person: SeedPerson,
+    activeOrgSlug: string,
+    secondFactorAt?: number,
+    session?: SimulatedSession,
+): AuthUser {
     const override = readOverrides()[person.id] ?? {}
     const membership = resolveMembership(person, activeOrgSlug)
     const role: Role = membership?.role ?? 'none'
@@ -249,7 +256,14 @@ function toUser(person: SeedPerson, activeOrgSlug: string, secondFactorAt?: numb
         orgSlug: membership?.orgSlug ?? '',
         ...providerOrgIdFor(membership?.orgSlug),
         restricted: isRestricted(person.restricted, role),
+        ...authSessionOf(session),
     }
+}
+
+/** `AuthUser.session` for a cookie's session, as a spread: nothing for a cookie written before sessions had ids. */
+function authSessionOf(session: SimulatedSession | undefined): { session?: AuthSession } {
+    if (session === undefined) return {}
+    return { session: { id: session.id, startedAt: new Date(session.startedAt * 1000).toISOString() } }
 }
 
 /**
@@ -288,7 +302,12 @@ function sessionSecondFactorAt(secondFactorAt: number | undefined): { sessionSec
     return { sessionSecondFactor: { ageMinutes: Math.max(0, Math.floor((nowSeconds() - secondFactorAt) / 60)) } }
 }
 
-async function readSession(): Promise<{ person: SeedPerson; orgSlug: string; secondFactorAt?: number } | null> {
+async function readSession(): Promise<{
+    person: SeedPerson
+    orgSlug: string
+    secondFactorAt?: number
+    session?: SimulatedSession
+} | null> {
     const jar = await cookies()
     const token = jar.get(SESSION_COOKIE)?.value
     if (!token) return null
@@ -302,7 +321,19 @@ async function readSession(): Promise<{ person: SeedPerson; orgSlug: string; sec
         // When this session passed a second factor (written by ./session.ts `writeSession`); anything else is none.
         const sf = payload['sf']
         const secondFactorAt = typeof sf === 'number' && Number.isInteger(sf) && sf > 0 ? sf : undefined
-        return { person, orgSlug, ...(secondFactorAt === undefined ? {} : { secondFactorAt }) }
+        // Which session (./session.ts `writeSession`); a cookie written before sessions had ids names none.
+        const sid = payload['sid']
+        const sst = payload['sst']
+        const session =
+            typeof sid === 'string' && sid !== '' && typeof sst === 'number' && Number.isInteger(sst) && sst > 0
+                ? { id: sid, startedAt: sst }
+                : undefined
+        return {
+            person,
+            orgSlug,
+            ...(secondFactorAt === undefined ? {} : { secondFactorAt }),
+            ...(session === undefined ? {} : { session }),
+        }
     } catch {
         return null
     }
@@ -317,7 +348,7 @@ async function readSession(): Promise<{ person: SeedPerson; orgSlug: string; sec
 export async function markSessionSecondFactorPassed(personId: string): Promise<boolean> {
     const session = await readSession()
     if (!session || session.person.id !== personId) return false
-    await writeSession(personId, session.orgSlug, nowSeconds())
+    await writeSession(personId, session.orgSlug, nowSeconds(), session.session)
     return true
 }
 
@@ -433,7 +464,7 @@ export async function acceptInvite(
 export const fakeAuth: AuthPort = {
     async getCurrentUser(): Promise<AuthUser | null> {
         const session = await readSession()
-        return session ? toUser(session.person, session.orgSlug, session.secondFactorAt) : null
+        return session ? toUser(session.person, session.orgSlug, session.secondFactorAt, session.session) : null
     },
 
     async requireUser(): Promise<AuthUser> {
@@ -485,7 +516,7 @@ export const fakeAuth: AuthPort = {
             ...(keptTimeZone === undefined ? {} : { timeZone: keptTimeZone }),
         }
         await writeJsonAtomic(overridesFile(), overrides)
-        return toUser(session.person, session.orgSlug, session.secondFactorAt)
+        return toUser(session.person, session.orgSlug, session.secondFactorAt, session.session)
     },
 
     async listMembers(orgSlug: string): Promise<Membership[]> {
@@ -597,7 +628,7 @@ export const fakeAuth: AuthPort = {
             throw new ForbiddenError(`no membership in org: ${orgSlug}`)
         }
         // The same session in another org: what it has passed, it keeps.
-        await writeSession(session.person.id, orgSlug, session.secondFactorAt)
+        await writeSession(session.person.id, orgSlug, session.secondFactorAt, session.session)
         updatePersonState(`person:${session.person.id}`, { activeOrgSlug: orgSlug })
     },
 
@@ -717,7 +748,7 @@ export const fakeIdentitySource: ProviderIdentitySource = {
     async current() {
         const session = await readSession()
         if (!session) return null
-        const user = toUser(session.person, session.orgSlug, session.secondFactorAt)
+        const user = toUser(session.person, session.orgSlug, session.secondFactorAt, session.session)
         return {
             id: user.id,
             name: user.name,
@@ -729,6 +760,7 @@ export const fakeIdentitySource: ProviderIdentitySource = {
             ...(user.timeZone === undefined ? {} : { timeZone: user.timeZone }),
             // An empty claim is no claim, as Clerk's adapter reads it.
             tenantClaim: session.person.tenantSlug || undefined,
+            ...(user.session ? { session: user.session } : {}),
         }
     },
     async orgId(orgSlug) {

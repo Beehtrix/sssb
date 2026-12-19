@@ -8,7 +8,8 @@ import { normalizeDatabaseError, RdsDataDatabaseError } from './rds-data-codec'
  */
 
 /**
- * How long one call waits for a resuming cluster before it fails: 18 seconds, inside SssbApp's 30 s server timeout.
+ * How long one call waits for a resuming cluster before it fails: 18 seconds, inside SssbApp's default 30 s server
+ * timeout (and the 30 s CloudFront waits for a request's answer, whatever the server's timeout).
  * AWS puts a typical resume at about 15 s, and measured ones took 12 to 14 s. The measured cold request took 26 s; a
  * 12 to 14 s resume was then seen at 15, so about 11 s went elsewhere (the failed calls themselves, a fresh database's
  * first queries): 18 leaves 12. A resume after more than 24 hours paused can take 30 s or longer (AWS's auto-pause

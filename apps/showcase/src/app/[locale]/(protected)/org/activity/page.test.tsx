@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { encodeKeysetCursor } from '@sssb/kit/core/keyset'
 import type { AuthUser } from '@sssb/kit/ports/auth'
 import ActivityPage from './page'
 
@@ -45,7 +46,7 @@ describe('the team activity page', () => {
         for (const role of ['admin', 'staff'] as const) {
             h.getCurrentUser.mockResolvedValue(user({ role }))
             const element = await open({ group: 'tickets', q: 'crane' })
-            expect(element.props).toEqual({ query: { group: 'tickets', q: 'crane' } })
+            expect(element.props).toEqual({ query: { group: 'tickets', q: 'crane' }, position: {} })
         }
         expect(h.redirect).not.toHaveBeenCalled()
     })
@@ -67,6 +68,25 @@ describe('the team activity page', () => {
 
     test('replaces a URL it cannot read with the plain one', async () => {
         await expect(open({ actor: 'erased:abc' })).rejects.toThrow('NEXT_REDIRECT')
+        expect(h.redirect).toHaveBeenCalledWith('/en/org/activity')
+    })
+
+    test('hands the glue the page the URL names, and replaces one whose cursor no audit row could have', async () => {
+        const at = '2026-12-10T09:00:00.000000Z'
+        const first = encodeKeysetCursor({ at, id: '00000000-0000-4000-8000-000000000001' })
+        const second = encodeKeysetCursor({ at, id: '00000000-0000-4000-8000-000000000002' })
+        const element = await open({ group: 'tickets', cursor: second, back: first })
+        expect(element.props).toEqual({ query: { group: 'tickets' }, position: { cursor: second, back: [first] } })
+        // A keyset cursor, but its row id is no uuid: the route would refuse it, so the page does not claim it.
+        for (const cursor of [encodeKeysetCursor({ at, id: 'not-a-row' }), 'garbage']) {
+            h.redirect.mockReset()
+            await expect(open({ cursor })).rejects.toThrow('NEXT_REDIRECT')
+            expect(h.redirect).toHaveBeenCalledWith('/en/org/activity')
+        }
+        h.redirect.mockReset()
+        await expect(open({ cursor: second, back: encodeKeysetCursor({ at, id: 'not-a-row' }) })).rejects.toThrow(
+            'NEXT_REDIRECT',
+        )
         expect(h.redirect).toHaveBeenCalledWith('/en/org/activity')
     })
 })

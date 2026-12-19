@@ -89,14 +89,16 @@ const REPLACEMENT = /^erased:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-
 const REPLACEMENT_LENGTH = 'erased:'.length + 36
 
 /**
- * What `sssb_erase_person` (migration 0023, replaced by 0024 and 0028) may do to a framework row that names the person,
- * beyond replacing what named them: delete it (their own notifications, preferences and directory rows), or blank more
+ * What `sssb_erase_person` (migration 0023, replaced by 0024, 0028, 0039 and 0040) may do to a framework row that names the person,
+ * beyond replacing what named them: delete it (their own notifications, preferences, directory rows, personal tokens and command-line login codes), or blank more
  * of it (the words of mail they sent).
  */
 const FRAMEWORK_ERASURE: Readonly<Record<string, { deletes?: true; blanks?: readonly string[] }>> = {
     notifications: { deletes: true },
     notification_prefs: { deletes: true },
     people_directory: { deletes: true },
+    personal_tokens: { deletes: true },
+    cli_login_codes: { deletes: true },
     inbound_emails: { blanks: ['subject', 'body_text', 'body_html', 'error'] },
 }
 

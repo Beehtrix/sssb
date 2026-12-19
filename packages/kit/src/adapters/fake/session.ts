@@ -40,14 +40,39 @@ export function resolveMembership(person: SeedPerson, activeOrgSlug: string) {
 }
 
 /**
- * Writes the session cookie: the person, the org they act in, and, when this session passed a second factor, when it did
- * (`secondFactorAt`, epoch seconds, the `sf` claim): the fake's twin of Clerk's `fva`, read back as
- * `AuthUser.sessionSecondFactor`. A rewrite for the same session carries it over (an org switch) or sets it to now (a
- * step-up the session just passed, `markSessionSecondFactorPassed` in ./auth.ts); a new sign-in writes it only when a
- * second factor was passed then.
+ * Which simulated session a cookie belongs to: its id (the `sid` claim, Clerk's own claim's twin) and when it began
+ * (`sst`, epoch seconds), read back as `AuthUser.session`. A sign-in starts a new one ({@link newSession}); a rewrite of
+ * the cookie for the same session (an org switch, a step-up) carries it over, as Clerk's session outlives both.
  */
-export async function writeSession(personId: string, orgSlug: string, secondFactorAt?: number): Promise<void> {
-    const token = await new SignJWT({ org: orgSlug, ...(secondFactorAt === undefined ? {} : { sf: secondFactorAt }) })
+export interface SimulatedSession {
+    id: string
+    startedAt: number
+}
+
+/** A new simulated session: a random id, begun now. */
+function newSession(): SimulatedSession {
+    return { id: `sess_sim_${randomBytes(12).toString('hex')}`, startedAt: nowSeconds() }
+}
+
+/**
+ * Writes the session cookie: the person, the org they act in, which session it is (`session`, a new one unless the
+ * caller carries one over), and, when this session passed a second factor, when it did (`secondFactorAt`, epoch
+ * seconds, the `sf` claim): the fake's twin of Clerk's `fva`, read back as `AuthUser.sessionSecondFactor`. A rewrite
+ * for the same session carries it over (an org switch) or sets it to now (a step-up the session just passed,
+ * `markSessionSecondFactorPassed` in ./auth.ts); a new sign-in writes it only when a second factor was passed then.
+ */
+export async function writeSession(
+    personId: string,
+    orgSlug: string,
+    secondFactorAt?: number,
+    session: SimulatedSession = newSession(),
+): Promise<void> {
+    const token = await new SignJWT({
+        org: orgSlug,
+        sid: session.id,
+        sst: session.startedAt,
+        ...(secondFactorAt === undefined ? {} : { sf: secondFactorAt }),
+    })
         .setProtectedHeader({ alg: 'HS256' })
         .setSubject(personId)
         .setIssuer(SESSION_ISSUER)

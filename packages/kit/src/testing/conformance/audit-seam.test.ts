@@ -17,54 +17,56 @@ import {
 // own conformance suite; neither SSSB app, nor the fixture, runs a fixed org source, so the loose subjects are here.
 
 describe('the audit-seam check', () => {
-    it("passes SSSB's own subject, whatever the org source", () => {
-        expect(outsiderAdmissions((user) => ({ type: 'AuditEvent', orgId: user.orgSlug }))).toEqual([])
+    it("passes SSSB's own subject, whatever the org source", async () => {
+        expect(await outsiderAdmissions((user) => ({ type: 'AuditEvent', orgId: user.orgSlug }))).toEqual([])
     })
 
-    it('judges a restricted person an outsider only where the org source makes everyone one', () => {
+    it('judges a restricted person an outsider only where the org source makes everyone one', async () => {
         // The fixture's Docket admits any member with standing to read, restricted ones included: fine under a
         // provider org source, where restricted is a member's role; the whole identity provider under a fixed one.
         const docket = (user: AuthUser): AbilitySubject => ({ type: 'Docket', orgId: user.orgSlug })
-        expect(outsiderAdmissions(docket, ['none'])).toEqual([])
-        expect(outsiderAdmissions(docket)).toEqual([
+        expect(await outsiderAdmissions(docket, ['none'])).toEqual([])
+        expect(await outsiderAdmissions(docket)).toEqual([
             'a person of role restricted in sssb-conformance-home may read the audit list (Docket)',
         ])
     })
 
-    it("judges outsiders in the app's home org too, where a subject the app anchors there admits them", () => {
+    it("judges outsiders in the app's home org too, where a subject the app anchors there admits them", async () => {
         // A subject the app anchors to its home org itself, not to the session: an outsider placed elsewhere is
         // refused, and every person a fixed org source places in that home org is admitted.
         const anchored = (): AbilitySubject => ({ type: 'Docket', orgId: 'main' })
-        expect(outsiderAdmissions(anchored, ['restricted'])).toEqual([])
-        expect(outsiderAdmissions(anchored, ['restricted'], [{ orgSlug: 'main', role: 'restricted' }])).toEqual([
+        expect(await outsiderAdmissions(anchored, ['restricted'])).toEqual([])
+        expect(await outsiderAdmissions(anchored, ['restricted'], [{ orgSlug: 'main', role: 'restricted' }])).toEqual([
             'a person of role restricted in main may read the audit list (Docket)',
         ])
     })
 
-    it('judges the home org with the role the source gives, so a staff-org home is no operator', () => {
+    it('judges the home org with the role the source gives, so a staff-org home is no operator', async () => {
         // `steward` is the fixture's staff org. A fixed source handing out `none` there places nobody with the
         // operators' power; a restricted person placed there would wield it, and admit every subject.
         const trail = (user: AuthUser): AbilitySubject => ({ type: 'AuditEvent', orgId: user.orgSlug })
-        expect(outsiderAdmissions(trail, ['none', 'restricted'], [{ orgSlug: 'steward', role: 'none' }])).toEqual([])
-        expect(outsiderAdmissions(trail, [], [{ orgSlug: 'steward', role: 'restricted' }])).toEqual([
+        expect(await outsiderAdmissions(trail, ['none', 'restricted'], [{ orgSlug: 'steward', role: 'none' }])).toEqual(
+            [],
+        )
+        expect(await outsiderAdmissions(trail, [], [{ orgSlug: 'steward', role: 'restricted' }])).toEqual([
             'a person of role restricted in steward may read the audit list (AuditEvent)',
         ])
     })
 
-    it('fails a subject that admits a person of role none or restricted', () => {
+    it('fails a subject that admits a person of role none or restricted', async () => {
         // Notification is self-only: its owner may read it, whoever they are, which is everyone here.
         const loose = (user: AuthUser): AbilitySubject => ({ type: 'Notification', ownerId: user.id })
-        expect(outsiderAdmissions(loose)).toEqual([
+        expect(await outsiderAdmissions(loose)).toEqual([
             'a person of role none in sssb-conformance-home may read the audit list (Notification)',
             'a person of role restricted in sssb-conformance-home may read the audit list (Notification)',
         ])
     })
 
-    it('fails a subject the list refuses to read on', () => {
+    it('fails a subject the list refuses to read on', async () => {
         const refused = () => {
             throw new Error('names Notification')
         }
-        expect(outsiderAdmissions(refused)).toEqual([
+        expect(await outsiderAdmissions(refused)).toEqual([
             'auditListSubject is refused: names Notification',
             'auditListSubject is refused: names Notification',
         ])

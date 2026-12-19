@@ -2,6 +2,46 @@
 
 Read this before accepting a personal API token, a service key, a machine upload or inbound email, or granting anything by email address. It is one of the topics of SSSB's app guide, whose core (the `sssb-guide.md` your `CLAUDE.md` imports; `guide.md` in `@sssb/kit`) holds the rules every change keeps.
 
+- SSSB ships personal API tokens: a person mints one from their profile, through their session, and a command-line
+  tool, a script or an agent sends it in `x-sssb-token`, acting as that person in the team they were acting in when
+  they minted it. Mount the kit's handlers, one line each, from `@sssb/kit/server-lib/personal-token-handlers`, under
+  `src/app/api/`: `personal-tokens/route.ts` re-exports `personalTokensGET` as GET and `mintPersonalTokenPOST` as POST,
+  and `personal-tokens/[id]/route.ts` `revokePersonalTokenDELETE` as DELETE; render `PersonalTokensSection`
+  (`@sssb/kit/components/personal-tokens/personal-tokens-section`) on the profile, its mint call made through the
+  step-up hook (the second-factor topic), since minting asks for a recent second factor where the deployment requires
+  one. A route that takes a token resolves its caller with `requirePersonCaller(request, personalTokens)` (below),
+  `personalTokens` imported from `@sssb/kit/server-lib/personal-tokens`. SSSB stores only a hash, erases a person's
+  tokens with them, and lists them (never the hash) in their copy of their data. A token is refused once its person is
+  no longer a member of its team; SSSB revokes it then when the team's member list confirms they left (never under a
+  fixed org source, whose teams list no one), and at once when a manager removes them through the kit's team handler.
+  A token a person left unused while out of the team works again if they rejoin before it is revoked. A token never
+  mints another, never wields `manageAll`, and reaches a session-only subject only where your
+  `nonSessionAdministration` names `api-token`. Restoring a database backup brings back tokens revoked after it was
+  taken: after a restore, have people revoke their tokens and mint new ones.
+- SSSB ships a command-line login a CLI on the person's own machine runs (OAuth's for a native app, with PKCE): the
+  CLI listens on `127.0.0.1` or `[::1]`, opens your approval page with its loopback `redirect_uri` (path `/callback`), an `S256`
+  `code_challenge`, a `state` and a `label`, the person approves from their session, and the CLI trades the one-time
+  code it is sent back, with its verifier, for a personal API token. Mount the kit's handlers, one line each, from
+  `@sssb/kit/server-lib/cli-login-handlers`, under `src/app/api/`: `cli-login/approve/route.ts` re-exports
+  `approveCliLoginPOST` as POST and `cli-login/token/route.ts` `cliLoginTokenPOST` as POST (the trade, which acts as
+  nobody and passes the authorization check only by SSSB's exemption for that path, so mount it there). Render
+  `CliLoginApproval` (`@sssb/kit/components/cli-login/cli-login-approval`) from a page at `cli-login/` under your locale
+  segment, handing it the page's query and an approve call made through the step-up hook (approving asks for a recent
+  second factor where the deployment requires one). Keep that page outside a layout that sends a signed-out visitor to
+  sign in without the page's query: the page sends them itself, with its whole address (path and query) as `returnTo`
+  for `auth.signInPath`, and send `frame-ancestors 'self'` (or `'none'`) for it, so no other origin frames its Approve
+  button. A code lives five minutes, is used once (a trade whose verifier or redirect does not match
+  spends it, and a person no longer in the team gets nothing for theirs), and is erased with its person; the token's audit row says `via: 'cli-login'`. Your CLI copies SSSB's
+  reference client (SSSB's recipe `cli-login`).
+- A login your app approves itself (a device login, say) issues its token with
+  `issuePersonalToken({ tenantId, orgId, userId, label, expiresAt })` from `@sssb/kit/server-lib/personal-tokens`. The
+  approval is a request from the person's own session that calls
+  `authorize(user, orgId, 'create', { type: 'PersonalToken', ownerId: user.id, orgId })` and the step-up
+  (`if (await auth.secondFactorCoversPerson?.()) requireRecentSecondFactor(user, { maxAgeMinutes: 10 })`), with the
+  session's tenant and active org from the kit's lookups. Issue the token there, or in the route that trades the code
+  the approval recorded (below), with the person, tenant and team that approval recorded, never ones the trade's
+  request names. The function authorizes nothing and checks no caller: whatever calls it has decided that the person
+  at the keyboard owns the token.
 - A route a person may call with a token of your own in a header (a command-line tool's personal API token) as well as
   with the session resolves the caller with `requirePersonCaller(request, verifier)` from
   `@sssb/kit/server-lib/person-caller`, inside `withPortErrors`, and authorizes its `actor`:
@@ -10,14 +50,25 @@ Read this before accepting a personal API token, a service key, a machine upload
   module of its own and is imported by name (or as a namespace import's member, never a property of an imported
   object); one written in the route fails the check. Its `header` is `x-` and
   lowercase letters, digits and hyphens, never `Authorization`, which the distribution replaces; `verify(token)` returns
-  the person, tenant, org and credential (`kind` one of your `AppPersonCredentialKind`s, `id` the token row's), or null.
+  the person, tenant, org and credential (`kind` one of your `AppPersonCredentialKind`s, never SSSB's `api-token`, `id`
+  the token row's), or null. Its optional `standingLost(credential)` is told when a token verified but its person is no
+  longer a member of its org, before the 401, so a store can revoke it.
   With the header present the token decides: one that does not verify, or a person no longer a member, is a 401, never
   the session. Without it, the session is read. Revoke a person's tokens when they leave a tenant: their standing is
   re-read by org, never which tenant their account names. The cross-site guard still runs first, so a token caller sends a JSON
   body on a POST, PUT or PATCH. Never resolve a token in a helper of your own: one that reads the header through
   `headers()` inside itself passes the check unseen, which is the shape this rule replaces. A login trade (a route that
-  turns a one-time code a signed-in person approved into a token) acts as nobody: name it in `authz-exemptions.mjs`
-  with a `calls` gate on the function that redeems the code.
+  turns a one-time code a signed-in person approved into a token) acts as nobody. A command-line login's is the kit's
+  `cliLoginTokenPOST`, mounted at `cli-login/token/route.ts` (above), which SSSB's own exemption covers: an entry of
+  yours for that path, or a prefix over it, overlaps SSSB's and fails the check, and a route of your own there is
+  judged by SSSB's entry, not yours, so mount the kit's handler there and nothing else. A trade for a login of your own
+  (a device login) lives at another path, named in `authz-exemptions.mjs` with a `calls` gate on the function that
+  redeems its code.
+- SSSB's own verifier, `personalTokens`, records a token it refuses against its stored token (revoked, expired, or its
+  owner no longer a member of its team) on that team's audit trail as `sign-in.failed`, as the owner, at most once per
+  token, about 20 per person per team and about 500 per team in 15 minutes, never for a token stopped over 7 days ago
+  or revoked when its owner left the team, and holds the 401 at most a second for it; the answer is the same 401 whether a row was written or not. The tenant, team and person are the stored token's, never the request's. A token that matches none is a line
+  in the server's log. A verifier of your own records nothing of the kind.
 - A `service/` route, one a machine calls with a service key, is a call to SSSB's
   `withServiceCaller` (`@sssb/kit/server-lib/service-caller`):
   `export const POST = withServiceCaller(async ({ actor, identity }) => { authorize(actor, …); … }, options)`. It
@@ -63,7 +114,7 @@ Read this before accepting a personal API token, a service key, a machine upload
   `InboundRunInFlightError` (`@sssb/kit/inbound-email/intake`), a delivery that arrived while another runs the
   handler, with a 503, so the provider comes back later. A handler whose run was never recorded is filed `failed`, with
   a line in the server's log to alert on (`SssbApp` does; otherwise build the alarm from `@sssb/kit/core/log-terms`,
-  `inboundOutcomeLost`), and a person decides whether its work happened. Keep a handler's run inside `INBOUND_RUN_IN_FLIGHT_MS` (two minutes):
+  `inboundOutcomeLost`), and a person decides whether its work happened. Keep a handler's run inside `INBOUND_RUN_IN_FLIGHT_MS` (two minutes, or the server's limit plus 90 seconds when that is longer):
   past it, a redelivery takes the run for lost.
 - An inbound address names the team's tenant, `<tenant-slug>.<org-slug>+<handler>@<domain>`: build the addresses you
   hand out with `formatInboundRecipient({ tenantSlug, orgSlug, handler, domain })` (`@sssb/kit/core/inbound-email`),

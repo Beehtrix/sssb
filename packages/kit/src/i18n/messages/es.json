@@ -630,6 +630,10 @@
             "peopleDirectory": {
                 "title": "Tu nombre en cada equipo",
                 "description": "El nombre y la dirección de correo verificada que la aplicación registró de tus propias sesiones, en cada equipo que usaste, y cuándo te vio allí por primera y última vez."
+            },
+            "personalTokens": {
+                "title": "Tus tokens de API personales",
+                "description": "Los tokens de API personales que creaste, en cada equipo: cómo llamaste a cada uno, cuándo lo creaste, cuándo vence, cuándo se usó por última vez, y cuándo y por qué se revocó. Nunca el token en sí, que la aplicación no guarda."
             }
         },
         "readme": {
@@ -672,6 +676,82 @@
         "eraseStatusBlocked": "En espera: antes hay que entregar algo",
         "eraseCancel": "Cancelar el borrado",
         "error": "No funcionó y no cambió nada. Inténtalo de nuevo o pide ayuda a un operador."
+    },
+    "personalTokens": {
+        "title": "Tokens de API personales",
+        "hint": "Un token permite que una herramienta de línea de comandos actúe como usted. Envíelo en el encabezado de solicitud {header}.",
+        "labelLabel": "¿Para qué sirve?",
+        "expiryLabel": "Caduca",
+        "expiryDays": "Tras {days, plural, one {# día} other {# días}}",
+        "expiryNever": "Nunca",
+        "create": "Crear token",
+        "secretTitle": "Su nuevo token",
+        "secretHint": "Cópielo ahora. No se volverá a mostrar.",
+        "copy": "Copiar",
+        "copied": "Copiado",
+        "done": "Listo",
+        "empty": "No tiene tokens.",
+        "columns": {
+            "label": "Nombre",
+            "team": "Equipo",
+            "created": "Creado",
+            "expires": "Caduca",
+            "lastUsed": "Último uso",
+            "status": "Estado",
+            "actions": "Acciones"
+        },
+        "blank": "—",
+        "never": "Nunca",
+        "neverUsed": "Nunca usado",
+        "status": {
+            "active": "Activo",
+            "expired": "Caducado",
+            "revoked": "Revocado"
+        },
+        "revokedReason": {
+            "owner": "Revocado por usted",
+            "standing": "Revocado: ya no tiene acceso",
+            "member-removed": "Revocado: dejó el equipo"
+        },
+        "revoke": "Revocar",
+        "revokeAria": "Revocar el token {label}",
+        "revokeConfirm": "¿Revocar?",
+        "yes": "Sí",
+        "no": "No",
+        "errors": {
+            "invalid-label": "Dé al token un nombre de hasta 100 caracteres.",
+            "invalid-expiry": "Elija cuánto dura el token.",
+            "too-many": "Tienes demasiados tokens. Revoca uno o vuelve a intentarlo mañana.",
+            "erasing": "No se pueden crear tokens mientras se borran sus datos.",
+            "failed": "No funcionó y nada cambió. Inténtelo de nuevo.",
+            "revokeFailed": "No se pudo revocar el token. Inténtelo de nuevo."
+        }
+    },
+    "cliLogin": {
+        "title": "Iniciar sesión de una herramienta de línea de comandos",
+        "intro": "Al aprobar, esta herramienta recibe un token de API personal que actúa como tú en el equipo {team}.",
+        "address": "La herramienta espera en {address}. Apruébalo solo si la iniciaste en tu terminal.",
+        "labelLabel": "Nombre del token",
+        "defaultLabel": "Herramienta de línea de comandos",
+        "expiryLabel": "Caduca",
+        "expiryDays": "{days} días",
+        "expiryNever": "Nunca",
+        "approve": "Aprobar",
+        "deny": "Denegar",
+        "done": "Aprobado. Puede volver a su terminal.",
+        "denied": "Denegado. Puede volver a su terminal.",
+        "invalidRedirect": "Este enlace de inicio de sesión no es válido.",
+        "invalidRequest": "La solicitud de la herramienta no es válida.",
+        "returnToTool": "Volver a la herramienta",
+        "errors": {
+            "failed": "No se pudo aprobar. Inténtelo de nuevo.",
+            "invalid-request": "La solicitud de la herramienta no es válida.",
+            "invalid-label": "Introduzca un nombre de token de hasta 100 caracteres.",
+            "invalid-expiry": "Esa caducidad no está permitida.",
+            "erasing": "Sus datos se están borrando, por lo que no se puede crear un token.",
+            "too-many": "Demasiados inicios de sesión aprobados hoy. Vuelve a intentarlo mañana.",
+            "late": "Tardó demasiado. Vuelve a aprobar."
+        }
     },
     "personalDataRequests": {
         "title": "Solicitudes de datos personales",
@@ -763,13 +843,15 @@
             "someone": "Alguien",
             "erased": "Una persona borrada",
             "machine": "Una credencial de servicio ({id})",
-            "system": "La aplicación"
+            "system": "Sistema"
         },
         "systemActors": {
             "scheduler": "El programador de tareas",
             "webhooks": "El envío de webhooks",
             "inbound-email": "El correo entrante",
-            "erasure-replay": "La repetición de borrados"
+            "erasure-replay": "La repetición de borrados",
+            "audit-retention": "La retención de la auditoría",
+            "personal-tokens": "Tokens de API personales"
         },
         "actions": {
             "membership": {
@@ -806,6 +888,20 @@
                 "time-zone-set": "cambió la zona horaria del equipo",
                 "renamed": "cambió el nombre del equipo"
             },
+            "audit": {
+                "purged": "borró las entradas de auditoría anteriores al período de retención"
+            },
+            "personal-token": {
+                "created": "creó un token de API personal",
+                "revoked": "revocó un token de API personal"
+            },
+            "sign-in": {
+                "succeeded": "inició sesión",
+                "failed": "intentó usar un token de API personal que ya no funciona"
+            },
+            "cli-login": {
+                "approved": "aprobó un inicio de sesión desde la línea de comandos"
+            },
             "personal-data": {
                 "erasure-requested": "pidió borrar los datos de una persona",
                 "erasure-approved": "aprobó el borrado de los datos de una persona",
@@ -828,8 +924,15 @@
         "actor": {
             "machine": "Una credencial de servicio"
         },
+        "credential": {
+            "api-token": "con token de API",
+            "service-key": "con clave de servicio",
+            "inbound-email": "por correo electrónico",
+            "other": "con otra credencial"
+        },
         "groups": {
             "team": "Equipo",
+            "sign-ins": "Inicios de sesión",
             "jobs": "Trabajos y programaciones",
             "integrations": "Webhooks y correo entrante",
             "personal-data": "Borrado de datos"
@@ -850,12 +953,15 @@
         "open": "Abrir",
         "empty": "Todavía no hay actividad.",
         "emptyFiltered": "Nada coincide con estos filtros.",
-        "loadMore": "Mostrar más",
+        "previous": "Página anterior",
+        "next": "Página siguiente",
+        "pages": "Páginas de la actividad",
         "loading": "Cargando la actividad…",
         "failed": "No se pudo cargar la actividad. Cambia o quita los filtros y vuelve a intentarlo.",
-        "actorLabel": "Persona",
+        "actorLabel": "Quién",
         "shown": "{count, plural, one {# entrada} other {# entradas}} en pantalla",
         "searchTooShort": "Escribe al menos dos caracteres.",
-        "selectedGroup": "Tipo seleccionado"
+        "selectedGroup": "Tipo seleccionado",
+        "showFailed": "Mostrar los inicios de sesión fallidos"
     }
 }

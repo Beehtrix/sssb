@@ -109,8 +109,10 @@ const CASES: Case[] = [
                 query={{}}
                 groups={[]}
                 actors={[]}
-                hasMore
-                onLoadMore={asyncNoop}
+                hasPrevious
+                hasNext
+                onPrevious={() => {}}
+                onNext={() => {}}
                 onQueryChange={() => {}}
                 {...layout}
             />
@@ -121,7 +123,8 @@ const CASES: Case[] = [
         buttons: {
             'audit-list-apply': 'primary',
             'audit-list-clear': 'secondary',
-            'audit-list-load-more': 'secondary',
+            'audit-list-previous': 'secondary',
+            'audit-list-next': 'secondary',
         },
     },
     {

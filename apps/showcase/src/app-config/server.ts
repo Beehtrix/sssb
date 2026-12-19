@@ -5,7 +5,8 @@
  *
  * Optional exports, each found by lookup:
  * - `peopleDirectoryRecords` (`PeopleDirectoryRule`, `@sssb/kit/core/people-directory`): under a fixed org source, a
- *   person the people directory records, beside the abilities seam's rule of the same name. Name people by `userId`,
+ *   person the people directory records, and whose sign-ins the audit trail records, beside the abilities seam's rule
+ *   of the same name. Name people by `userId`,
  *   from your deployment's parameters or your own data (`ctx.db`), never by address.
  * - `appContext`: your own server-side services (your ports' registry, an outside tool's client), which SSSB hands your
  *   personal-data hooks and job handlers as `context.app`: `export const appContext = { crm }`, with `crm` imported

@@ -2,9 +2,11 @@ import type { Transaction } from 'kysely'
 import { PERSONAL_COPY_AUDIT_ACTIONS } from '../core/audit'
 import {
     AUDIT_LIST_MAX_IDS,
+    FAILED_SIGN_IN_ACTION,
     type AuditListRow,
     type AuditRowFilter,
     type AuditSubjectRef,
+    auditSystemWriterName,
     isAuditInstant,
 } from '../core/audit-list'
 import type { KeysetPosition } from '../core/keyset'
@@ -32,6 +34,8 @@ import type { DB } from './schema'
  *   longer one is a caller's bug, refused before any query.
  * - **What is never listed.** A person's own copy of their data (`PERSONAL_COPY_AUDIT_ACTIONS`): the rows stay in the
  *   table, as evidence, and a team's list leaves them out whatever its filters ask.
+ * - **What is listed only when asked.** Failed sign-ins (`sign-in.failed`), unless the filter's `failedSignIns` is
+ *   `true`.
  * - **No cursor carries the filters.** A page re-applies the filter it is given. A caller keeps the filter it walked
  *   with, and starts again from the top when the filter changes.
  */
@@ -49,13 +53,18 @@ export type AuditEventFilter = AuditRowFilter
 
 /**
  * One row of the list, camel-cased: an `AuditListRow`, its `at` as Postgres renders it, in UTC with microseconds
- * (`2026-12-10T09:30:00.123456Z`). `detail` is the row's own, unchecked: render it as text or not at all.
+ * (`2026-12-10T09:30:00.123456Z`). `detail` is the row's own, unchecked: render it as text or not at all. `credentialKind`
+ * is its `credential_kind`, null where the writer recorded none.
  */
 export interface AuditEventRow extends AuditListRow {
     detail: unknown
+    credentialKind: string | null
 }
 
 const EMPTY: KeysetPage<AuditEventRow> = { rows: [], nextCursor: null }
+
+/** What every SSSB writer's actor id starts with (`system:scheduler`). */
+const SYSTEM_WRITER_PREFIX = 'system:'
 
 /** A list, checked against the bound, or undefined when the caller gave none. */
 function bounded<T>(name: string, list: readonly T[] | undefined): readonly T[] | undefined {
@@ -112,10 +121,20 @@ export async function listAuditEvents(
     const build = (trx: Transaction<DB>) => {
         let query = trx
             .selectFrom('audit_events')
-            .select(['id', 'org_id', 'actor_user_id', 'action', 'subject_type', 'subject_id', 'detail'])
+            .select([
+                'id',
+                'org_id',
+                'actor_user_id',
+                'action',
+                'subject_type',
+                'subject_id',
+                'detail',
+                'credential_kind',
+            ])
             .where('tenant_id', '=', scope.tenantId)
             .where('org_id', '=', scope.orgId)
             .where('action', 'not in', PERSONAL_COPY_AUDIT_ACTIONS)
+        if (filter.failedSignIns !== true) query = query.where('action', '!=', FAILED_SIGN_IN_ACTION)
         if (verbs !== undefined) query = query.where('action', 'in', verbs)
         if (actorIds !== undefined) query = query.where('actor_user_id', 'in', actorIds)
         if (from !== undefined) query = query.where('at', '>=', from)
@@ -144,16 +163,18 @@ export async function listAuditEvents(
             subjectType: row.subject_type,
             subjectId: row.subject_id,
             detail: row.detail,
+            credentialKind: row.credential_kind,
         })),
         nextCursor: result.nextCursor,
     }
 }
 
 /**
- * The people who acted in the org, as the list may name them: its distinct actor ids, most recently active first, at
- * most `limit` of them (clamped to 1..{@link AUDIT_LIST_MAX_IDS}). Never an id with a `:` (an erased person's
- * pseudonym, a `system:` writer, a machine), and never someone whose only rows are their own copy of their data. These
- * are candidates only: the list offers one as a filter only once the reader's people source has named them.
+ * Who acted in the org, as the list may offer them: its distinct actor ids, most recently active first, at most `limit`
+ * of them (clamped to 1..{@link AUDIT_LIST_MAX_IDS}): people, and SSSB's own writers (`system:<name>`). Never another
+ * id with a `:` (an erased person's pseudonym, a machine), and never someone whose only rows are their own copy of
+ * their data. These are candidates only: the list offers a person only once the reader's people source has named
+ * them, and a writer only when SSSB's catalog does (`auditActorOptions`, `@sssb/kit/core/audit-list`).
  *
  * It reads the org's whole trail (a GROUP BY cannot stop early), so its cost grows with the trail: `loadAuditPage`
  * calls it on a walk's first page, for the filter's options, and on each page of a search, never on a later page of an
@@ -174,7 +195,12 @@ export async function listAuditActorIds(
             .where('tenant_id', '=', scope.tenantId)
             .where('org_id', '=', scope.orgId)
             .where('action', 'not in', PERSONAL_COPY_AUDIT_ACTIONS)
-            .where('actor_user_id', 'not like', '%:%')
+            .where((eb) =>
+                eb.or([
+                    eb('actor_user_id', 'not like', '%:%'),
+                    eb('actor_user_id', 'like', `${SYSTEM_WRITER_PREFIX}%`),
+                ]),
+            )
             .select('actor_user_id')
             .groupBy('actor_user_id')
             .orderBy((eb) => eb.fn.max('at'), 'desc')
@@ -186,13 +212,14 @@ export async function listAuditActorIds(
 }
 
 /**
- * Whether `actorId` acted in the org: a row of theirs the list would show. What the actor filter asks of an actor the
- * people source names, on any page of a walk, so a walk never depends on the actor still being among the most recent
- * {@link AUDIT_LIST_MAX_IDS}. Never true for an id holding a `:`.
+ * Whether `actorId` acted in the org: a row of theirs the list would show. What the actor filter asks of an actor it
+ * offers (a person the people source names, or one of SSSB's writers), on any page of a walk, so a walk never depends
+ * on the actor still being among the most recent {@link AUDIT_LIST_MAX_IDS}. Never true for an id holding a `:` but a
+ * writer's `system:<name>`.
  */
 export async function auditActorActsIn(db: DbPort, scope: AuditListScope, actorId: string): Promise<boolean> {
     requireAuditListScope(scope)
-    if (actorId === '' || actorId.includes(':')) return false
+    if (actorId === '' || (actorId.includes(':') && auditSystemWriterName(actorId) === null)) return false
     const row = await db.withTenant(scope.tenantId, (trx) =>
         trx
             .selectFrom('audit_events')

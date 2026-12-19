@@ -928,3 +928,95 @@ describe('runScheduledTick', () => {
         })
     })
 })
+
+/**
+ * The audit purge (safeinsights/sssb#982) runs last, only where the deployment sets a period, and never costs the tick
+ * its answer. What it deletes and records is ./audit-retention.test.ts's.
+ */
+describe("the scheduled tick's audit purge", () => {
+    afterEach(() => {
+        vi.unstubAllEnvs()
+    })
+
+    /** An audit row in the fixture's harbor/depot org, `ageDays` before the world's now. */
+    async function oldRow(ageDays: number): Promise<string> {
+        const { fakeDb } = await import('../adapters/fake/db')
+        const { worldNow } = await import('../adapters/fake/clock')
+        await fakeDb.ready()
+        const raw = fakeDb.getDb()
+        const tenant = await raw
+            .selectFrom('tenants')
+            .select('id')
+            .where('slug', '=', 'harbor')
+            .executeTakeFirstOrThrow()
+        const org = await raw
+            .selectFrom('organizations')
+            .select('id')
+            .where('tenant_id', '=', tenant.id)
+            .where('slug', '=', 'depot')
+            .executeTakeFirstOrThrow()
+        const row = await raw
+            .insertInto('audit_events')
+            .values({
+                tenant_id: tenant.id,
+                org_id: org.id,
+                actor_user_id: 'fixture-retention',
+                action: 'membership.invited',
+                subject_type: 'Membership',
+                at: new Date(worldNow().getTime() - ageDays * DAY_MS).toISOString(),
+            })
+            .returning('id')
+            .executeTakeFirstOrThrow()
+        return row.id
+    }
+    async function stillThere(id: string): Promise<boolean> {
+        const { fakeDb } = await import('../adapters/fake/db')
+        return (
+            (await fakeDb.getDb().selectFrom('audit_events').select('id').where('id', '=', id).executeTakeFirst()) !==
+            undefined
+        )
+    }
+
+    test('is not run, and not mentioned, where the deployment keeps its trail forever', async () => {
+        const id = await oldRow(4000)
+        const { runScheduledTick } = await import('./scheduled-tick')
+        const result = await runScheduledTick()
+        expect(result).not.toHaveProperty('auditRetention')
+        expect(await stillThere(id)).toBe(true)
+    })
+
+    test('deletes what is older than the period, on the world clock, and says what it did', async () => {
+        vi.stubEnv('AUDIT_RETENTION_DAYS', '30')
+        const old = await oldRow(31)
+        const recent = await oldRow(29)
+        vi.spyOn(console, 'info').mockImplementation(() => {})
+        const { runScheduledTick } = await import('./scheduled-tick')
+        const result = await runScheduledTick()
+        expect(result.auditRetention).toMatchObject({ retentionDays: 30, more: false, tenantsFailed: 0 })
+        expect(result.auditRetention?.deleted).toBeGreaterThanOrEqual(1)
+        expect(await stillThere(old)).toBe(false)
+        expect(await stillThere(recent)).toBe(true)
+    })
+
+    test('a period that does not parse purges nothing, says so as an error, and the tick answers as it would have', async () => {
+        vi.stubEnv('AUDIT_RETENTION_DAYS', '7')
+        const id = await oldRow(400)
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+        const { runScheduledTick } = await import('./scheduled-tick')
+        const result = await runScheduledTick()
+        expect(result).not.toHaveProperty('auditRetention')
+        expect(error.mock.calls.flat().join('\n')).toContain('no audit purge: AUDIT_RETENTION_DAYS must be')
+        expect(await stillThere(id)).toBe(true)
+    })
+
+    test("starts no batch once the tick is 25 seconds old, the purge's window", async () => {
+        vi.stubEnv('AUDIT_RETENTION_DAYS', '30')
+        const id = await oldRow(400)
+        let now = 1_000_000
+        state.onSweep = () => (now += 25_000)
+        const { runScheduledTick } = await import('./scheduled-tick')
+        const result = await runScheduledTick({ clock: () => now })
+        expect(result.auditRetention).toMatchObject({ deleted: 0, tenantsRead: 0, stoppedBy: 'time' })
+        expect(await stillThere(id)).toBe(true)
+    })
+})

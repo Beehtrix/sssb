@@ -6,6 +6,7 @@ import { type OrgIdentity, orgIdentityForId, orgIdentityForSlug } from '../db/or
 import { tenantIdForSlug } from '../db/tenant-lookup'
 import type { AuthUser } from '../ports/auth'
 import { AuthRequiredError, NotFoundError } from '../ports/errors'
+import { personalTokens } from './personal-tokens'
 
 /**
  * A route whose caller is a PERSON who may come either with the browser session or with a credential of the app's own
@@ -57,8 +58,14 @@ import { AuthRequiredError, NotFoundError } from '../ports/errors'
  * tenant, so a person whose account moves to another tenant keeps a token bound to an org of the old one for as long
  * as their membership of that org stands. Revoke a person's tokens when they leave a tenant.
  *
- * Issuing, storing and revoking tokens is the app's (SSSB owns none yet: safeinsights/sssb#108). The verifier is the
- * one place a token becomes a person, so a kit-owned token store would plug in here as a verifier of its own.
+ * SSSB's own personal API tokens plug in here as a verifier of their own, `personalTokens`
+ * (`@sssb/kit/server-lib/personal-tokens`, safeinsights/sssb#108): `requirePersonCaller(request, personalTokens)`. An
+ * app with a token of its own passes its own verifier, as before.
+ *
+ * A refusal is the same 401 whatever the reason. SSSB's verifier also records a token it refuses against its own row
+ * (revoked, expired, or, from `standingLost`, its owner no longer a member of its team) on that team's audit trail as
+ * `sign-in.failed`, at most once per token in 15 minutes, holding the refusal at most a second for it
+ * (./failed-sign-ins.ts). An app's verifier records nothing of the kind.
  */
 
 /** What a verifier proves of a token: whose it is, and the org and tenant the token is bound to. */
@@ -71,9 +78,10 @@ export interface VerifiedPersonCredential {
     orgId: string
     /**
      * Which credential: one of the app's person credential kinds (`AppPersonCredentialKind`, `@sssb/app-config/abilities`),
-     * and its id (the token row's id, never the secret), recorded on the actor and in the audit trail.
+     * or `api-token` from SSSB's own verifier (`personalTokens`, ./personal-tokens.ts) alone, and its id (the token
+     * row's id, never the secret), recorded on the actor and in the audit trail.
      */
-    credential: { kind: AppPersonCredentialKind; id: string }
+    credential: { kind: AppPersonCredentialKind | 'api-token'; id: string }
 }
 
 /** The app's verifier for one kind of person credential sent in a header of its own. */
@@ -85,6 +93,12 @@ export interface PersonCredentialVerifier {
      * a hash of the token in constant time; never log it.
      */
     verify(token: string): Promise<VerifiedPersonCredential | null>
+    /**
+     * Optional: told when a token verified but its person is no longer a member of the org it is bound to, just before
+     * the caller is refused (401). A verifier over a store revokes the token here, so its owner's list says why it
+     * stopped. What it throws is swallowed: the refusal stands either way.
+     */
+    standingLost?(credential: VerifiedPersonCredential): Promise<void>
 }
 
 /** The caller {@link requirePersonCaller} resolved. */
@@ -102,8 +116,12 @@ export interface PersonCaller {
 const HEADER = /^x-[a-z0-9][a-z0-9-]*$/
 const KIND = /^[a-z][a-z0-9-]*$/
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-/** Kinds a verifier may not claim: a session's actor is built from the session, and an email is SSSB's intake's. */
-const RESERVED_KINDS: readonly string[] = ['session', 'inbound-email']
+/**
+ * Kinds a verifier may not claim: a session's actor is built from the session, an email is SSSB's intake's, and an
+ * `api-token` is SSSB's own verifier's (checked by identity below), so an app's verifier cannot pass its tokens off as
+ * SSSB's in the audit trail.
+ */
+const RESERVED_KINDS: readonly string[] = ['session', 'inbound-email', 'api-token']
 
 /**
  * The person calling this route, by the credential in `verifier.header` when the request carries that header, else by
@@ -139,7 +157,7 @@ async function tokenCaller(token: string, verifier: PersonCredentialVerifier): P
     if (!verified) throw new AuthRequiredError()
     const { userId, tenantId, orgId, credential } = verified
     const kind: string = credential.kind
-    if (!KIND.test(kind) || RESERVED_KINDS.includes(kind)) {
+    if (!KIND.test(kind) || (RESERVED_KINDS.includes(kind) && !(kind === 'api-token' && verifier === personalTokens))) {
         throw new Error(`requirePersonCaller: the verifier returned a credential kind it may not claim: "${kind}"`)
     }
     if (userId.length === 0 || credential.id.length === 0) {
@@ -152,6 +170,14 @@ async function tokenCaller(token: string, verifier: PersonCredentialVerifier): P
     const org = await orgIdentityForId(db, tenantId, orgId)
     if (!org) throw new AuthRequiredError()
     const actor = await abilityActorFromCredential(auth, { userId, org, credential })
-    if (!actor) throw new AuthRequiredError()
+    if (!actor) {
+        // No longer a member of the token's org: the verifier may revoke it. Its failure changes nothing here.
+        try {
+            await verifier.standingLost?.(verified)
+        } catch {
+            // Thrown or rejected alike.
+        }
+        throw new AuthRequiredError()
+    }
     return { actor, tenantId, org, user: null }
 }

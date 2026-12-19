@@ -3,34 +3,18 @@
 // serve `output: 'standalone'`). Copies the static assets the way the Lambda packaging step does, then boots
 // server.js.
 //
-// In a monorepo Next nests the standalone output under the app's path relative to the inferred workspace root, so
-// the server is at `.next/standalone/<…>/apps/<app>/server.js`, not at the top, and static assets must sit beside
-// THAT file. The exact prefix depends on where Next infers the root, so it is discovered rather than assumed.
+// Next nests the server.js under the app's path in a monorepo, and static assets must sit beside THAT file
+// (../server-package/standalone.js finds it). `sssb package-server` lays out the Lambda's bundle the same way.
 //
 // The port: PORT when set, else the named port service, else the app's declared one (`"sssb": { "port": … }`).
 import { spawn } from 'node:child_process'
-import { cpSync, existsSync, readdirSync } from 'node:fs'
+import { cpSync, existsSync } from 'node:fs'
 import { constants } from 'node:os'
 import path from 'node:path'
 import { appPortService, serviceNamed, servicesKnownTo } from '../app-port.js'
 import { takeAppDir, UsageError } from '../app.js'
 import { portFor } from '../ports.js'
-
-/**
- * The single server.js Next emitted, wherever it nested it.
- * @param {string} dir
- * @returns {string | null}
- */
-function findServer(dir) {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-        if (entry.isFile() && entry.name === 'server.js') return path.join(dir, entry.name)
-        if (entry.isDirectory() && entry.name !== 'node_modules' && entry.name !== '.next') {
-            const found = findServer(path.join(dir, entry.name))
-            if (found) return found
-        }
-    }
-    return null
-}
+import { appPathInWorkspace, findServer } from '../server-package/standalone.js'
 
 /** @param {string[]} args */
 export async function run(args) {
@@ -45,7 +29,7 @@ export async function run(args) {
     if (!existsSync(standalone)) {
         throw new UsageError('No standalone build found: build the app first (its `build:demo` or `build` script).')
     }
-    const server = findServer(standalone)
+    const server = findServer(standalone, appPathInWorkspace(root))
     if (!server) throw new UsageError(`No server.js under ${standalone}: the standalone build looks incomplete.`)
     const serverDir = path.dirname(server)
 

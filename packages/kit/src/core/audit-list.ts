@@ -1,7 +1,7 @@
 import type { AppSubjectType } from '@sssb/app-config/abilities'
 import * as auditSeam from '@sssb/app-config/audit'
 import type { AuthUser } from '../ports/auth'
-import type { AbilitySubject } from './abilities'
+import type { AbilitySubject, FrameworkPersonCredentialKind } from './abilities'
 import {
     type AuditActors,
     type AuditActorView,
@@ -16,6 +16,7 @@ import {
     PERSONAL_COPY_AUDIT_ACTIONS,
     resolveAuditActor,
 } from './audit'
+import { parseKeysetCursor } from './keyset'
 import { sameOriginPath } from './same-origin-path'
 import { isFilterDay } from './time-zone'
 
@@ -26,8 +27,9 @@ import { isFilterDay } from './time-zone'
  *
  * - **Groups.** SSSB groups its own verbs ({@link FRAMEWORK_AUDIT_GROUPS}); an app groups its own, and may claim one of
  *   SSSB's, on the audit seam's optional `auditVerbGroups`. A filter names a group, never a list of verbs.
- * - **The query** a page holds in its URL ({@link AuditListQuery}): a group, an actor, a range of days and a search
- *   term, parsed and written by the two functions here, so no screen or route parses it its own way.
+ * - **The query** a page holds in its URL ({@link AuditListQuery}): a group, an actor, a range of days, a search term
+ *   and whether failed sign-ins are shown, parsed and written by the two functions here, so no screen or route parses
+ *   it its own way.
  * - **The wire.** What a row becomes on its way to a browser ({@link AuditListItem}): its label's parts, never an
  *   actor's id, and never an erased person's pseudonym.
  * - **Hooks' input and output.** Which rows an app's detail hook may see ({@link auditHookRows}), and what of its answer
@@ -53,7 +55,13 @@ export const FRAMEWORK_AUDIT_GROUPS = {
         'org.binding-refused',
         'org.time-zone-set',
         'org.renamed',
+        'audit.purged',
+        'personal-token.created',
+        'personal-token.revoked',
+        'cli-login.approved',
     ],
+    // Failed sign-ins are listed only when the reader asks (`AuditListQuery.failed`), whatever group is chosen.
+    'sign-ins': ['sign-in.succeeded', 'sign-in.failed'],
     jobs: ['job.submitted', 'schedule.fired', 'schedule.disabled'],
     integrations: [
         'webhook-endpoint.created',
@@ -176,20 +184,56 @@ export interface AuditListQuery {
     from?: string
     to?: string
     q?: string
+    /**
+     * List failed sign-ins (`sign-in.failed`, a refused personal API token) too: `failed=1` in the URL. Without it they
+     * are left out, whatever the other filters say, the `sign-ins` group included: a token a script keeps sending after
+     * it was revoked would otherwise crowd out the team's activity.
+     */
+    failed?: boolean
 }
+
+/** The verb the list leaves out unless the reader asks for it (`AuditListQuery.failed`). */
+export const FAILED_SIGN_IN_ACTION = 'sign-in.failed' satisfies FrameworkAuditAction
 
 /** The shortest and longest search term, in code points, once trimmed. */
 const AUDIT_SEARCH_MIN = 2
 const AUDIT_SEARCH_MAX = 100
 const ACTOR_MAX = 256
 
-/** A parsed query, or the field that made it invalid (answer 400). */
+/**
+ * Which page of a walk the list shows, as its URL holds it (safeinsights/sssb#557), beside the filters: so a reload,
+ * the browser's Back and Forward, and a shared link land on the same page.
+ *
+ * - `cursor`: where the page starts, the `nextCursor` the page before it answered with; absent on the first page.
+ * - `back`: where each page between the first and this one starts, oldest first, so Previous can return to the page
+ *   before. At most {@link AUDIT_LIST_BACK_MAX}: past that many, the oldest are dropped, and Previous from the oldest
+ *   page kept returns to the first page.
+ *
+ * A cursor carries no filter and no scope (`@sssb/kit/db/audit-list`): a page re-applies the URL's filters, and the
+ * server reads the session's own team whatever a cursor says.
+ */
+export interface AuditListPosition {
+    cursor?: string
+    back?: readonly string[]
+}
+
+/** The most page starts {@link AuditListPosition}'s `back` holds. */
+export const AUDIT_LIST_BACK_MAX = 20
+
+/** What joins `back`'s cursors in the URL: a character no cursor holds (they are base64url). */
+const BACK_SEPARATOR = '.'
+
+/** A parsed query and position, or the field that made it invalid (answer 400, or send the page to its plain path). */
 export type AuditListQueryParse =
-    { kind: 'query'; query: AuditListQuery } | { kind: 'invalid'; field: keyof AuditListQuery }
+    | { kind: 'query'; query: AuditListQuery; position: AuditListPosition }
+    | { kind: 'invalid'; field: keyof AuditListQuery | keyof AuditListPosition }
 
 type ParamSource = URLSearchParams | Readonly<Record<string, string | readonly string[] | undefined>>
 
 const QUERY_FIELDS = ['group', 'actor', 'from', 'to', 'q'] as const
+
+/** The URL's value for {@link AuditListQuery.failed}: the one value it takes. */
+const FAILED_ON = '1'
 
 /** Every value `params` holds for `name`. */
 function valuesOf(params: ParamSource, name: string): string[] {
@@ -201,11 +245,14 @@ function valuesOf(params: ParamSource, name: string): string[] {
 const CONTROL = /\p{Cc}/u
 
 /**
- * The list's query from a page's `searchParams` or a route's `URLSearchParams`, total: an empty value is an absent
- * one, other parameters are ignored, and anything else malformed (a field given twice, a group that is not a group's
- * shape, an actor holding a `:`, a day that is no calendar day in 1970..9998, `from` after `to`, a search term too
- * short or too long) is `invalid`. Whether a group or an actor is one the reader is OFFERED is the server's to check:
- * this reads shapes only.
+ * The list's query and position from a page's `searchParams` or a route's `URLSearchParams`, total: an empty value is
+ * an absent one, other parameters are ignored, and anything else malformed (a field given twice, a group that is not a
+ * group's shape, an actor holding a `:` but one of SSSB's writers' `system:<name>`, a day that is no calendar day in
+ * 1970..9998, `from` after `to`, a search term too short or too long, a `failed` other than `1`, a cursor that is no
+ * keyset cursor, a `back` without a cursor, or holding more than {@link AUDIT_LIST_BACK_MAX} or one that is no cursor)
+ * is `invalid`. Whether a
+ * group or an actor is one the reader is OFFERED is the server's to check, and whether a cursor's row id is one its
+ * table holds (`parseDbKeysetCursor`): this reads shapes only.
  */
 export function parseAuditListQuery(params: ParamSource): AuditListQueryParse {
     const query: AuditListQuery = {}
@@ -220,7 +267,7 @@ export function parseAuditListQuery(params: ParamSource): AuditListQueryParse {
             field === 'group'
                 ? GROUP_ID.test(value)
                 : field === 'actor'
-                  ? value.length <= ACTOR_MAX && !value.includes(':')
+                  ? value.length <= ACTOR_MAX && (!value.includes(':') || auditSystemWriterName(value) !== null)
                   : field === 'q'
                     ? Array.from(value).length >= AUDIT_SEARCH_MIN && Array.from(value).length <= AUDIT_SEARCH_MAX
                     : isFilterDay(value)
@@ -229,17 +276,74 @@ export function parseAuditListQuery(params: ParamSource): AuditListQueryParse {
     }
     if (query.from !== undefined && query.to !== undefined && query.from > query.to)
         return { kind: 'invalid', field: 'to' }
-    return { kind: 'query', query }
+    const failed = valuesOf(params, 'failed')
+    if (failed.length > 1 || (failed[0] !== undefined && failed[0] !== '' && failed[0] !== FAILED_ON))
+        return { kind: 'invalid', field: 'failed' }
+    if (failed[0] === FAILED_ON) query.failed = true
+    const position = parsePosition(params)
+    return 'field' in position ? { kind: 'invalid', field: position.field } : { kind: 'query', query, position }
 }
 
-/** The query as a URL's search string, without the `?`: its fields in a fixed order, absent ones left out. */
-export function auditListQueryString(query: AuditListQuery): string {
+/** Whether `value` is a keyset cursor naming a position (`parseKeysetCursor`). */
+function isCursor(value: string): boolean {
+    return parseKeysetCursor(value).kind === 'after'
+}
+
+/** The URL's position, or the field that made it invalid. */
+function parsePosition(params: ParamSource): AuditListPosition | { field: keyof AuditListPosition } {
+    const cursors = valuesOf(params, 'cursor')
+    const backs = valuesOf(params, 'back')
+    if (cursors.length > 1) return { field: 'cursor' }
+    if (backs.length > 1) return { field: 'back' }
+    const cursor = cursors[0] ?? ''
+    const back = backs[0] ?? ''
+    if (cursor === '') return back === '' ? {} : { field: 'back' }
+    if (!isCursor(cursor)) return { field: 'cursor' }
+    if (back === '') return { cursor }
+    const earlier = back.split(BACK_SEPARATOR)
+    if (earlier.length > AUDIT_LIST_BACK_MAX || !earlier.every(isCursor)) return { field: 'back' }
+    return { cursor, back: earlier }
+}
+
+/**
+ * The query, and the position when one is given, as a URL's search string without the `?`: the filters in a fixed
+ * order, then `failed`, then `cursor` and `back`, absent ones left out. The first page has no position.
+ */
+export function auditListQueryString(query: AuditListQuery, position: AuditListPosition = {}): string {
     const params = new URLSearchParams()
     for (const field of QUERY_FIELDS) {
         const value = query[field]
         if (value !== undefined && value !== '') params.set(field, value)
     }
+    if (query.failed === true) params.set('failed', FAILED_ON)
+    if (position.cursor !== undefined && position.cursor !== '') {
+        params.set('cursor', position.cursor)
+        if (position.back !== undefined && position.back.length > 0)
+            params.set('back', position.back.join(BACK_SEPARATOR))
+    }
     return params.toString()
+}
+
+/**
+ * The page after the one at `position`, which answered `nextCursor`: it starts there, and remembers where this one
+ * started, keeping the {@link AUDIT_LIST_BACK_MAX} most recent.
+ */
+export function nextAuditListPosition(position: AuditListPosition, nextCursor: string): AuditListPosition {
+    const back = position.cursor === undefined ? [] : [...(position.back ?? []), position.cursor]
+    const kept = back.slice(-AUDIT_LIST_BACK_MAX)
+    return kept.length === 0 ? { cursor: nextCursor } : { cursor: nextCursor, back: kept }
+}
+
+/**
+ * The page before the one at `position`: where the last of `back` starts, or the first page when `back` is empty (or
+ * its oldest pages were dropped). The first page's previous is the first page.
+ */
+export function previousAuditListPosition(position: AuditListPosition): AuditListPosition {
+    const back = position.back ?? []
+    const cursor = back.at(-1)
+    if (position.cursor === undefined || cursor === undefined) return {}
+    const earlier = back.slice(0, -1)
+    return earlier.length === 0 ? { cursor } : { cursor, back: earlier }
 }
 
 /**
@@ -265,6 +369,11 @@ export interface AuditRowFilter {
     from?: string
     /** An instant (ISO 8601, naming its zone): rows strictly before it. */
     to?: string
+    /**
+     * Whether failed sign-ins ({@link FAILED_SIGN_IN_ACTION}) are listed: only when this is `true`. Left out, they are
+     * not, whatever `verbs` or `search` hold (`AuditListQuery.failed`).
+     */
+    failedSignIns?: boolean
 }
 
 /** A row as the list reads it: the columns of `audit_events` a filter or a line needs. */
@@ -278,6 +387,11 @@ export interface AuditListRow {
     subjectType: string
     subjectId: string | null
     detail?: unknown
+    /**
+     * How the actor proved who they were (`credential_kind`, migration 0014): `session`, `api-token`, `service-key`,
+     * `inbound-email`, or a kind of the app's own; null (or absent) where the writer recorded none.
+     */
+    credentialKind?: string | null
 }
 
 /**
@@ -324,7 +438,7 @@ export function filterAuditRowsInMemory<Row extends AuditListRow>(
     scope: { orgId: string },
     filter: AuditRowFilter,
 ): Row[] {
-    const { verbs, actorIds, search, from, to } = filter
+    const { verbs, actorIds, search, from, to, failedSignIns } = filter
     for (const bound of [from, to])
         if (bound !== undefined && !isAuditInstant(bound))
             throw new Error('SSSB: filterAuditRowsInMemory: a bound is not an ISO 8601 instant with a zone')
@@ -340,6 +454,7 @@ export function filterAuditRowsInMemory<Row extends AuditListRow>(
             (row) =>
                 row.orgId === scope.orgId &&
                 !PERSONAL_COPY.has(row.action) &&
+                (failedSignIns === true || row.action !== FAILED_SIGN_IN_ACTION) &&
                 (verbs === undefined || verbs.includes(row.action)) &&
                 (actorIds === undefined || actorIds.includes(row.actorUserId)) &&
                 (fromAt === undefined || instantKey(row.at) >= fromAt) &&
@@ -393,6 +508,23 @@ export function auditWireActorLabel(translator: AuditTranslator, actor: AuditAct
     }
 }
 
+/** The credential kinds SSSB words itself on a row (`auditList.credential.<kind>`); every other kind but `session` is "another". */
+const WORDED_CREDENTIALS: ReadonlySet<string> = new Set([
+    'api-token',
+    'service-key',
+    'inbound-email',
+] satisfies ReadonlyArray<Exclude<FrameworkPersonCredentialKind, 'session'> | 'service-key'>)
+
+/**
+ * The catalog key of the badge a row shows for how its actor proved who they were, or null for none: none for a
+ * session, or where no credential was recorded; `auditList.credential.<kind>` for SSSB's own kinds; and
+ * `auditList.credential.other` for any other (an app's own kind), so the kind's own text is never shown.
+ */
+export function auditCredentialLabelKey(kind: string | null | undefined): string | null {
+    if (kind === null || kind === undefined || kind === 'session') return null
+    return `auditList.credential.${WORDED_CREDENTIALS.has(kind) ? kind : 'other'}`
+}
+
 /** What an app's detail hook adds to a row: a line of text, and a link to the subject while it exists. */
 export interface AuditRowExtra {
     detail?: string
@@ -407,6 +539,12 @@ export interface AuditListItem {
     /** For SSSB's verbs, which thing it acted on (`auditWhich`); null for an app's, whose detail its hook gives. */
     which: string | null
     actor: AuditActorWire
+    /**
+     * The credential's kind (`AuditListRow.credentialKind`), or null where none was recorded: always set by
+     * `toAuditListItems`, optional so an item written by hand (a story, a test) need not say. The screen shows a badge
+     * for any kind but `session`, worded from the catalog, never the kind itself (`auditCredentialLabelKey`).
+     */
+    credentialKind?: string | null
     detail?: string
     href?: string
 }
@@ -450,6 +588,11 @@ export interface AuditHookRow {
     subjectType: string
     subjectId: string | null
     detail: unknown
+    /**
+     * How the actor proved who they were: `AuditListRow.credentialKind`, null where none was recorded. Always set on
+     * the rows SSSB hands a hook; optional so a row an app's test seeds (`expectAuditHooksScoped`) need not say.
+     */
+    credentialKind?: string | null
 }
 
 /**
@@ -467,6 +610,7 @@ export function auditHookRows(rows: readonly AuditListRow[]): AuditHookRow[] {
             subjectType: row.subjectType,
             subjectId: row.subjectId,
             detail: row.detail ?? null,
+            credentialKind: row.credentialKind ?? null,
         }))
 }
 
@@ -505,6 +649,7 @@ export function toAuditListItems(
             // An erasure rewrites a detail string equal to the person's id or address, which `which` can repeat.
             which: which === null || holdsErasureToken(which) ? null : which,
             actor: auditActorWire(resolveAuditActor(row, actors)),
+            credentialKind: row.credentialKind ?? null,
             // By name, so nothing else an extra carries can stand in for the fields above.
             ...(extra?.detail === undefined ? {} : { detail: extra.detail }),
             ...(extra?.href === undefined ? {} : { href: extra.href }),
@@ -520,6 +665,19 @@ export function toAuditListItems(
  *     export const auditListSubject: AuditListSubjectOf = (user) => ({ type: 'Desk', orgId: user.orgSlug })
  */
 export type AuditListSubjectOf = (user: AuthUser) => AbilitySubject & { type: AppSubjectType | 'AuditEvent' }
+
+/**
+ * The same export on the server-only seam (`src/app-config/server.ts`), which may read the deployment's parameters or
+ * the database, and so may answer with a promise: name the app's admins from its own data. Export it from one seam:
+ * both is refused when the list is read.
+ *
+ *     export const auditListSubject: ServerAuditListSubjectOf = async (user) => ({ type: 'Desk', orgId: user.orgSlug })
+ */
+export type ServerAuditListSubjectOf = (
+    user: AuthUser,
+) =>
+    | (AbilitySubject & { type: AppSubjectType | 'AuditEvent' })
+    | Promise<AbilitySubject & { type: AppSubjectType | 'AuditEvent' }>
 
 /**
  * `text` for matching: lower-cased in the reader's locale first (so a Turkish `İ` is an `i`), then its Latin accents
@@ -558,13 +716,49 @@ function labelledAppVerbs(translator: AuditTranslator): string[] {
     return verbs.filter(isAuditVerb)
 }
 
-/** SSSB's own writers the catalog names (`auditTrail.systemActors.<name>`). */
-function systemWriters(translator: AuditTranslator): string[] {
+/**
+ * SSSB's own writers the catalog names (`auditTrail.systemActors.<name>`), by name: the writers the list offers as
+ * actors and search matches by label. A `system:` writer the catalog does not name reads as "System" and is neither.
+ */
+export function auditSystemWriters(translator: AuditTranslator): string[] {
     const t = rawCatalog(translator)
     const node = t.has('auditTrail.systemActors') ? t.raw('auditTrail.systemActors') : undefined
     return typeof node === 'object' && node !== null
         ? Object.keys(node).filter((name) => /^[a-z0-9][a-z0-9-]*$/i.test(name))
         : []
+}
+
+/** A writer's name as an actor id holds it: `system:` and one catalog segment. */
+const SYSTEM_WRITER_ID = /^system:([a-z0-9][a-z0-9-]*)$/i
+
+/** The writer's name when `actorId` is one of SSSB's writers' shape (`system:scheduler`), else null. */
+export function auditSystemWriterName(actorId: string): string | null {
+    return SYSTEM_WRITER_ID.exec(actorId)?.[1] ?? null
+}
+
+/**
+ * The actors the list's "Who" filter offers, from the team's recent actor ids (`listAuditActorIds`, most recent
+ * first): the people `actors` names, as the list shows them, then SSSB's writers among the ids that the catalog names
+ * (`auditSystemWriters`), labelled as their rows read ("The scheduler"). Never an unnamed person, an erased person's
+ * pseudonym, a machine, or a `system:` id the catalog does not name. The same for the server and the static demo.
+ */
+export function auditActorOptions(
+    ids: readonly string[],
+    actors: AuditActors,
+    translator: AuditTranslator,
+): Array<{ id: string; label: string }> {
+    const people = ids.flatMap((id) => {
+        const view = resolveAuditActor({ orgId: actors.orgId, actorUserId: id }, actors)
+        return view.kind === 'person' && view.label !== null ? [{ id, label: view.label }] : []
+    })
+    const named: ReadonlySet<string> = new Set(auditSystemWriters(translator))
+    const writers = [...new Set(ids)].flatMap((id) => {
+        const name = auditSystemWriterName(id)
+        return name !== null && named.has(name)
+            ? [{ id, label: auditActorLabel(translator, { kind: 'system', name }) }]
+            : []
+    })
+    return [...people, ...writers]
 }
 
 /** The fewest characters a search term holds once folded. */
@@ -600,7 +794,7 @@ export function resolveAuditSearch(
     const people = offered
         .filter((person) => !person.id.includes(':') && holds(person.label, term, locale))
         .map((person) => person.id)
-    const writers = systemWriters(translator)
+    const writers = auditSystemWriters(translator)
         .filter((name) => holds(auditActorLabel(translator, { kind: 'system', name }), term, locale))
         .map((name) => `system:${name}`)
     return { verbs, actorIds: [...new Set([...people, ...writers])].slice(0, AUDIT_LIST_MAX_IDS) }

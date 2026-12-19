@@ -71,7 +71,7 @@ export const FAILED_KEY_MS = 5 * 60 * 1_000
  * After a write the database could not take (no answer in time, a connection or resource error), how long nothing is
  * tried in this process at all: a database that is down or resuming is not asked on every request. A write the
  * database refused for its data holds off that person alone, and so does the app's rule throwing, unless its error
- * says the database could not answer ({@link ruleSaysUnavailable}). A sighting that runs over its second, the rule's
+ * says the database could not answer ({@link saysDatabaseUnavailable}). A sighting that runs over its second, the rule's
  * time included, is taken for a database that could not answer.
  */
 export const FAILED_PROCESS_MS = 30 * 1_000
@@ -172,6 +172,42 @@ interface SignInOptions {
     log?: (message: string) => void
 }
 
+/** The team's ids under a fixed org source, which the port reads no org row for, or null where either has none. */
+async function homeOrg(db: DbPort, user: AuthUser): Promise<SeenSession['org']> {
+    const tenantId = await tenantIdForSlug(db, user.tenantSlug)
+    const orgId = tenantId === null ? null : await orgIdForSlug(db, tenantId, user.orgSlug)
+    return tenantId === null || orgId === null ? null : { tenantId, orgId, providerOrgId: null }
+}
+
+/**
+ * Whether a resolved session's person is admitted, and the team to record them in, or null. Internal: the people
+ * directory's `sign-in` strategy and the audit trail's sign-in recorder (./sign-in-audit.ts) both ask it, so the two
+ * record the same people.
+ * - Under the provider's organizations (`fixed` false), a person with standing in a team whose row the port read (bound
+ *   to its provider organization): that row. No rule is asked.
+ * - Under a fixed org source, a person `rule` answers `true` for, in the home org, looked up by the session's slugs
+ *   (null when the tenant or the org has no row). Without a rule, nobody. A rule that throws admits nobody and is not
+ *   taken for a "no": its throw reaches the caller as a {@link RuleThrew}.
+ */
+export async function admittedTeam(
+    db: DbPort,
+    { user, org }: SeenSession,
+    options: { fixed: boolean; rule?: PeopleDirectoryRule | undefined },
+): Promise<SeenSession['org']> {
+    if (!options.fixed) return org !== null && hasStanding(user.role) ? org : null
+    if (!options.rule) return null
+    let answer: unknown
+    try {
+        answer = await options.rule(
+            { userId: user.id, tenantSlug: user.tenantSlug, orgSlug: user.orgSlug, role: user.role },
+            { db },
+        )
+    } catch (error) {
+        throw new RuleThrew(error)
+    }
+    return answer === true ? homeOrg(db, user) : null
+}
+
 /**
  * The `sign-in` strategy: a person is recorded from their own session, in the team it acts in, as they use the app.
  * - Under the provider's organizations, a person with standing in the bound team the session acts in.
@@ -219,33 +255,6 @@ export function signInDirectory(db: DbPort, options: SignInOptions): PeopleDirec
         pausedUntil = 0
     }
 
-    /** The team's ids under a fixed org source, which the port reads no org row for. */
-    const homeOrg = async (user: AuthUser): Promise<SeenSession['org']> => {
-        const tenantId = await tenantIdForSlug(db, user.tenantSlug)
-        const orgId = tenantId === null ? null : await orgIdForSlug(db, tenantId, user.orgSlug)
-        return tenantId === null || orgId === null ? null : { tenantId, orgId, providerOrgId: null }
-    }
-
-    /**
-     * Whether the rules admit the person, and where to record them, or null. A rule that throws records nobody, and is
-     * not taken for a "no": the throw goes to the caller as a {@link RuleThrew}, which holds that person off a while
-     * and asks again, and holds off the process only when the rule's own error says the database could not answer.
-     */
-    const admitted = async ({ user, org }: SeenSession): Promise<SeenSession['org']> => {
-        if (!fixed) return org !== null && hasStanding(user.role) ? org : null
-        if (!options.rule) return null
-        let answer: unknown
-        try {
-            answer = await options.rule(
-                { userId: user.id, tenantSlug: user.tenantSlug, orgSlug: user.orgSlug, role: user.role },
-                { db },
-            )
-        } catch (error) {
-            throw new RuleThrew(error)
-        }
-        return answer === true ? homeOrg(user) : null
-    }
-
     /**
      * One sighting's write. It is remembered only when it settled something: written, or the rules declined the person.
      * Not when it went stale, nor when the database declined it (an erasure under way, or stale by its clock): that
@@ -262,7 +271,7 @@ export function signInDirectory(db: DbPort, options: SignInOptions): PeopleDirec
         const current = () => epoch() === startedIn
         // Held up past its deadline (behind another write of theirs, or a frozen function): stale, so nothing.
         if (!current() || wallClock() >= deadline) return
-        const org = await admitted(session)
+        const org = await admittedTeam(db, session, { fixed, rule: options.rule })
         if (org !== null) {
             if (!current() || wallClock() >= deadline) return
             const { user } = session
@@ -298,7 +307,7 @@ export function signInDirectory(db: DbPort, options: SignInOptions): PeopleDirec
         if (error instanceof RuleThrew) {
             // The app's code, not the write: a rule that throws for one person stops nobody else's sightings, unless its
             // error says the database could not answer.
-            if (ruleSaysUnavailable(error.thrown)) pausedUntil = at + FAILED_PROCESS_MS
+            if (saysDatabaseUnavailable(error.thrown)) pausedUntil = at + FAILED_PROCESS_MS
             if (!reported) log(`[people-directory] peopleDirectoryRecords threw: ${describeFailure(error.thrown)}`)
             return
         }
@@ -392,7 +401,7 @@ function sightingHash(key: Buffer, session: SeenSession): string {
  * The app's `peopleDirectoryRecords` threw: its error, wrapped so that the failure is told from the write's. Never
  * logged whole (the message is the app's, and may name the person).
  */
-class RuleThrew extends Error {
+export class RuleThrew extends Error {
     readonly thrown: unknown
     constructor(thrown: unknown) {
         super('peopleDirectoryRecords threw')
@@ -429,16 +438,18 @@ const NETWORK_ERRNOS: ReadonlySet<string> = new Set([
 ])
 
 /**
- * Whether an error from the app's rule says that the database could not answer: SSSB's own `DatabaseUnavailableError`
- * (the Data API transport's resuming, throttled or timed-out call, which carries no code), or, on it or a `cause`
- * under it, a SQLSTATE of a connection, resource or operator class, or one of {@link NETWORK_ERRNOS}. Anything else
- * (a `TypeError`, a plain `Error`, Node's `ERR_INVALID_URL`, an app's own code) is the rule's own and says nothing of
- * the database.
- * ({@link unavailable} reads a write's error with no code the other way: only the driver and the deadline throw there.)
+ * Whether an error says that the database could not answer: SSSB's own `DatabaseUnavailableError` (the Data API
+ * transport's resuming, throttled or timed-out call, which carries no code), or, on it or a `cause` under it, a
+ * SQLSTATE of a connection, resource or operator class, or one of {@link NETWORK_ERRNOS}. Anything else (a `TypeError`,
+ * a plain `Error`, Node's `ERR_INVALID_URL`, an app's own code) says nothing of the database. The directory reads the
+ * app's rule's errors with it; the audit trail's sign-in recorder (./sign-in-audit.ts) reads every failure of its own
+ * with it, so one session's write running past its second does not hold off the process.
+ * ({@link unavailable} reads a directory write's error with no code the other way: only the driver and the deadline
+ * throw there.)
  * Matched by name, not by class, so it holds whichever copy of the errors module threw it (the dev server loads
  * several copies of a module, as {@link EPOCH} says).
  */
-function ruleSaysUnavailable(error: unknown): boolean {
+export function saysDatabaseUnavailable(error: unknown): boolean {
     let current: unknown = error
     for (let depth = 0; depth < 5 && typeof current === 'object' && current !== null; depth++) {
         const { name, code, cause } = current as { name?: unknown; code?: unknown; cause?: unknown }
@@ -454,7 +465,7 @@ function ruleSaysUnavailable(error: unknown): boolean {
  * A failed write, as the log may hold it: the error's SQLSTATE and constraint when the driver gives them, else its
  * class. Never its message or detail, which for a CHECK or a unique violation print the whole row, name and address.
  */
-function describeFailure(error: unknown): string {
+export function describeFailure(error: unknown): string {
     if (typeof error !== 'object' || error === null) return 'unknown error'
     const fields = error as { code?: unknown; constraint?: unknown; name?: unknown; message?: unknown }
     const code = typeof fields.code === 'string' && SQLSTATE.test(fields.code) ? fields.code : null

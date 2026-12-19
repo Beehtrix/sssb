@@ -66,17 +66,16 @@ for (const tab of simulatorTabs) {
     })
 }
 
-// The header popovers (OrgSwitcher, UserMenu) are only in the DOM once opened, so the route sweeps
-// above never see them — and the polish slice put new text in them (preview rows, role sub-lines).
-// Scope this to color-contrast: an open Mantine Menu trips `region` (it portals to document.body,
-// outside any landmark) and `aria-required-children` (Mantine's autofocus role="presentation" helper
-// sits inside role="menu") — framework-level quirks, not our markup. Dana belongs to two orgs, so both
-// the switcher and the menu render.
-async function contrastViolations(page: import('@playwright/test').Page) {
-    return (await new AxeBuilder({ page }).withRules(['color-contrast']).analyze()).violations
+// The header popovers (OrgSwitcher, UserMenu, the notification bell) are only in the DOM once opened, so the route
+// sweeps above never see them, and they hold text of their own (preview rows, role sub-lines). Every rule but `region`:
+// an open dropdown portals to document.body, outside any landmark, which is Mantine's, not our markup. The menus' own
+// markup passes since they dropped Mantine's focus placeholder, and the bell became a dialog (safeinsights/sssb#990).
+// Dana belongs to two orgs, so both the switcher and the menu render.
+async function openPopoverViolations(page: import('@playwright/test').Page) {
+    return (await new AxeBuilder({ page }).disableRules(['region']).analyze()).violations
 }
 
-test('axe: header popovers open — text contrast (admin)', async ({ page }) => {
+test('axe: header popovers open (admin)', async ({ page }) => {
     await signInAs(page, 'person-admin')
     await page.goto('/en/dashboard')
     // Kill transitions so axe samples the settled popover, not a mid-fade frame (semi-transparent
@@ -85,13 +84,19 @@ test('axe: header popovers open — text contrast (admin)', async ({ page }) => 
 
     await page.getByTestId('org-switcher').click()
     await expect(page.getByTestId('org-switcher-item-platform')).toBeVisible()
-    expect(await contrastViolations(page), 'org-switcher open').toEqual([])
+    expect(await openPopoverViolations(page), 'org-switcher open').toEqual([])
     await page.keyboard.press('Escape')
     await expect(page.getByTestId('org-switcher-item-platform')).toHaveCount(0)
 
     await openUserMenu(page)
     await expect(page.getByTestId('menu-signout')).toBeVisible()
-    expect(await contrastViolations(page), 'user-menu open').toEqual([])
+    expect(await openPopoverViolations(page), 'user-menu open').toEqual([])
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('menu-signout')).toHaveCount(0)
+
+    await page.getByTestId('notification-bell').click()
+    await expect(page.getByTestId('notification-panel')).toBeVisible()
+    expect(await openPopoverViolations(page), 'notification bell open').toEqual([])
 })
 
 test('axe: /en/dashboard (restricted)', async ({ page }) => {

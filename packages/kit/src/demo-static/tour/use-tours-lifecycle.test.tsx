@@ -27,14 +27,20 @@ vi.mock('./driver', async (importOriginal) => {
  * A light that never settles while the test holds it (#711): a step that lights first stays in its wait for the light
  * until `release` is called. Hoisted: the spotlight mock uses it.
  */
-const lightGate = vi.hoisted(() => ({ held: null as Promise<void> | null, release: () => undefined as void }))
+const lightGate = vi.hoisted(() => ({
+    held: null as Promise<void> | null,
+    release: () => undefined as void,
+    /** A cap of the test's own for every wait on a light, in place of the engine's. */
+    capMs: null as number | null,
+}))
 
 vi.mock('./spotlight', async (importOriginal) => {
     const actual = await importOriginal<typeof import('./spotlight')>()
     return {
         ...actual,
         lightSettled: vi.fn(
-            (selector: string, capMs: number) => lightGate.held ?? actual.lightSettled(selector, capMs),
+            (selector: string, capMs: number) =>
+                lightGate.held ?? actual.lightSettled(selector, lightGate.capMs ?? capMs),
         ),
     }
 })
@@ -347,6 +353,18 @@ vi.mock('@sssb/app-config/tours', () => ({
             summaryKey: 'probe.summary',
             cast: [{ person: 'person-a', roleKey: 'probe.role' }],
             steps: [{ textKey: 'probe.one', advance: [['switchTo', 'person-a']] }, { textKey: 'probe.two' }],
+        },
+        {
+            // #920: each step settles once its script has run and its light has a verdict, a miss included.
+            id: 'settling',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                { textKey: 'probe.one', script: [['click', '[data-testid="app-go"]']] },
+                { textKey: 'probe.two', script: [['click', '[data-testid="app-not-there"]']] },
+                { textKey: 'probe.one', spotlight: '[data-testid="app-not-there-either"]' },
+                { textKey: 'probe.two', spotlight: '[data-testid="app-go"]' },
+            ],
         },
         {
             id: 'unlit-recover',
@@ -1082,6 +1100,82 @@ describe("useTours, the bar's driving signal (safeinsights/sssb#711)", () => {
         await until(() => byTestId('tour-intro') !== null)
         expect(driving()).toBeNull()
         release()
+    }, 30_000)
+})
+
+describe("useTours, the bar's settled signal (safeinsights/sssb#920)", () => {
+    const settled = () => byTestId('tour-bar')?.getAttribute('data-step-settled') ?? null
+
+    /** Wait for the bar to say `n` has settled, noting the misses it counted then and whether it ever said so too soon. */
+    async function settleOn(n: number) {
+        const early: Array<string | null> = []
+        await until(() => {
+            if (step() === String(n) && settled() !== String(n)) early.push(stepMisses())
+            return step() === String(n) && settled() === String(n)
+        }, 20_000)
+        return { misses: stepMisses(), settled: settled(), early }
+    }
+
+    it("names a step only once its script has run and its light has a verdict, with the step's misses all in", async () => {
+        // Every wait on a light far longer than the test: a light that misses settles its step only by giving up.
+        lightGate.capMs = 600_000
+        cleanups.push(() => (lightGate.capMs = null))
+        const mounted = await mount()
+        await act(async () => {
+            mounted.handle.current.tab!.onStart('settling')
+        })
+        // Step 1: its script presses the app's button, and then it has settled, nothing missed.
+        expect(await settleOn(1)).toMatchObject({ misses: '0', settled: '1' })
+        expect(mounted.counts.go).toBe(1)
+        // Step 2: its script looks for a target that never comes. The bar reads 0 misses while it looks, and settles only
+        // with the miss counted: the read #920 lacked.
+        await press('tour-next')
+        const two = await settleOn(2)
+        expect(two).toMatchObject({ misses: '1', settled: '2' })
+        expect(two.early.length).toBeGreaterThan(0)
+        expect(two.early.every((count) => count === '0')).toBe(true)
+        // Step 3: its light looks for a target that never comes, and settles with that miss.
+        await press('tour-next')
+        expect(await settleOn(3)).toMatchObject({ misses: '1', settled: '3' })
+        // Step 4: lit on a target that is there.
+        await press('tour-next')
+        expect(await settleOn(4)).toMatchObject({ misses: '0', settled: '4' })
+    }, 60_000)
+
+    it("is absent while a step's light holds its script", async () => {
+        const release = holdLight()
+        const mounted = await mount()
+        await act(async () => {
+            mounted.handle.current.tab!.onStart('lit-recover')
+        })
+        await until(() => step() === '1')
+        await act(() => sleep(300))
+        expect(settled()).toBeNull()
+        release()
+        await until(() => settled() === '1')
+        expect(mounted.counts.go).toBe(1)
+        expect(settled()).toBe('1')
+    }, 30_000)
+
+    it("is absent while Next's advance runs, and names the next step once it has settled", async () => {
+        const seen: Array<string | null> = []
+        const mounted = await mount({ onSnapshot: () => true, onSend: () => seen.push(settled()) })
+        await start(mounted, 'replay')
+        await until(() => settled() === '1')
+        await press('tour-next')
+        await until(() => settled() === '2')
+        // The advance's press saw the bar unsettled.
+        expect(seen).toEqual([null])
+    }, 30_000)
+
+    it('is gone once the run ends', async () => {
+        const mounted = await mount()
+        await start(mounted, 'unlit-recover')
+        await until(() => settled() === '1')
+        await press('tour-exit')
+        await until(() => byTestId('tour-bar') === null)
+        expect(byTestId('tour-report')).not.toBeNull()
+        expect(document.querySelector('[data-step-settled]')).toBeNull()
     }, 30_000)
 })
 

@@ -35,7 +35,9 @@ Read this before touching team management, member roles, or anything that shows 
       the `grantRole`;
     - it answers a refusal as a missing target;
     - it passes the role it read as `expectedRole`, so the change is refused (a 409) if an admin changed it meanwhile;
-    - it asks for a recent second factor before it changes or removes a role.
+    - it asks for a recent second factor before it changes or removes a role;
+    - once the auth port has removed a member, it revokes their personal API tokens in the team with
+      `revokeMemberPersonalTokens` (`@sssb/kit/server-lib/personal-tokens`), as `removeTeamMember` does.
 
     A team's name lives in its row and in its identity provider's organization, so rename both with `renameTeam`
     (`@sssb/kit/server-lib/team`), never the row alone. Whatever reads a team's name without a session reads the row.
@@ -51,13 +53,18 @@ Read this before touching team management, member roles, or anything that shows 
   post to those paths.
 
 - A team's audit trail shown as a list is read on `AuditEvent`: the team's admins and staff, operators through the
-  staff org, and nobody else. Its route calls `authorize(user, user.orgSlug, 'read', auditListSubjectFor(user))`
-  (`@sssb/kit/server-lib/audit-list`) on its own path before it reads anything; its page sends a person
-  `canReadAuditList(user)` refuses elsewhere, then authorizes the same. Under a fixed org source `AuditEvent` admits no
-  one: export `auditListSubject` from `src/app-config/audit.ts`, returning a subject of your own that your rules grant
-  to your admins (the fixed-org-source rule in the authorization topic), never one of SSSB's. The conformance suite's `audit-seam` check fails one that
-  admits a stranger: of role `none`, or `restricted` unless the org source is `provider`, in an org of nobody's, and of
-  the source's `defaultRole` in your home org. Your `AppSubjectType` names no subject of SSSB's, or the kit does not compile. Under a fixed org source
+  staff org, and nobody else. Its route calls
+  `authorize(user, user.orgSlug, 'read', await auditListSubjectFor(user))` (`@sssb/kit/server-lib/audit-list`; both
+  helpers are async) on its own path before it reads anything; its page sends a person `await canReadAuditList(user)`
+  refuses elsewhere, then authorizes the same. Under a fixed org source `AuditEvent` admits no one: export
+  `auditListSubject`, returning a subject of your own that your rules grant to your admins (the fixed-org-source rule in
+  the authorization topic), never one of SSSB's, from ONE seam: `src/app-config/audit.ts` (`AuditListSubjectOf`), or the
+  server-only `src/app-config/server.ts` (`ServerAuditListSubjectOf`, which may answer with a promise, so it can name
+  your admins from your deployment's parameters or your own data). Both is refused when the list is read. The
+  conformance suite's `audit-seam` check fails one that admits a stranger: of role `none`, or `restricted` unless the
+  org source is `provider`, in an org of nobody's, and of the source's `defaultRole` in your home org. Where your server
+  seam cannot load under Vitest (it imports your registry, and so `server-only`), pass the suite the same function over
+  your fakes, `conformanceSuite({ appDir, auditListSubject })`, or the check fails, since a seam that does not load and exports `auditListSubject` goes unjudged. Your `AppSubjectType` names no subject of SSSB's, or the kit does not compile. Under a fixed org source
   the list names people only from your `appPeople` reader (passed to `loadAuditPage`) or a `peopleDirectoryRecords`
   rule: with neither, every actor is "Someone" and the actor filter is hidden. The list passes `authorizedByApp`
   itself.
@@ -75,17 +82,32 @@ Read this before touching team management, member roles, or anything that shows 
   (`parseAuditListQuery`, `@sssb/kit/core/audit-list`), answering 400 for either it cannot read, and calls
   `loadAuditPage` (`@sssb/kit/server-lib/audit-list`) with them, the zone the screen sends as `tz`, a translator with
   no namespace over the merged catalog in the reader's locale (`getTranslations({ locale: user.locale })`) and a
-  clamped limit; answer its `AuditListQueryError` with a 400. Your page parses the same filters from its URL, sending
-  one it cannot read to the plain path, so the address never claims a filter that is not applied. Your `'use client'`
-  glue renders `AuditListScreen` (`@sssb/kit/components/audit-list-screen`) and fetches your route with `tz` set to
-  `useDisplayTimeZone()`, else the browser's zone. Search matches verbs by label or name, the shown names of the team's
+  clamped limit, and `offerActors` when the screen asks for the filter's actors on a later page; answer its
+  `AuditListQueryError` with a 400. Your page parses the same filters, and the page it shows (`position`: a `cursor`
+  and the `back` cursors of the pages before it), from its URL, sending one it cannot read (a cursor
+  `parseDbKeysetCursor` refuses included) to the plain path, so the address never claims a filter or a page that is not
+  applied. Your `'use client'` glue renders `AuditListScreen` (`@sssb/kit/components/audit-list-screen`), fetches your
+  route with the page's `cursor` and `tz` set to `useDisplayTimeZone()`, else the browser's zone, and keeps the page in
+  the URL: Previous and Next push `auditListQueryString(query, previousAuditListPosition(position))` (or
+  `nextAuditListPosition(position, nextCursor)`), so a reload, Back and a shared link land on the same page, and new
+  filters replace the URL with their first page. Search matches verbs by label or name, the shown names of the team's
   200 most recent actors, SSSB's writers and your `subjectSearch`, never a row's `detail`. Group your verbs for the
   filter with `auditVerbGroups` in `src/app-config/audit.ts`, labelling each group `auditGroups.<id>` as plain text in
   every catalog you ship, and list `auditGroups` (and `auditActions`, for your verbs' labels) in `APP_NAMESPACES` in
   `src/app-config/messages.ts`.
+- SSSB records sign-ins on the trail, which the list groups as `sign-ins`: `sign-in.succeeded`, a browser session's
+  first request in a team, once per session per team, written by the auth port where it resolves the session, for the
+  people the people directory records (under a fixed org source, only those your `peopleDirectoryRecords` admits, and
+  nobody without one: the personal-data topic); and
+  `sign-in.failed`, a personal API token refused against its own stored token (the callers-and-tokens topic). The list
+  leaves failed sign-ins out unless the query asks (`failed=1`, `AuditListQuery.failed`, the screen's "Show failed
+  sign-ins"), in every group and search, the `sign-ins` group included: a glue that rebuilds its URL with
+  `auditListQueryString` keeps it. Never write either verb yourself. An auth adapter of your own names the session an
+  `AuthUser` was read from in `session` (`{ id, startedAt? }`, the provider's own id), or its people's sign-ins are not
+  recorded; the trail holds a hash of it, and nothing should log it.
 - The list never shows the rows of a person's copy of their own data (`PERSONAL_COPY_AUDIT_ACTIONS`,
   `@sssb/kit/core/audit`). Any other surface that reads `audit_events` leaves them out too, and authorizes on
-  `auditListSubjectFor(user)` or a narrower subject, never `Membership` or `Org`, which every member may read.
+  `await auditListSubjectFor(user)` or a narrower subject, never `Membership` or `Org`, which every member may read.
 - The list's detail lines and links are your hooks, which your route passes to `loadAuditPage` (`details`, by verb, for
   your own verbs only, SSSB's keeping their own; `subjectSearch`; and `appPeople` if you keep people of your own), never
   exports of a seam module, which the static demo bundles. A hook is handed rows an erasure did not touch, never their
@@ -95,3 +117,14 @@ Read this before touching team management, member roles, or anything that shows 
   your route passes; its seed must create real records in another team of the tenant, since a foreign row naming a
   record that does not exist passes without proving anything. What a hook should say
   about a change, record on the audit row as an id or a code (`detail`), never a name or an address.
+- The audit trail is append-only for the app: `app_user` reads it and adds to it, and nothing of the app's changes or
+  deletes a row, nor holds a database role that could. A deployment that keeps it for a period sets
+  `params.audit.retentionDays` (30 to 36,500; `SssbApp` passes it as `AUDIT_RETENTION_DAYS`), and the scheduled tick
+  deletes what is older itself, from the start of that UTC day, a batch per tenant per tick, through a database
+  function only the server's own connection may call. It records an `audit.purged` row in each team it purged (but for its own earlier rows) and logs
+  the counts (the `auditPurged` record line, `@sssb/kit/core/log-terms`). Left undefined, the trail is kept forever. An
+  erasure's rows and a person's copy's go at the same age as the rest, but not while their request is open or has a
+  run due, since SSSB reads them as the request's state; the erasure log, the request rows and the agreement
+  acceptances are not audit rows and stay. Under a legal hold, leave the period undefined until it ends. A database
+  restore brings purged rows back, and the next ticks purge them again. An app that purged its trail with a role of
+  its own drops that role's DELETE once the period is set.

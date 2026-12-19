@@ -67,7 +67,7 @@ test('an admin sees an assignment with the ticket and the assignee, and filters 
     await expect(rows(page)).toHaveCount(2, { timeout: coldRoute(30_000) })
 })
 
-test('"show more" appends the next page without repeating a row, and search finds rows by a person', async ({
+test('Next shows the next page without repeating a row, a reload keeps it, and Back returns to the first', async ({
     page,
 }) => {
     test.slow()
@@ -86,14 +86,38 @@ test('"show more" appends the next page without repeating a row, and search find
     await page.goto('/en/org/activity')
     await expect(rows(page)).toHaveCount(AUDIT_LIST_PAGE_SIZE, { timeout: coldRoute(30_000) })
     const refs = () => page.getByTestId('audit-list-link').allInnerTexts()
-    const before = await refs()
-    await page.getByTestId('audit-list-load-more').click()
-    await expect(rows(page)).not.toHaveCount(AUDIT_LIST_PAGE_SIZE, { timeout: coldRoute(30_000) })
-    const after = await refs()
-    expect(after.length).toBeGreaterThan(before.length)
-    expect(after.slice(0, before.length)).toEqual(before)
-    // Each ticket was opened once, so a repeated page would repeat a ticket's line.
-    expect(new Set(after).size).toBe(after.length)
+    const first = await refs()
+    await expect(page.getByTestId('audit-list-previous')).toHaveAttribute('aria-disabled', 'true')
+    await page.getByTestId('audit-list-next').click()
+    await page.waitForURL(/\/org\/activity\?cursor=/)
+    const second = page.url()
+    await expect(page.getByTestId('audit-list-previous')).toHaveAttribute('aria-disabled', 'false', {
+        timeout: coldRoute(30_000),
+    })
+    const next = await refs()
+    expect(next.length).toBeGreaterThan(0)
+    // Each ticket was opened once, so a page that repeated one would repeat a ticket's line.
+    for (const ref of next) expect(first).not.toContain(ref)
+
+    // The page is the URL's: a reload shows the same rows.
+    await page.reload()
+    await expect(page.getByTestId('audit-list-previous')).toHaveAttribute('aria-disabled', 'false', {
+        timeout: coldRoute(30_000),
+    })
+    await expect.poll(refs, { timeout: coldRoute(30_000) }).toEqual(next)
+    expect(page.url()).toBe(second)
+
+    // Back returns to the first page, and Forward to the second.
+    await page.goBack()
+    await page.waitForURL(/\/org\/activity$/)
+    await expect.poll(refs, { timeout: coldRoute(30_000) }).toEqual(first)
+    await page.goForward()
+    await page.waitForURL(/\/org\/activity\?cursor=/)
+    await expect.poll(refs, { timeout: coldRoute(30_000) }).toEqual(next)
+    // Previous is a page of its own: it lands on the first page again.
+    await page.getByTestId('audit-list-previous').click()
+    await page.waitForURL(/\/org\/activity$/)
+    await expect.poll(refs, { timeout: coldRoute(30_000) }).toEqual(first)
 })
 
 test('the endpoint refuses a cursor and a query it cannot read', async ({ page }) => {
