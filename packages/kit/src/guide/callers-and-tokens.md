@@ -11,10 +11,13 @@ Read this before accepting a personal API token, a service key, a machine upload
   step-up hook (the second-factor topic), since minting asks for a recent second factor where the deployment requires
   one. A route that takes a token resolves its caller with `requirePersonCaller(request, personalTokens)` (below),
   `personalTokens` imported from `@sssb/kit/server-lib/personal-tokens`. SSSB stores only a hash, erases a person's
-  tokens with them, lists them (never the hash) in their copy of their data, and revokes a person's tokens in a team
-  when they are next used after the person left it, or at once when a manager removes them through the kit's team
-  handler. A token never mints another, never wields `manageAll`, and reaches a session-only subject only where your
-  `nonSessionAdministration` names `api-token`.
+  tokens with them, and lists them (never the hash) in their copy of their data. A token is refused once its person is
+  no longer a member of its team; SSSB revokes it then when the team's member list confirms they left (never under a
+  fixed org source, whose teams list no one), and at once when a manager removes them through the kit's team handler.
+  A token a person left unused while out of the team works again if they rejoin before it is revoked. A token never
+  mints another, never wields `manageAll`, and reaches a session-only subject only where your
+  `nonSessionAdministration` names `api-token`. Restoring a database backup brings back tokens revoked after it was
+  taken (safeinsights/sssb#991): after a restore, have people revoke their tokens and mint new ones.
 - A login your app approves itself (a command-line tool's loopback or device login) issues its token with
   `issuePersonalToken({ tenantId, orgId, userId, label, expiresAt })` from `@sssb/kit/server-lib/personal-tokens`. The
   approval is a request from the person's own session that calls

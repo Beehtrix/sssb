@@ -37,8 +37,10 @@ export { PERSONAL_TOKENS_MAX_DAILY, PERSONAL_TOKENS_MAX_LIVE } from '../db/perso
  * when it is minted, and never stored, logged or shown again.
  *
  * WHAT A TOKEN IS. Its owner, in the team they were acting in when they minted it, judged by their standing there each
- * time it is used (`requirePersonCaller`): removed from the team, it no longer verifies, and SSSB revokes it when it is
- * next used (`standing`), or at once when a manager removes them through SSSB's team handler (`member-removed`). It
+ * time it is used (`requirePersonCaller`): once they are no longer a member there, a call with it is refused (401),
+ * though it still matches its row. SSSB revokes it (`standing`) when it is next used and the team's member list,
+ * read without error and naming someone, lacks them (never under a fixed org source, whose teams list no one), or at
+ * once when a manager removes them through SSSB's team handler (`member-removed`). It
  * never wields an operator's `manageAll`, and reaches a session-only subject only where the app's
  * `nonSessionAdministration` widens that subject to `api-token`. It never mints another token: `PersonalToken` create
  * takes a session.
@@ -193,13 +195,16 @@ export async function issuePersonalToken(input: IssuePersonalTokenInput): Promis
     return { token, row: stored }
 }
 
-/** Every token of `userId` in the tenant, every team's, newest first, revoked ones included; never a hash. */
+/**
+ * The tokens of `userId` in the tenant, every team's: every live one, then the newest 100 revoked or expired ones,
+ * newest first within each; never a hash.
+ */
 export function listOwnPersonalTokens(tenantId: string, userId: string): Promise<PersonalTokenRow[]> {
     return listPersonalTokens(db, tenantId, userId)
 }
 
 /**
- * Revokes `userId`'s live token `id`, recording `personal-token.revoked` (reason `owner`) under the person and the
+ * Revokes `userId`'s token `id` that is not revoked yet (an expired one too), recording `personal-token.revoked` (reason `owner`) under the person and the
  * credential they came with. False for a token that is not theirs in the tenant, or is already revoked: one answer.
  */
 export function revokeOwnPersonalToken(input: {

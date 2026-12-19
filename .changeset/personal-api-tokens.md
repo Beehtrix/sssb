@@ -15,9 +15,10 @@ insert, read, and update the use and the revocation (a trigger keeps a revoked t
 is replaced to delete a person's tokens when they are erased. The person's copy of their data gains a `personalTokens`
 section (never the hash). `@sssb/kit/server-lib/personal-tokens` issues, lists and revokes tokens and exports
 `personalTokens`, a ready verifier for `requirePersonCaller`, which now tells a verifier's optional `standingLost` when
-a token's person has left its team (SSSB's revokes the token). `@sssb/kit/server-lib/personal-token-handlers` holds the
+a token's person is no longer a member of its team (SSSB's revokes their tokens there once the team's member list
+confirms they left). `@sssb/kit/server-lib/personal-token-handlers` holds the
 three routes a person mints, lists and revokes their tokens through (minting asks for a recent second factor where the
-deployment requires one), and `@sssb/kit/components/personal-tokens/personal-tokens-section` is the profile section.
+deployment requires one, and is bounded at 25 live tokens and 50 a day per person per team), and `@sssb/kit/components/personal-tokens/personal-tokens-section` is the profile section.
 A manager's removal through SSSB's team handler revokes the member's tokens in the team. New: the base subject
 `PersonalToken` (its owner's alone, minted only through a session, decided before an operator's `manageAll`), the person
 credential kind `api-token` (an app's `AppPersonCredentialKind` may not name it, nor its verifier claim it), and the

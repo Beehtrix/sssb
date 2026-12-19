@@ -123,13 +123,14 @@ const DAY_MS = 86_400_000
  * - `'too-many'` when the person already holds {@link PERSONAL_TOKENS_MAX_LIVE} live tokens in the team, or has minted
  *   {@link PERSONAL_TOKENS_MAX_DAILY} there in the last day (soft bounds: two mints at the same instant may each pass
  *   one by one);
- * - `'late'` once two minutes have passed since the mint began, by the database's clock (or the server's clock is
- *   more than a minute ahead of it).
+ * - `'late'` once two minutes have passed since the mint began: its deadline is the server's clock plus two minutes,
+ *   judged by the database's clock, so a server clock more than two minutes behind the database's, or more than a
+ *   minute ahead of it, makes every mint `late`.
  *
- * The same guard as the people directory's sightings (./people-directory.ts): the transaction's first statement is
- * the insert, whose source checks all three and sets `idle_in_transaction_session_timeout`, so a server frozen before
- * its commit is cut off within seconds, long before an erasure's settle pass runs the eraser again, and it locks
- * nothing another request waits on before then.
+ * The same guard as the people directory's sightings (./people-directory.ts): after the tenant scope's own setting,
+ * the transaction's first statement is the insert, whose source checks all three and sets
+ * `idle_in_transaction_session_timeout`, so a server frozen before its commit is cut off within seconds, long before
+ * an erasure's settle pass runs the eraser again, and it locks nothing another request waits on before then.
  *
  * A team of another tenant is refused by the foreign key (0038's pair), so `orgId` must be the tenant's.
  */
@@ -355,7 +356,7 @@ export interface RevokedBy {
 }
 
 /**
- * Revokes the live token `id` of `userId` in the tenant, with its `personal-token.revoked` audit row in the same
+ * Revokes the token `id` of `userId` in the tenant that is not revoked yet (an expired one too), with its `personal-token.revoked` audit row in the same
  * transaction, and returns whether it did: false for a token that is not theirs, not in the tenant, or already revoked
  * (one answer for all three, so an id cannot be probed).
  */
