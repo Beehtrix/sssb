@@ -92,6 +92,15 @@ function settle(asked: LightRequest) {
     for (const waiter of settleWaiters) if (found(asked.target, waiter.selector)) waiter.resolve()
 }
 
+/**
+ * The light has given up on `selector`: nothing it matches came within its wait, which is the step's miss. Whoever waits
+ * for the light to settle on it goes on now, with that verdict, rather than at their cap (safeinsights/sssb#920). A
+ * target found and then lost is not given up on (the light waits for its new node), so a wait on it still ends at the cap.
+ */
+function giveUp(selector: string) {
+    for (const waiter of [...settleWaiters]) if (waiter.selector === selector) waiter.resolve()
+}
+
 /** Ask for `target` to be lit. Answers the request, so only its owner can put it out. */
 export function lightTarget(target: HTMLElement, report: (why: string) => void, replaces = false): LightRequest {
     const mine = { target, report, replaces }
@@ -102,7 +111,8 @@ export function lightTarget(target: HTMLElement, report: (why: string) => void, 
 /**
  * Resolves once the light has SETTLED on what `selector` finds (its first match, safeinsights/sssb#668): its reveal has
  * scrolled the target into view and that scroll has come to rest (./reveal.ts), the light has faded in on it, and its
- * check has run, with its looks at a target the app's motion covers (or it found the target hidden). Resolves at once when the light has already settled on it, and after
+ * check has run, with its looks at a target the app's motion covers (or it found the target hidden), or the light has
+ * given up on the selector (nothing it matches came: the miss). Resolves at once when the light has already settled on it, and after
  * `capMs` whatever happens: a light that never settles (no scrim shows it, its target never comes) holds nobody up for longer,
  * and the waiter is then forgotten. Keyed by selector, not element, so a target the app replaces before the light first
  * finds it is still waited for. A step that lights before its script waits on this, so the script's first reveal never
@@ -188,6 +198,7 @@ export function useSpotlight({
                 } else if (!found && Date.now() > deadline) {
                     clearInterval(poll)
                     missFor()({ action: 'spotlight', target: spotlight })
+                    giveUp(spotlight)
                 }
                 return
             }

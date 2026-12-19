@@ -32,7 +32,14 @@ export function OrgSwitcher({
     if (!active) return null
 
     return (
-        <Menu position="bottom-end" width={264} withinPortal>
+        <Menu
+            position="bottom-end"
+            width={264}
+            withinPortal
+            // No focus placeholder: Mantine puts a focusable `div` inside `role="menu"` otherwise, and a menu may hold only
+            // menu items (axe's aria-required-children, safeinsights/sssb#990).
+            withInitialFocusPlaceholder={false}
+        >
             <Menu.Target>
                 {/* Named by its content, never an aria-label (WCAG 2.5.3 Label in Name): the name is the
                     team name the button shows, then a visually hidden ", switch team". The avatar's

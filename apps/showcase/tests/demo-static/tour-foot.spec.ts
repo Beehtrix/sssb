@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { expect, type Page, test } from '@playwright/test'
 import { tours } from '../../src/app-config/tours'
-import { expectNoMisses, runTo, startTour } from './support/tours'
+import { expectStepClean, runTo, startTour } from '@sssb/kit/testing/e2e'
 
 /**
  * The foot (safeinsights/sssb#634): while a tour runs the overlay publishes the bar's height as `--sssb-tour-clearance`,
@@ -23,7 +23,7 @@ const clearance = (page: Page) =>
 test("publishes the bar's height while a tour runs, and takes it away when it ends", async ({ page }) => {
     await page.goto(indexUrl)
     expect(await clearance(page)).toBe('')
-    await startTour(page, { id: TOUR.id, problems: true })
+    await startTour(page, TOUR, { problems: true })
     await runTo(page, 1)
     const bar = (await page.getByTestId('tour-bar').boundingBox())!
     expect(await clearance(page)).toBe(`${bar.height}px`)
@@ -48,7 +48,7 @@ test('a press on a link the bar covers is a miss, and is not made', async ({ pag
             true,
         )
     }, LINK)
-    await startTour(page, { id: TOUR.id, problems: true })
+    await startTour(page, TOUR, { problems: true })
     await runTo(page, STEP + 1)
     await expect(page.getByTestId('tour-bar')).toHaveAttribute('data-step-misses', /^[1-9]/, { timeout: 30_000 })
     await expect(page.getByTestId('tour-miss').first()).toContainText(`${LINK} (under the tour bar)`)
@@ -63,7 +63,7 @@ test('a footer that sits at the clearance stays clear of the bar', async ({ page
     await page.addStyleTag({
         content: `${LINK} { position: fixed !important; left: 24px; bottom: calc(var(--sssb-tour-clearance, 0px) + 8px); z-index: 5; }`,
     })
-    await startTour(page, { id: TOUR.id, problems: true })
+    await startTour(page, TOUR, { problems: true })
     await runTo(page, STEP + 1)
     // The step's script ends by waiting for the dashboard's list, which the click brought.
     await expect(page.getByTestId('tickets-list')).toBeVisible({ timeout: 30_000 })
@@ -71,5 +71,5 @@ test('a footer that sits at the clearance stays clear of the bar', async ({ page
     await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', String(STEP + 2))
     await page.getByTestId('tour-back').click()
     await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', String(STEP + 1))
-    await expectNoMisses(page.getByTestId('tour-bar'), `step ${STEP + 1}: nothing missed`)
+    await expectStepClean(page, `step ${STEP + 1}: nothing missed`)
 })

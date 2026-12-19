@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { welcome } from '../catalog'
+import { E2E_BUILD } from './support/budgets'
 
 /**
  * The strict Content-Security-Policy this app sends (`src/csp.ts`, SSSB's recipe `docs/recipes/csp.md`,
@@ -8,7 +9,7 @@ import { welcome } from '../catalog'
  * under the same policy, so a page the policy broke fails there too; this one says why.
  */
 
-const production = process.env['E2E_BUILD'] === '1'
+const production = E2E_BUILD
 
 /** Collects the page's policy violations from the start, through an init script, which the page's policy does not govern. */
 async function watchViolations(page: Page): Promise<() => Promise<string[]>> {
@@ -36,7 +37,7 @@ function nonceOf(policy: string): string {
     return found[1]
 }
 
-test('a page carries a strict policy with a fresh nonce, and every script of it carries the nonce', async ({
+test('a page carries a strict policy with a fresh nonce on every request, and the policy refuses nothing', async ({
     page,
 }) => {
     const violations = await watchViolations(page)
@@ -48,9 +49,27 @@ test('a page carries a strict policy with a fresh nonce, and every script of it 
     // React's development build needs eval; a production build is never given it.
     expect(policy.includes("'unsafe-eval'")).toBe(!production)
     const nonce = nonceOf(policy)
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(welcome('en').title)
 
-    // Every script the server rendered, Next's own and the color-scheme script included, carries the nonce. The
-    // browser hides the attribute once the policy has read it, so the property is what tells.
+    // A second request gets another nonce.
+    const second = await page.reload()
+    expect(nonceOf(second?.headers()['content-security-policy'] ?? '')).not.toBe(nonce)
+
+    expect(await violations()).toEqual([])
+})
+
+test('every script on the page carries the nonce', async ({ page }) => {
+    // Under `next dev` the dev client inserts scripts of its own without the nonce (Turbopack's HMR client, which a nonced
+    // script loads and `'strict-dynamic'` allows, and an empty inline script, which runs nothing and is never checked);
+    // a production build has neither. The proof is the production build's, which CI runs (safeinsights/sssb#997); the
+    // policy itself is checked under both, above.
+    test.skip(!production, 'next dev adds scripts without the nonce; this proof runs against the production build')
+    const response = await page.goto('/en')
+    const nonce = nonceOf(response?.headers()['content-security-policy'] ?? '')
+
+    // Every script on the hydrated page, Next's own and the color-scheme script included, and any the client runtime
+    // inserted, carries the nonce. The browser hides the attribute once the policy has read it, so the property is what
+    // tells.
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(welcome('en').title)
     const scripts = await page.evaluate(() =>
         [...document.querySelectorAll('script')].map((script) => ({
@@ -61,12 +80,6 @@ test('a page carries a strict policy with a fresh nonce, and every script of it 
     )
     expect(scripts.length).toBeGreaterThan(0)
     expect(scripts.filter((script) => script.nonce !== nonce)).toEqual([])
-
-    // A second request gets another nonce.
-    const second = await page.reload()
-    expect(nonceOf(second?.headers()['content-security-policy'] ?? '')).not.toBe(nonce)
-
-    expect(await violations()).toEqual([])
 })
 
 test('the page hydrates under the policy: a form round-trips through React', async ({ page }) => {

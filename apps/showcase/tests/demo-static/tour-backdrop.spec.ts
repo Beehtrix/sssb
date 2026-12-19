@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { expect, type Page, test } from '@playwright/test'
 import { tours } from '../../src/app-config/tours'
-import { onStep } from './support/tours'
+import { onStep } from '@sssb/kit/testing/e2e'
 
 /**
  * One backdrop held between the tour's cards, coloured by their kind (safeinsights/sssb#674, #678), read back from a

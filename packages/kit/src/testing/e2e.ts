@@ -14,3 +14,14 @@
  */
 export { WEBHOOK_REPLAY_TOLERANCE_MS, verifyWebhookSignature } from '../core/webhook-hmac'
 export { TOTP_PERIOD_SECONDS, totpCode } from '../core/totp'
+export {
+    expectReportClean,
+    expectStepClean,
+    onStep,
+    pressNext,
+    runTo,
+    startTour,
+    waitForStep,
+    walkTour,
+    watchTour,
+} from './tour-walk'

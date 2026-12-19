@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { tours } from '../../src/app-config/tours'
-import { expectNoMisses, runTo, startTour } from './support/tours'
+import { expectStepClean, runTo, startTour } from '@sssb/kit/testing/e2e'
 
 /**
  * Reach (safeinsights/sssb#618): the ghost scrolls only when what it touches is out of view, and then once. The ticket
@@ -29,10 +29,10 @@ test('the actions inside one card move the page at most twice: the card, and its
     // Room below every page, so a driver that centred its targets would move the page for each (on a page that ends
     // just under the card, every scroll would stop at its bottom and prove nothing).
     await page.addStyleTag({ content: "body::after { content: ''; display: block; height: 1500px; }" })
-    await startTour(page, { id: TOUR.id })
+    await startTour(page, TOUR)
     for (let step = 1; step <= STEP; step += 1) {
         await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', String(step))
-        await expectNoMisses(page.getByTestId('tour-bar'), `step ${step}: nothing missed`)
+        await expectStepClean(page, `step ${step}: nothing missed`)
         if (step === STEP) {
             // From the moment the step's page holds the card: every frame's scroll position, so each run of change is a
             // move; and where the page stood when the URL's first character went in.
@@ -63,7 +63,7 @@ test('the actions inside one card move the page at most twice: the card, and its
         w.__stop = true
         return { scrolls: w.__scrolls, typing: w.__typing }
     })
-    await expectNoMisses(page.getByTestId('tour-bar'), 'the step ends with nothing missed')
+    await expectStepClean(page, 'the step ends with nothing missed')
 
     // A move is a run of frames in which the page's scroll position changed; two runs a frame apart are one move.
     let moves = 0
@@ -103,11 +103,11 @@ test('a control near the top of a full-screen layer over a sticky header is pres
         const root = document.getElementById('root')!
         root.style.cssText = 'position: fixed; inset: 0; overflow: auto; z-index: 2; background: #fff'
     })
-    await startTour(page, { id: TOUR.id, problems: true })
+    await startTour(page, TOUR, { problems: true })
     await runTo(page, NAV_STEP + 1)
     // The click took the page to the dashboard, whose list the step then waits for.
     await expect(page.getByTestId('tickets-list')).toBeVisible({ timeout: 30_000 })
-    await expectNoMisses(page.getByTestId('tour-bar'), 'the step ends with nothing missed')
+    await expectStepClean(page, 'the step ends with nothing missed')
     expect(await page.evaluate(() => location.hash)).toBe('#/dashboard')
 })
 
@@ -143,12 +143,12 @@ test('a fixed footer at the clearance: nothing the tour presses or types into is
         document.addEventListener('click', look, true)
         document.addEventListener('focusin', look, true)
     })
-    await startTour(page, { id: TOUR.id, problems: true })
+    await startTour(page, TOUR, { problems: true })
     await runTo(page, STEP + 1)
     await expect(page.getByTestId('webhook-url')).toHaveValue('https://partner.example.test/hooks/desk', {
         timeout: 30_000,
     })
-    await expectNoMisses(page.getByTestId('tour-bar'), 'the step ends with nothing missed')
+    await expectStepClean(page, 'the step ends with nothing missed')
     const { hidden, touched } = await page.evaluate(() => {
         const w = window as unknown as { __hidden: string[]; __touched: number }
         return { hidden: w.__hidden, touched: w.__touched }

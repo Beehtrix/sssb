@@ -1,8 +1,8 @@
 'use client'
 
-import { Anchor, Box, Menu, ScrollArea, Stack, Text, UnstyledButton } from '@mantine/core'
+import { Anchor, Box, Popover, ScrollArea, Stack, Text, UnstyledButton } from '@mantine/core'
 import { useLocale, useTranslations } from 'next-intl'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import {
     FRAMEWORK_NOTIFICATION_NAMESPACE,
     type NotificationKind,
@@ -132,10 +132,14 @@ export function NotificationBell({
     const timeZone = useDisplayTimeZone()
     const controls = useFrameControls()
     const target = touchTarget(size ?? controls.size)
+    const titleId = useId()
 
+    // A popover, not a menu: its rows are a feed to read, not actions to choose, and a `role="menu"` may hold only menu
+    // items (axe's aria-required-children, safeinsights/sssb#990). The dropdown is a dialog named by its title.
     return (
-        <Menu position="bottom-end" width={360} onOpen={onOpen}>
-            <Menu.Target>
+        // Focus moves into the dialog on open and back to the bell on close (Escape, a click outside).
+        <Popover position="bottom-end" width={360} onOpen={onOpen} shadow="md" trapFocus returnFocus>
+            <Popover.Target>
                 <UnstyledButton
                     aria-label={t('bellLabel', { count: unread })}
                     data-testid="notification-bell"
@@ -171,15 +175,22 @@ export function NotificationBell({
                         </Text>
                     ) : null}
                 </UnstyledButton>
-            </Menu.Target>
-            <Menu.Dropdown>
-                <Menu.Label>{t('title')}</Menu.Label>
+            </Popover.Target>
+            <Popover.Dropdown p={0} aria-labelledby={titleId} data-testid="notification-panel">
+                <Text id={titleId} size="xs" fw={500} c="gray.7" px="sm" py="xs">
+                    {t('title')}
+                </Text>
                 {items.length === 0 ? (
                     <Text c="gray.7" size="sm" px="sm" py="xs" data-testid="notification-empty">
                         {t('empty')}
                     </Text>
                 ) : (
-                    <ScrollArea.Autosize mah={360} type="auto">
+                    // Focusable and named, so a keyboard can scroll a long feed whose rows hold no link.
+                    <ScrollArea.Autosize
+                        mah={360}
+                        type="auto"
+                        viewportProps={{ tabIndex: 0, 'aria-labelledby': titleId }}
+                    >
                         <Stack gap={0}>
                             {items.map((item) => {
                                 const copy = notificationCopy(item.kind, item.payload, { locale, timeZone })
@@ -229,7 +240,7 @@ export function NotificationBell({
                         </Stack>
                     </ScrollArea.Autosize>
                 )}
-            </Menu.Dropdown>
-        </Menu>
+            </Popover.Dropdown>
+        </Popover>
     )
 }
