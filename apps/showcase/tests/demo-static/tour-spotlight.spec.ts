@@ -1,6 +1,7 @@
 import path from 'node:path'
 import { expect, type Page, test } from '@playwright/test'
-import { expectNoMisses, startTour } from './support/tours'
+import { expectStepClean, startTour } from '@sssb/kit/testing/e2e'
+import { tours } from '../../src/app-config/tours'
 
 /**
  * The light (safeinsights/sssb#616): a spotlit target inside a stacking context of its own is still seen, because the
@@ -9,11 +10,11 @@ import { expectNoMisses, startTour } from './support/tours'
  */
 
 const indexUrl = `file://${path.resolve(__dirname, '../../dist-demo/index.html')}`
-const TOUR = 'ticket-end-to-end'
+const TOUR = tours.find((tour) => tour.id === 'ticket-end-to-end')!
 const TARGET = '[data-testid="tickets-card"]'
 
 async function toLitStep(page: Page) {
-    await startTour(page, { id: TOUR })
+    await startTour(page, TOUR)
     await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', '1')
     await page.getByTestId('tour-next').click()
     await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', '2')
@@ -58,7 +59,7 @@ test('a target inside its own stacking context shows through the hole, unlifted'
     })
     await toLitStep(page)
 
-    await expectNoMisses(page.getByTestId('tour-bar'), 'the lit step: nothing missed')
+    await expectStepClean(page, 'the lit step: nothing missed')
     const seen = await seenAtTarget(page)
     expect(seen.inTarget).toBe(true)
     // Never restyled: the card carries no inline z-index or position of the tour's.
@@ -118,7 +119,7 @@ test('a target the app covers is a miss', async ({ page }) => {
     await page.addStyleTag({
         content: `:has(> ${TARGET}) { position: relative; } :has(> ${TARGET})::after { content: ''; position: absolute; inset: 0; z-index: 10; }`,
     })
-    await startTour(page, { id: TOUR, problems: true })
+    await startTour(page, TOUR, { problems: true })
     await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', '1')
     await page.getByTestId('tour-next').click()
     await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', '2')

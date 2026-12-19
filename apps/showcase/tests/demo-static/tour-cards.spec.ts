@@ -3,7 +3,7 @@ import path from 'node:path'
 import AxeBuilder from '@axe-core/playwright'
 import { expect, type Page, test } from '@playwright/test'
 import { tours } from '../../src/app-config/tours'
-import { onStep } from './support/tours'
+import { onStep } from '@sssb/kit/testing/e2e'
 
 /**
  * The tour's cards as frames (safeinsights/sssb#677), read back from a real browser. Every card is a frame round one

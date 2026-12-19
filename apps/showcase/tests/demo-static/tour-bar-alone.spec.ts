@@ -4,7 +4,7 @@ import AxeBuilder from '@axe-core/playwright'
 import { expect, type Page, test } from '@playwright/test'
 import { appMessage } from '../catalog'
 import { tours } from '../../src/app-config/tours'
-import { expectNoMisses, onStep } from './support/tours'
+import { expectReportClean, onStep } from '@sssb/kit/testing/e2e'
 
 /**
  * The tour bar alone moves a tour (safeinsights/sssb#664), read back from a real browser at 1440 and 390 px, in both
@@ -205,5 +205,5 @@ test("every step's Next says what comes next, and Back never moves, from the ope
     }
     await page.getByTestId('tour-next').click()
     await expect(page.getByTestId('tour-report')).toBeVisible({ timeout: 60_000 })
-    await expectNoMisses(page.getByTestId('tour-report'))
+    await expectReportClean(page)
 })

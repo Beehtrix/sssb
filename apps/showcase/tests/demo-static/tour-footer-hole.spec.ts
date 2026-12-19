@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { tours } from '../../src/app-config/tours'
-import { onStep, startTour } from './support/tours'
+import { onStep, startTour } from '@sssb/kit/testing/e2e'
 
 /**
  * The light's hole and an app's own footer (safeinsights/sssb#745). On a phone-sized window, a footer pinned above the
@@ -38,7 +38,7 @@ test("a tall lit card's hole ends at the top of the app's footer, which stays di
         })
         document.body.append(footer)
     })
-    await startTour(page, { id: TOUR.id, speed: 'normal', problems: true })
+    await startTour(page, TOUR, { speed: 'normal', problems: true })
     await onStep(page, STEP - 1)
     await page.getByTestId('tour-next').click()
     await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', String(STEP))

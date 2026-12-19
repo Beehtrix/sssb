@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { expect, type Page, test } from '@playwright/test'
 import { tours } from '../../src/app-config/tours'
-import { expectNoMisses, startTour } from './support/tours'
+import { startTour, walkTour } from '@sssb/kit/testing/e2e'
 
 /**
  * THE GATE for tours: every registered tour must run to its last step from `file://`, finding every
@@ -17,11 +17,13 @@ import { expectNoMisses, startTour } from './support/tours'
  * `advance` scripts where every submission lives only run on that press, so a gate that clicked
  * through some other way would not be testing the tour people actually watch.
  *
- * The verdict is the run REPORT the overlay leaves behind: `data-misses="0"`. The driver keeps a tour
- * alive through a missing element (stranding a viewer mid-story is worse than finishing awkwardly) and
- * records it instead, so "the tour finished" is not by itself proof — "the tour finished having found
- * everything" is. A viewer is shown none of that (the Tours tab's "Show tour problems" is off), so the gate reads
- * the counts the bar and the report always carry: `data-step-misses` per step, `data-misses` at the end.
+ * The verdict is each step's, read once it has settled, and the run REPORT's at the end: `data-misses="0"`.
+ * The driver keeps a tour alive through a missing element (stranding a viewer mid-story is worse than
+ * finishing awkwardly) and records it instead, so "the tour finished" is not by itself proof — "the tour
+ * finished having found everything" is. A viewer is shown none of that (the Tours tab's "Show tour problems" is
+ * off), so the gate reads the counts the bar and the report always carry, through `walkTour` from
+ * `@sssb/kit/testing/e2e`: `data-step-misses` per step once the bar says the step has settled
+ * (`data-step-settled`, safeinsights/sssb#920), `data-misses` at the end.
  */
 
 const indexUrl = `file://${path.resolve(__dirname, '../../dist-demo/index.html')}`
@@ -56,37 +58,28 @@ for (const tour of tours) {
         test.setTimeout(180_000)
 
         await page.goto(indexUrl)
-        await startTour(page, { id: tour.id })
-
-        await expect(page.getByTestId('tour-bar')).toBeVisible()
         let reference: Awaited<ReturnType<typeof barChrome>> | undefined
-        for (let step = 1; step <= tour.steps.length; step += 1) {
-            await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', String(step))
-            // A step's own card is up over the app (it stays until Next), showing what the world just did.
-            for (const action of tour.steps[step - 1]?.script ?? []) {
-                const card = stageCards[action[0]]
-                if (card) await expect(page.getByTestId(card), `step ${step}: ${action[0]}`).toBeVisible()
-            }
-            // A switch scene waits with its pick and its reason up, for the Next below.
-            if (tour.steps[step - 1]?.switchTo) {
-                await expect(page.getByTestId('tour-scene-reason'), `step ${step}: the switch scene`).toBeVisible()
-            }
-            // Fail on the step that broke rather than only in the summary, so the failure names it.
-            await expectNoMisses(page.getByTestId('tour-bar'), `step ${step}: nothing missed`)
-            // The tour's own navigation (a person switch, a submission) never reads as the viewer wandering off
-            // (safeinsights/sssb#527).
-            await expect(page.getByTestId('tour-derailed'), `step ${step}: not derailed`).toHaveCount(0)
-            // The bar is one height on every step, and its buttons stay where they were (#626): the right edge is
-            // the one that holds, since "Finish" is a wider word than "Next".
-            const chrome = await barChrome(page)
-            reference ??= chrome
-            expect(chrome, `step ${step}: the bar and its Next button hold still`).toEqual(reference)
-            await page.getByTestId('tour-next').click()
-        }
-
-        const report = page.getByTestId('tour-report')
-        await expect(report).toBeVisible()
-        await expectNoMisses(report, 'the run report')
+        // Each step settles, then is read once: nothing missed, no watcher's fault (the ghost pressing what the viewer
+        // cannot see, a click ring lost on its button, typing outside the light), and the tour's own navigation (a
+        // person switch, a submission) never reads as the viewer wandering off (safeinsights/sssb#527, #920).
+        await walkTour(page, tour, {
+            onStep: async (step) => {
+                // A step's own card is up over the app (it stays until Next), showing what the world just did.
+                for (const action of tour.steps[step - 1]?.script ?? []) {
+                    const card = stageCards[action[0]]
+                    if (card) await expect(page.getByTestId(card), `step ${step}: ${action[0]}`).toBeVisible()
+                }
+                // A switch scene waits with its pick and its reason up, for the Next below.
+                if (tour.steps[step - 1]?.switchTo) {
+                    await expect(page.getByTestId('tour-scene-reason'), `step ${step}: the switch scene`).toBeVisible()
+                }
+                // The bar is one height on every step, and its buttons stay where they were (#626): the right edge is
+                // the one that holds, since "Finish" is a wider word than "Next".
+                const chrome = await barChrome(page)
+                reference ??= chrome
+                expect(chrome, `step ${step}: the bar and its Next button hold still`).toEqual(reference)
+            },
+        })
     })
 }
 
@@ -95,7 +88,7 @@ for (const tour of tours) {
 for (const tour of tours.slice(0, 1)) {
     test(`a viewer's click mid-tour is held and asks to continue or leave ("${tour.id}")`, async ({ page }) => {
         await page.goto(indexUrl)
-        await startTour(page, { id: tour.id })
+        await startTour(page, tour)
         await page.getByTestId('tour-next').click()
         await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', '2')
 
@@ -131,7 +124,7 @@ for (const tour of tours.slice(0, 1)) {
 test('an app restyles the bar with the --sssb-tour-* tokens', async ({ page }) => {
     await page.goto(indexUrl)
     await page.addStyleTag({ content: ':root { --sssb-tour-bar-bg: rgb(10, 20, 30); --sssb-tour-bar-height: 90px; }' })
-    await startTour(page, { id: tours[0]!.id })
+    await startTour(page, tours[0]!)
 
     const bar = page.getByTestId('tour-bar')
     await expect(bar).toBeVisible()
@@ -153,7 +146,7 @@ for (const tour of tours) {
     test(`the cast tiles keep their size across the pick ("${tour.id}", step ${index + 1})`, async ({ page }) => {
         test.setTimeout(120_000)
         await page.goto(indexUrl)
-        await startTour(page, { id: tour.id })
+        await startTour(page, tour)
         for (let step = 1; step <= index; step += 1) {
             await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', String(step))
             await page.getByTestId('tour-next').click()
