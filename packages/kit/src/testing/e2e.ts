@@ -24,12 +24,4 @@ export {
     waitForStep,
     walkTour,
     watchTour,
-    type OnStepOptions,
-    type StartTourOptions,
-    type TourLocator,
-    type TourPage,
-    type TourWatchers,
-    type WalkableTour,
-    type WalkSpeed,
-    type WalkTourOptions,
 } from './tour-walk'

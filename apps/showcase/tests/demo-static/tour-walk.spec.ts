@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
-import { onStep, pressNext, startTour, walkTour } from '@sssb/kit/testing/e2e'
+import { onStep, pressNext, startTour, walkTour, watchTour } from '@sssb/kit/testing/e2e'
 import { tours } from '../../src/app-config/tours'
 
 /**
@@ -54,7 +54,10 @@ test('fails the walk when the click ring has no contrast on the control it press
     await page.addStyleTag({
         content: '#sssb-tour-cursor-ring { border-color: transparent !important; box-shadow: none !important; }',
     })
+    // Only the ring's watcher: the walk installs no others over it, and it fails on the ring's fault alone.
+    const watch = await watchTour(page, { hiddenPress: false, typingOutsideLight: false })
     await expect(walkTour(page, TOUR)).rejects.toThrow(
         /the tour's watchers saw \d+ fault\(s\):\n {2}step \d+: the click ring on .* has 1\.00:1 against its fill, under 3:1/,
     )
+    expect(watch.faults().every((fault) => /the click ring on /.test(fault))).toBe(true)
 })
