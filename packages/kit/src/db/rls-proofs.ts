@@ -12,7 +12,6 @@ import { cliLoginCodesProofs } from './cli-login-codes-proofs'
 import { personalDataReplayProofs } from './personal-data-replay-proofs'
 import { personalDataProofs } from './personal-data-proofs'
 import { auditRetentionProofs } from './audit-retention-proofs'
-import { secondFactorSweepProofs } from './second-factor-sweep-proofs'
 import { webhookReplayProofs } from './webhook-replay-proofs'
 import type { DB } from './schema'
 import { runWithTenant } from './with-tenant'
@@ -1665,12 +1664,6 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
     // Not tenant-scoped and not app_user's: no grant, no read or write from a request transaction. Two stores built
     // apart over one database share their claims. In its own module (./webhook-replay-proofs.ts).
     await webhookReplayProofs(context)
-
-    // ---- the one-time second-factor sweep's progress: `second_factor_sweep` (0036, safeinsights/sssb#956) ----
-    //
-    // Not tenant-scoped and not app_user's, as the replay store. One row, and the sweep saving and resuming its offset
-    // over the owner's connection, rolled back. In its own module (./second-factor-sweep-proofs.ts).
-    await secondFactorSweepProofs(context)
 
     // ---- audit retention's purge: `sssb_purge_audit_events` (0038, safeinsights/sssb#982) ----
     //

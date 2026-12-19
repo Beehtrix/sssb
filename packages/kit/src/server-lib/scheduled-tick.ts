@@ -21,7 +21,6 @@ import { runDueRetries } from '../db/jobs'
 import type { PersonalDataDrainResult } from '../db/personal-data-drain'
 import { runDueSchedules } from '../db/schedules'
 import { runDueDeliveries } from '../db/webhooks'
-import type { AuthPort } from '../ports/auth'
 import type { DbPort } from '../ports/db'
 import type { SweepOutcome } from '../ports/jobs'
 import { DatabaseUnavailableError } from '../ports/errors'
@@ -29,7 +28,6 @@ import type { PersonalDataRunDeps } from './personal-data'
 import type { ErasureReplayResult } from './personal-data-replay'
 import { runPersonalDataTick } from './personal-data-tick'
 import { type AuditRetentionResult, runAuditRetention } from './audit-retention'
-import { runSecondFactorSweep, type SecondFactorSweepResult } from './second-factor-sweep'
 import { dispatchWebhook } from './webhook-dispatch'
 
 /**
@@ -129,11 +127,6 @@ export interface ScheduledTickResult {
      * that is up, the resume on one that was paused (safeinsights/sssb#361).
      */
     wakeMs: number
-    /**
-     * What the one-time second-factor sweep did in this tick (safeinsights/sssb#956, ./second-factor-sweep.ts): present
-     * only while it runs, under a provider that has it.
-     */
-    secondFactorSweep?: SecondFactorSweepResult
     /**
      * What the audit purge did in this tick (safeinsights/sssb#982, ./audit-retention.ts): present only where the
      * deployment sets a period (`AUDIT_RETENTION_DAYS`) and the purge ran.
@@ -454,24 +447,9 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
             exports: drainBudget(budget.maxPersonalDataExports, budget.personalDataExportsWindowMs),
         },
     )
-    // Last, on whatever time the rest left: the one-time second-factor sweep (safeinsights/sssb#956). Under a provider
-    // without it, or once it is done, it reads nothing of the provider; a failure stops it until a later tick and is only
-    // a warning here, since until it reaches an account that account is stamped when first read, as before it existed.
-    const sweepDeadline = startedAt + windows.secondFactorSweepWindowMs
-    let secondFactorSweep: SecondFactorSweepResult | null = null
-    const sweeping = authForSweep()
-    if (sweeping?.sweepSecondFactorsSeen && clock() < sweepDeadline) {
-        try {
-            secondFactorSweep = await runSecondFactorSweep(db, sweeping, { deadline: sweepDeadline, clock })
-        } catch (error) {
-            console.warn(
-                `SSSB tick: the second-factor sweep stopped: ${error instanceof Error ? error.message : String(error)}`,
-            )
-        }
-    }
-    // Last, after the sweep: the audit purge, where the deployment keeps its trail for a period (safeinsights/sssb#982). It
-    // never fails the tick: a period that does not parse, or a purge that stopped, is a line in the log, and a later tick
-    // purges what this one left.
+    // Last, on whatever time the rest left: the audit purge, where the deployment keeps its trail for a period
+    // (safeinsights/sssb#982). It never fails the tick: a period that does not parse, or a purge that stopped, is a line
+    // in the log, and a later tick purges what this one left.
     const auditRetention = await purgeAuditTrail(now, {
         maxItems: budget.maxAuditRetention,
         deadline: startedAt + budget.auditRetentionWindowMs,
@@ -491,7 +469,6 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
         exportsLeftForTime: personal.exportsLeftForTime,
         personalDataShiftMs: shift,
         wakeMs,
-        ...(secondFactorSweep && { secondFactorSweep }),
         ...(auditRetention && { auditRetention }),
     }
 
@@ -537,20 +514,6 @@ async function purgeAuditTrail(now: Date, budget: DrainBudget): Promise<AuditRet
     } catch (error) {
         console.warn(`SSSB tick: the audit purge stopped: ${error instanceof Error ? error.message : String(error)}`)
         return null
-    }
-}
-
-/**
- * The registry's auth port, for the one-time second-factor sweep (safeinsights/sssb#956), or undefined when the registry
- * has none to give: an app's own test that mocks the registry for its cron route (`vi.mock('@sssb/kit/adapters/index')`)
- * names what the tick read before the sweep existed, and a mocked module throws on an export it does not name. Such a
- * registry has no sweep, as the simulated one has none; the deployed registry always has the port.
- */
-function authForSweep(): Pick<AuthPort, 'sweepSecondFactorsSeen'> | undefined {
-    try {
-        return auth
-    } catch {
-        return undefined
     }
 }
 

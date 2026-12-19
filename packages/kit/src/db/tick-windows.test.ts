@@ -9,7 +9,6 @@ import {
     PERSONAL_DATA_WINDOW_MS,
     RETRIES_WINDOW_MS,
     SCHEDULES_WINDOW_MS,
-    SECOND_FACTOR_SWEEP_WINDOW_MS,
     SWEEP_WINDOW_MS,
     tickWindowsFor,
 } from './drain-budget'
@@ -28,7 +27,6 @@ describe('tickWindowsFor', () => {
             erasureReplayWindowMs: ERASURE_REPLAY_WINDOW_MS,
             personalDataExportsWindowMs: PERSONAL_DATA_EXPORTS_WINDOW_MS,
             personalDataExportDeadlineMs: PERSONAL_DATA_EXPORT_DEADLINE_MS,
-            secondFactorSweepWindowMs: SECOND_FACTOR_SWEEP_WINDOW_MS,
             auditRetentionWindowMs: AUDIT_RETENTION_WINDOW_MS,
         })
         // And those are the numbers the guide's jobs topic quotes.
@@ -50,7 +48,6 @@ describe('tickWindowsFor', () => {
             expect(limit - w.deliveriesWindowMs).toBe(14_000) // a delivery's POST (10) and its transactions
             expect(limit - w.personalDataExportDeadlineMs).toBe(3_000) // a copy's put, its move and the response
             expect(limit - w.personalDataEraseDeadlineMs).toBe(11_000)
-            expect(limit - w.secondFactorSweepWindowMs).toBe(6_000)
             expect(limit - w.auditRetentionWindowMs).toBe(5_000) // a purge batch's DELETE and INSERT, and the response
             // The order holds: sweep, schedules, retries, deliveries, erasures, the erase deadline, replay, exports.
             const order = [

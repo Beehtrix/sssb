@@ -43,8 +43,6 @@ vi.mock('../adapters/index', async () => {
             return seen.db
         },
         jobs,
-        // A provider without the one-time second-factor sweep (safeinsights/sssb#956): these tests time the drains.
-        auth: {},
         isSimulated: false,
     }
 })
