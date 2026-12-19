@@ -7,7 +7,8 @@
         "demoFillBackupCode": "Demo: rellenar un código de respaldo",
         "demoFillSetupCode": "Demo: rellenar el código que muestra la aplicación",
         "demoFillPassword": "Demo: rellenar la contraseña",
-        "demoFillNothing": "La demo no tiene nada que rellenar aquí ahora."
+        "demoFillNothing": "La demo no tiene nada que rellenar aquí ahora.",
+        "demoFillNoCodeYet": "La aplicación aún no tiene un código nuevo. Vuelve a intentarlo en unos segundos."
     },
     "auth": {
         "signInTitle": "Iniciar sesión",

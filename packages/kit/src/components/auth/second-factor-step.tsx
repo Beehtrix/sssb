@@ -221,7 +221,8 @@ export function SecondFactorStep({
                 />
                 {kind === 'authenticator' || kind === 'backup' ? (
                     <DemoFill
-                        key={kind}
+                        // Beside the field, a sibling of its own: a key the field's (`kind`) does not use.
+                        key={`fill-${kind}`}
                         secret={{ kind: kind === 'backup' ? 'backup-code' : 'authenticator-code', person }}
                         onFill={(value) => {
                             setCode(value)

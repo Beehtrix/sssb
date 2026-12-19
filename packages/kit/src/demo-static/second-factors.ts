@@ -1,5 +1,6 @@
 import { APP_SLUG } from '@sssb/app-config/identity'
 import {
+    formatBackupCode,
     generateBackupCodes,
     NO_SECOND_FACTOR,
     normalizeBackupCode,
@@ -70,8 +71,8 @@ export interface DemoSecondFactors {
     ): 'ok' | 'invalid-code' | 'too-many-attempts'
     currentCode(personId: string): string | null
     /**
-     * What `personId` would type into a backup-code field: one of their unused backup codes, or null when none is left
-     * (or they have no factor). The demo fill's, as the server's backup-code notebook is
+     * What `personId` would type into a backup-code field: one of their unused backup codes, as the backup-codes panel
+     * showed it (`xxxxx-xxxxx`), or null when none is left (or they have no factor). The demo fill's, as the server's backup-code notebook is
      * (`../adapters/fake/second-factor-store.ts`, `writtenBackupCode`).
      */
     backupCode(personId: string): string | null
@@ -364,7 +365,7 @@ export function createDemoSecondFactors(
         const entry = entries.get(personId)
         if (!entry?.secret) return null
         const [first] = entry.codes
-        return first ?? null
+        return first === undefined ? null : formatBackupCode(first)
     }
 
     function setupCode(personId: string): string | null {

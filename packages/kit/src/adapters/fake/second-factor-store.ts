@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { APP_SLUG } from '@sssb/app-config/identity'
 import {
+    formatBackupCode,
     generateBackupCodes,
     normalizeBackupCode,
     secondFactorState,
@@ -561,8 +562,8 @@ function forgetNotebook(personId: string): Promise<void> {
 
 /**
  * A backup code `personId` wrote down that the store still takes: the first of their notebook's codes whose hash the
- * store holds (unspent, and of the current set). `null` when they have none left, or no factor (codes count only
- * behind one). THE SIMULATED WORLD'S OWN CONTROL, for the demo fill.
+ * store holds (unspent, and of the current set), as the backup-codes panel showed it (`xxxxx-xxxxx`). `null` when they
+ * have none left, or no factor (codes count only behind one). THE SIMULATED WORLD'S OWN CONTROL, for the demo fill.
  */
 export function writtenBackupCode(personId: string): string | null {
     const entry = entryObject(rawEntry(readSecondFactorStore(), personId))
@@ -570,5 +571,6 @@ export function writtenBackupCode(personId: string): string | null {
     const notebook = readNotebook()
     const page: unknown = Object.hasOwn(notebook, personId) ? notebook[personId] : undefined
     if (!Array.isArray(page)) return null
-    return page.find((code): code is string => typeof code === 'string' && matchBackupCode(entry, code) >= 0) ?? null
+    const unspent = page.find((code): code is string => typeof code === 'string' && matchBackupCode(entry, code) >= 0)
+    return unspent === undefined ? null : formatBackupCode(unspent)
 }

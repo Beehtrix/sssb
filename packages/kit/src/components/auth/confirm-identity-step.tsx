@@ -161,7 +161,8 @@ export function ConfirmIdentityStep({
                 ) : null}
                 {wantsCode && kind !== 'phone' ? (
                     <DemoFill
-                        key={kind}
+                        // Beside the field, a sibling of its own: a key the field's (`kind`) does not use.
+                        key={`fill-${kind}`}
                         secret={{ kind: kind === 'backup' ? 'backup-code' : 'authenticator-code' }}
                         onFill={(value) => {
                             setCode(value)

@@ -7,7 +7,8 @@
         "demoFillBackupCode": "Demo: fill in a backup code",
         "demoFillSetupCode": "Demo: fill in the code the app shows",
         "demoFillPassword": "Demo: fill in the password",
-        "demoFillNothing": "The demo has nothing to fill in here right now."
+        "demoFillNothing": "The demo has nothing to fill in here right now.",
+        "demoFillNoCodeYet": "The app has no new code yet. Try again in a few seconds."
     },
     "auth": {
         "signInTitle": "Sign in",

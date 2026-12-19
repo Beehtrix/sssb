@@ -80,7 +80,10 @@ function DemoFillControl({ secret, onFill }: DemoFillProps) {
                 {t(LABEL[secret.kind])}
             </Button>
             <Text role="status" size="xs" c="gray.7" data-testid={`demo-fill-${secret.kind}-status`}>
-                {nothing ? t('demoFillNothing') : null}
+                {nothing
+                    ? // An app's codes are good once each: after the last one was used, the next comes with the clock.
+                      t(secret.kind === 'authenticator-code' ? 'demoFillNoCodeYet' : 'demoFillNothing')
+                    : null}
             </Text>
         </Group>
     )

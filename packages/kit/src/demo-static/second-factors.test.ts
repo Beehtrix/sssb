@@ -1,6 +1,6 @@
 import { APP_SLUG } from '@sssb/app-config/identity'
 import { describe, expect, it } from 'vitest'
-import { NO_SECOND_FACTOR } from '../core/second-factor'
+import { formatBackupCode, NO_SECOND_FACTOR } from '../core/second-factor'
 import { hotp, base32Decode, totpCode, totpStep } from '../core/totp'
 import type { SecondFactorChallenge, SecondFactorClient, SecondFactorOutcome } from '../ports/second-factor'
 import { createDemoSecondFactors } from './second-factors'
@@ -620,5 +620,33 @@ describe('forgetting a person', () => {
         expect(s.store.signInChallenge('ana')).toBeNull()
         expect(s.store.currentCode('ana')).toBeNull()
         expect(s.store.state('ben').factors).toEqual(['authenticator'])
+    })
+})
+
+describe("the demo fill's codes (the host's own)", () => {
+    it('a set-up: the code the app shows for the pending secret, which finishes it', async () => {
+        const s = setup()
+        expect(s.store.setupCode('ana')).toBeNull()
+        const started = await s.client.startAuthenticator()
+        if (started.status !== 'done') throw new Error('start was not done')
+        const code = s.store.setupCode('ana')
+        expect(code).toBe(totpCode(started.value.secret, s.clock.now))
+        expect(s.store.setupCode('ben')).toBeNull()
+        expect((await s.client.confirmAuthenticator(code!)).status).toBe('done')
+        expect(s.store.setupCode('ana')).toBeNull()
+    })
+
+    it('a backup code: an unspent one of the current set, and none without a factor', async () => {
+        const s = setup()
+        expect(s.store.backupCode('ana')).toBeNull()
+        const { backupCodes } = await enrol(s)
+        const shown = backupCodes.map(formatBackupCode)
+        const first = s.store.backupCode('ana')
+        expect(shown).toContain(first)
+        expect(s.store.verifySignIn('ana', 'backup', first!)).toBe('ok')
+        const next = s.store.backupCode('ana')
+        expect(next).not.toBe(first)
+        expect(shown).toContain(next)
+        expect(s.store.backupCode('ben')).toBeNull()
     })
 })
