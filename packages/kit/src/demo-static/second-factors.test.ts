@@ -3,11 +3,11 @@ import { describe, expect, it } from 'vitest'
 import { formatBackupCode, NO_SECOND_FACTOR } from '../core/second-factor'
 import { hotp, base32Decode, totpCode, totpStep } from '../core/totp'
 import type { SecondFactorChallenge, SecondFactorClient, SecondFactorOutcome } from '../ports/second-factor'
+import { LOCKOUT_MS, MAX_FAILED_ATTEMPTS } from '../adapters/fake/second-factor-store'
 import { createDemoSecondFactors } from './second-factors'
 
 const START = 1_700_000_000_000
 const STEP_MS = 30_000
-const LOCKOUT_MS = 5 * 60_000
 
 /** A seeded, deterministic byte source (mulberry32): the same run always draws the same secrets and codes. */
 function seeded(seed: number): (length: number) => Uint8Array {
@@ -31,6 +31,9 @@ function setup() {
     const ben = { id: 'ben', email: 'ben@example.test' }
     const session: { user: { id: string; email: string } | null } = { user: ana }
     const client = store.client(() => session.user)
+    // Their sign-ins, which start each session's reverification window.
+    store.endSession(ana.id)
+    store.endSession(ben.id)
     return { clock, store, ana, ben, session, client }
 }
 
@@ -83,6 +86,7 @@ describe('setting up', () => {
 
     it('uses the app slug as the issuer by default', async () => {
         const store = createDemoSecondFactors({ now: () => START, random: seeded(1) })
+        store.endSession('ana')
         const started = await store.client(() => ({ id: 'ana', email: 'a@example.test' })).startAuthenticator()
         expect(started.status === 'done' && started.value.uri.startsWith(`otpauth://totp/${APP_SLUG}:`)).toBe(true)
     })
@@ -600,6 +604,7 @@ describe('subscribe and reset', () => {
 describe('defaults', () => {
     it('works on the wall clock and crypto randomness', async () => {
         const store = createDemoSecondFactors()
+        store.endSession('ana')
         const client = store.client(() => ({ id: 'ana', email: 'ana@example.test' }))
         const started = await client.startAuthenticator()
         if (started.status !== 'done') throw new Error('start')
@@ -648,5 +653,53 @@ describe("the demo fill's codes (the host's own)", () => {
         expect(next).not.toBe(first)
         expect(shown).toContain(next)
         expect(s.store.backupCode('ben')).toBeNull()
+    })
+})
+
+describe("the reverification window, the fake's", () => {
+    const ELEVEN_MINUTES = 11 * 60_000
+
+    it('holds the lockout to the fake store: the same constants, from one module', async () => {
+        const core = await import('../core/simulated-identity')
+        expect([MAX_FAILED_ATTEMPTS, LOCKOUT_MS]).toEqual([core.MAX_FAILED_ATTEMPTS, core.LOCKOUT_MS])
+        expect([MAX_FAILED_ATTEMPTS, LOCKOUT_MS]).toEqual([5, 5 * 60_000])
+    })
+
+    it('a set-up inside the window asks nothing; past it, the password, and then nothing again', async () => {
+        const s = setup()
+        s.clock.now += 9 * 60_000
+        expect((await s.client.startAuthenticator()).status).toBe('done')
+        s.clock.now += ELEVEN_MINUTES
+        const asked = await s.client.startAuthenticator()
+        expect(asked).toMatchObject({ status: 'confirm', needs: ['password'] })
+        if (asked.status !== 'confirm') throw new Error('expected a confirm')
+        expect(await asked.confirm({ password: 'nope' })).toEqual({ status: 'refused', reason: 'invalid-code' })
+        expect(await asked.confirm({ password: 'ana-password' })).toMatchObject({ status: 'done' })
+        // The password was the session's fresh check, and no second factor.
+        expect((await s.client.startAuthenticator()).status).toBe('done')
+        expect(s.store.passedAt('ana')).toBeNull()
+    })
+
+    it("measures each person's window from their own sign-in, and a session that never began is asked", async () => {
+        const s = setup()
+        s.clock.now += ELEVEN_MINUTES
+        s.store.endSession('ben')
+        s.session.user = s.ben
+        expect((await s.client.startAuthenticator()).status).toBe('done')
+        s.session.user = s.ana
+        expect((await s.client.startAuthenticator()).status).toBe('confirm')
+        const fresh = createDemoSecondFactors({ now: () => START })
+        expect((await fresh.client(() => s.ana).startAuthenticator()).status).toBe('confirm')
+    })
+
+    it('takes the window it is given, and a removal asks one code whatever the age', async () => {
+        const s = setup()
+        await enrol(s)
+        s.clock.now += ELEVEN_MINUTES
+        expect(await s.client.removeAuthenticator()).toMatchObject({ status: 'confirm', needs: ['code'] })
+        const longer = createDemoSecondFactors({ now: () => s.clock.now, reverificationMinutes: 30 })
+        longer.endSession('ana')
+        s.clock.now += ELEVEN_MINUTES
+        expect((await longer.client(() => s.ana).startAuthenticator()).status).toBe('done')
     })
 })

@@ -22,6 +22,7 @@ import type { DemoSecret } from '../components/demo-fill'
 import { useDisplayTimeZone } from '../components/time-zone'
 import { SCHEDULER_AUDIT_ACTOR, WEBHOOKS_AUDIT_ACTOR } from '../core/audit'
 import { NO_SECOND_FACTOR } from '../core/second-factor'
+import { simulatedPassword } from '../core/simulated-identity'
 import { demoRequiresSecondFactor } from './second-factor-requirement'
 import { createDemoSecondFactors } from './second-factors'
 import type { ActorLog } from '../components/simulator/actor-runtime'
@@ -411,6 +412,14 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                 entry: async () => {
                     const id = signedInPerson.current?.id
                     return id === undefined ? null : secondFactors.setupCode(id)
+                },
+            },
+            // The session's own account's simulated password, for the reverification step before a set-up.
+            password: {
+                keeper: 'password-manager',
+                entry: async () => {
+                    const id = signedInPerson.current?.id
+                    return id === undefined ? null : simulatedPassword(id)
                 },
             },
         }
@@ -2105,6 +2114,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             setTeam(next)
             setInvites((prev) => prev.filter((i) => i.id !== invite.id))
             setInvitedViewpoint(null)
+            secondFactors.endSession(own.id)
             setPerson(withTeamOverlay(own, next))
             setActiveOrgSlug(invite.orgSlug)
             // The clickwrap on join, as the server's accept route records it for an existing account too.
@@ -2126,6 +2136,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         setDynamicPeople((prev) => [...prev, newPerson])
         setInvites((prev) => prev.filter((i) => i.id !== invite.id))
         setInvitedViewpoint(null)
+        // Accepting is their sign-in: it starts their session's reverification window.
+        secondFactors.endSession(newPerson.id)
         setPerson(newPerson)
         setActiveOrgSlug(invite.orgSlug)
         recordJoinAcceptances(newPerson.id, joinTenant)
