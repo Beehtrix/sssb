@@ -18,6 +18,7 @@ import {
     listDemoTokens,
     mintDemoToken,
     revokeDemoToken,
+    revokeDemoTokensInTeam,
 } from './token-twin'
 
 const NOW = Date.parse('2026-12-19T12:00:00.000Z')
@@ -166,6 +167,26 @@ describe('the demo twin of personal API tokens', () => {
         const listed = listDemoTokens(rows, 'p1', NOW, () => null)
         expect(listed).toHaveLength(101)
         expect(listed[0]!.label).toBe('live')
+    })
+
+    it("revokes a person's live tokens in one team with a reason, and leaves the rest", () => {
+        let rows: readonly DemoToken[] = []
+        rows = mint(rows, { label: 'live' }).rows
+        rows = mint(rows, { label: 'expires', expiresInDays: 1, nowMs: NOW - 2 * DAY }).rows
+        rows = mint(rows, { label: 'other team', orgSlug: 'annex' }).rows
+        rows = mint(rows, { label: 'other person', personId: 'p2' }).rows
+        rows = mint(rows, { label: 'already' }).rows
+        rows = revokeDemoToken(rows, 'p1', 'token-5', NOW - 1000)!.rows
+        const ended = revokeDemoTokensInTeam(rows, 'p1', 'depot', 'member-removed', NOW)
+        expect(ended.revoked.map((t) => [t.label, t.revokedReason])).toEqual([['live', 'member-removed']])
+        expect(ended.rows.map((t) => [t.label, t.revokedReason])).toEqual([
+            ['live', 'member-removed'],
+            ['expires', null],
+            ['other team', null],
+            ['other person', null],
+            ['already', 'owner'],
+        ])
+        expect(ended.revoked[0]!.revokedAt).toBe('2026-12-19T12:00:00.000Z')
     })
 
     it('erases a person and gives a copy of the server columns, never the text', () => {

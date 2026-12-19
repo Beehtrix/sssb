@@ -78,6 +78,22 @@ function isLive(token: DemoToken, nowMs: number): boolean {
     return token.revokedAt === null && (token.expiresAt === null || new Date(token.expiresAt).getTime() > nowMs)
 }
 
+/**
+ * The code the server answers a mint's label and expiry with (`invalid-label`, `invalid-expiry`), or null when both are
+ * fine. The server checks them before it asks for a second factor, and so does the demo.
+ */
+export function checkDemoTokenInput(label: unknown, expiresInDays: unknown): 'invalid-label' | 'invalid-expiry' | null {
+    if (demoTokenLabel(label) === null) return 'invalid-label'
+    const days = expiresInDays
+    if (
+        days !== null &&
+        (typeof days !== 'number' || !Number.isInteger(days) || days < 1 || days > DEMO_TOKEN_MAX_DAYS)
+    ) {
+        return 'invalid-expiry'
+    }
+    return null
+}
+
 export interface MintDemoToken {
     personId: string
     orgSlug: string
@@ -95,15 +111,10 @@ export function mintDemoToken(
     rows: readonly DemoToken[],
     input: MintDemoToken,
 ): { rows: readonly DemoToken[]; text: string; row: DemoToken } {
-    const label = demoTokenLabel(input.label)
-    if (label === null) throw new DemoTokenRefusedError('invalid-label')
-    const days = input.expiresInDays
-    if (
-        days !== null &&
-        (typeof days !== 'number' || !Number.isInteger(days) || days < 1 || days > DEMO_TOKEN_MAX_DAYS)
-    ) {
-        throw new DemoTokenRefusedError('invalid-expiry')
-    }
+    const refused = checkDemoTokenInput(input.label, input.expiresInDays)
+    if (refused) throw new DemoTokenRefusedError(refused)
+    const label = demoTokenLabel(input.label)!
+    const days = input.expiresInDays as number | null
     const mine = rows.filter((row) => row.personId === input.personId && row.orgSlug === input.orgSlug)
     const dayAgo = input.nowMs - DAY_MS
     if (
@@ -119,7 +130,7 @@ export function mintDemoToken(
         orgSlug: input.orgSlug,
         label,
         createdAt: new Date(input.nowMs).toISOString(),
-        expiresAt: days === null ? null : new Date(input.nowMs + (days as number) * DAY_MS).toISOString(),
+        expiresAt: days === null ? null : new Date(input.nowMs + days * DAY_MS).toISOString(),
         lastUsedAt: null,
         revokedAt: null,
         revokedReason: null,
@@ -138,6 +149,27 @@ export function revokeDemoToken(
     if (!found) return null
     const row: DemoToken = { ...found, revokedAt: new Date(nowMs).toISOString(), revokedReason: 'owner' }
     return { rows: rows.map((r) => (r === found ? row : r)), row }
+}
+
+/**
+ * Revokes every live token of the person in one team with `reason` (the server's `revokePersonalTokensInTeam`): an
+ * expired one is left as it is. Returns the rows and the tokens it revoked, oldest first.
+ */
+export function revokeDemoTokensInTeam(
+    rows: readonly DemoToken[],
+    personId: string,
+    orgSlug: string,
+    reason: PersonalTokenRevokedReason,
+    nowMs: number,
+): { rows: readonly DemoToken[]; revoked: DemoToken[] } {
+    const revoked: DemoToken[] = []
+    const next = rows.map((row) => {
+        if (row.personId !== personId || row.orgSlug !== orgSlug || !isLive(row, nowMs)) return row
+        const ended: DemoToken = { ...row, revokedAt: new Date(nowMs).toISOString(), revokedReason: reason }
+        revoked.push(ended)
+        return ended
+    })
+    return { rows: next, revoked }
 }
 
 /** The rows without the person's: their erasure deletes their tokens. */

@@ -216,4 +216,29 @@ describe("the demo world's personal API tokens", () => {
         expect(section.teams[0]!.rows[0]).toMatchObject({ label: 'cy laptop', revoked_at: null, last_used_at: null })
         for (const [path, content] of Object.entries(files)) expect(content, path).not.toContain(text)
     })
+
+    it("revokes a removed member's live tokens in the team, one audit row each under the manager who removed them", async () => {
+        const world = await renderWorld()
+        act(() => world.current.signIn('fixture-hand'))
+        mint(world, 'short', 1)
+        mint(world, 'live one')
+        mint(world, 'live two')
+        act(() => world.current.signIn('fixture-lead'))
+        mint(world, 'managers own')
+        // A day and a bit on, the short one has expired by itself: removing leaves it as it is.
+        act(() => world.current.clock.advance(DAY_MS + 60_000))
+        await act(() => world.current.removeMember('fixture-hand'))
+
+        const byLabel = Object.fromEntries(world.current.tokens.map((t) => [t.label, t]))
+        expect(byLabel['live one']).toMatchObject({ revokedReason: 'member-removed' })
+        expect(byLabel['live two']).toMatchObject({ revokedReason: 'member-removed' })
+        expect(byLabel['short']).toMatchObject({ revokedAt: null, revokedReason: null })
+        expect(byLabel['managers own']).toMatchObject({ revokedAt: null })
+        const rows = world.current.auditEntries.filter((e) => e.action === 'personal-token.revoked')
+        expect(rows.map((e) => [e.actorUserId, e.orgSlug, e.detail])).toEqual([
+            ['fixture-lead', 'depot', { owner: 'fixture-hand', reason: 'member-removed' }],
+            ['fixture-lead', 'depot', { owner: 'fixture-hand', reason: 'member-removed' }],
+        ])
+        expect(rows.map((e) => e.subjectId).sort()).toEqual([byLabel['live one']!.id, byLabel['live two']!.id].sort())
+    })
 })

@@ -87,7 +87,7 @@ import type {
     StaticPresetOperationHandler,
 } from './contracts'
 import { type DemoSighting, recordDemoSighting } from './directory-twin'
-import { type DemoToken, listDemoTokens, mintDemoToken, revokeDemoToken } from './token-twin'
+import { type DemoToken, listDemoTokens, mintDemoToken, revokeDemoToken, revokeDemoTokensInTeam } from './token-twin'
 import {
     approveErasure,
     buildDemoArchive,
@@ -1873,6 +1873,19 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             removed: { ...prev.removed, [memberId]: [...(prev.removed[memberId] ?? []), activeOrgSlug] },
         }))
         logAudit('membership.removed', 'Membership', memberId, { role })
+        // As the server's `removeMemberDELETE` does: the person's live tokens in the team end, one audit row each under
+        // the manager who removed them.
+        const ended = revokeDemoTokensInTeam(
+            tokensRef.current,
+            memberId,
+            activeOrgSlug,
+            'member-removed',
+            Date.now() + clockOffsetMs,
+        )
+        commitTokens(ended.rows)
+        for (const token of ended.revoked) {
+            logAudit('personal-token.revoked', 'PersonalToken', token.id, { owner: memberId, reason: 'member-removed' })
+        }
     }
 
     /** Twin of DELETE /api/org/invites/[id]. */
