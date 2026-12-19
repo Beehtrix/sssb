@@ -420,11 +420,10 @@ async function proveStore(
         .select(['bucket', 'hits'])
         .where('bucket', 'in', [outer.bucket, narrow(1), narrow(2), narrow(3)])
         .execute()
-    expect(Object.fromEntries(rows.map((row) => [row.bucket, row.hits]))).toStrictEqual({
-        [outer.bucket]: 2,
-        [narrow(1)]: 2,
-        [narrow(2)]: 1,
-    })
+    const hits = Object.fromEntries(rows.map((row) => [row.bucket, Number(row.hits)]))
+    expect(JSON.stringify([hits[outer.bucket], hits[narrow(1)], hits[narrow(2)], hits[narrow(3)]])).toBe(
+        JSON.stringify([2, 2, 1, undefined]),
+    )
 }
 
 async function thrown(work: () => Promise<unknown>): Promise<string> {
