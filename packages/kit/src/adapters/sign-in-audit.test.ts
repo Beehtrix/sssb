@@ -195,9 +195,19 @@ describe('the sign-in recorder', () => {
         expect(await rows()).toHaveLength(1)
     })
 
-    it('does not remember a write the database found past its deadline, so the next request tries again', async () => {
+    it('retries a write that came back late after a freeze, and does not remember it', async () => {
+        let clock = 0
         let wall = Date.now() - 10 * 60_000
-        const recorder = signInAudit(counted(), { fixed: false, wallClock: () => wall })
+        const frozen: DbPort = {
+            ...counted(),
+            // The process is frozen for longer than the write budget while the database sees the deadline pass.
+            withTenant: async (tenant, fn) => {
+                writes += 1
+                clock += 5_000
+                return fakeDb.withTenant(tenant, fn)
+            },
+        }
+        const recorder = signInAudit(frozen, { fixed: false, wallClock: () => wall, now: () => clock })
         await recorder.seen(inTeam(CY, ids.depot))
         expect(writes).toBe(1)
         expect(await rows()).toEqual([])
@@ -207,6 +217,29 @@ describe('the sign-in recorder', () => {
         expect(await rows()).toHaveLength(1)
         await recorder.seen(inTeam(CY, ids.depot))
         expect(writes).toBe(2)
+    })
+
+    it("pauses writes, logging once, when the database's clock differs from the server's", async () => {
+        let clock = 0
+        const logged: string[] = []
+        const recorder = signInAudit(counted(), {
+            fixed: false,
+            wallClock: () => Date.now() - 10 * 60_000,
+            now: () => clock,
+            log: (line) => logged.push(line),
+        })
+        await recorder.seen(inTeam(CY, ids.depot))
+        await recorder.seen(inTeam(CY, ids.depot))
+        expect(writes).toBe(1)
+        expect(logged).toEqual([
+            "SSSB sign-ins: the database's clock differs from the server's by more than the write window; sign-ins are not recorded",
+        ])
+        clock += FAILED_PROCESS_MS
+        await recorder.seen(inTeam(CY, ids.depot))
+        expect(writes).toBe(2)
+        // Logged once, however often it is tried again.
+        expect(logged).toHaveLength(1)
+        expect(await rows()).toEqual([])
     })
 
     it('remembers a sign-in the database declined for an erasure of the person', async () => {

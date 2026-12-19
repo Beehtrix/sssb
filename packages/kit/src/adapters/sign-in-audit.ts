@@ -23,6 +23,8 @@ import { describeFailure, type SeenSession, unavailable } from './people-directo
  *   there, or declined for an erasure of the person), never one the database found past its deadline nor, under the
  *   provider's organizations, a session with no standing in a bound team, at most {@link REMEMBERED} of them before it forgets them all, so a session costs one write per team per
  *   process, and no database call after it.
+ * - **Clock skew.** A write the database finds late within the write budget was not held up, so the clocks differ by
+ *   more than the write window: it is logged once and nothing is tried in the process for {@link FAILED_PROCESS_MS}.
  * - **Never the request's cost.** A write holds the request at most {@link WRITE_BUDGET_MS}, then lets it go on; the
  *   write may still land within two minutes of the request, by the database's clock. One that fails or runs over is
  *   logged by its SQLSTATE alone, not remembered, so the session's next request tries again; after one the database
@@ -83,6 +85,8 @@ export function signInAudit(db: DbPort, options: SignInAuditOptions): SignInAudi
     /** The write of a key already on its way, shared by every request that brings the same session. */
     const inFlight = new Map<string, Promise<void>>()
     let pausedUntil = 0
+    /** Whether the clock skew has been logged by this recorder: once per process, as a deployment has one. */
+    let loggedSkew = false
     let seenEpoch = epoch()
 
     const forget = () => {
@@ -106,6 +110,7 @@ export function signInAudit(db: DbPort, options: SignInAuditOptions): SignInAudi
     }
 
     const write = async (session: SeenSession, key: string, hash: string, startedIn: number): Promise<void> => {
+        const began = now()
         const deadline = new Date(wallClock() + WRITE_DEADLINE_MS)
         const team = await teamOf(session)
         if (team === null) {
@@ -130,7 +135,22 @@ export function signInAudit(db: DbPort, options: SignInAuditOptions): SignInAudi
         )
         // Written, already there, or declined for an erasure of the person under way: settled for this process. One
         // the database found past its deadline is not, so the session's next request tries again.
-        if (outcome !== 'late' && epoch() === startedIn) remember(key)
+        if (outcome === 'late') {
+            // A write held up past its window (the process frozen mid-write) is tried again by the next request. One
+            // that came back late within the write budget was not held up: the database's clock differs from the
+            // server's by more than the window, which every later attempt meets too, so stop trying for a while.
+            if (now() - began < WRITE_BUDGET_MS && epoch() === startedIn) {
+                pausedUntil = now() + FAILED_PROCESS_MS
+                if (!loggedSkew) {
+                    loggedSkew = true
+                    log(
+                        "SSSB sign-ins: the database's clock differs from the server's by more than the write window; sign-ins are not recorded",
+                    )
+                }
+            }
+            return
+        }
+        if (epoch() === startedIn) remember(key)
     }
 
     const remember = (key: string) => {
