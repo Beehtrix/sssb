@@ -669,6 +669,91 @@ describe('sssb package-server and the links in public/ and .next/static', () => 
         expect(published).toContain(path.join('static', 'assets', 'logo.txt'))
     })
 
+    it('refuses a link to the repository, the build output or a credential file, and publishes what only looks like one', () => {
+        const app = appWithBuild(HEALTHY_SERVER)
+        const targets: Record<string, string> = {
+            '.git/config': 'a',
+            '.git/modules/x/HEAD': 'a',
+            '.next/server/app.js': 'a',
+            '.next/cache/fetch/entry': 'a',
+            '.npmrc': 'a',
+            '.netrc': 'a',
+            'deploy/id_rsa': 'a',
+            'deploy/server.pem': 'a',
+            'deploy/tls.KEY': 'a',
+            'deploy/store.p12': 'a',
+            'deploy/Secrets.JSON': 'a',
+            'infra/terraform.tfstate': 'a',
+            'infra/prod.tfvars': 'a',
+            '.aws/credentials': 'a',
+            '.ssh/known_hosts': 'a',
+            'vendor/lib/.git/config': 'a',
+            '.gnupg/pubring': 'a',
+            '.kube/config': 'a',
+            '.docker/config.json': 'a',
+            '.terraform/providers/x': 'a',
+            'cloud/credentials': 'a',
+            'cloud/Credentials.json': 'a',
+        }
+        for (const [file, text] of Object.entries(targets)) write(path.join(app, file), text)
+        const publicLink = (name: string) => path.join(app, 'public', name)
+        // [where the link is, what it stands for, what the refusal calls it]
+        const refusals: [string, string, string][] = [
+            ...Object.keys(targets).map((file): [string, string, string] => [
+                publicLink('l'),
+                file,
+                'public/l stands for',
+            ]),
+            [publicLink('l'), '.git', 'public/l stands for'],
+            [publicLink('l'), '.next', 'public/l stands for'],
+            [publicLink('l'), '.next/standalone', 'public/l stands for'],
+            [publicLink('l'), '.next/server', 'public/l stands for'],
+            [publicLink('l'), 'deploy', 'public/l/Secrets.JSON stands for'],
+            [publicLink('l'), '.ssh', 'public/l stands for'],
+            [publicLink('l'), '.', 'public/l/.aws stands for'],
+            [path.join(app, '.next', 'static', 'chunks', 'l'), '.git/config', '.next/static/chunks/l stands for'],
+        ]
+        for (const [at, target, expected] of refusals) {
+            link(at, path.join(app, target))
+            const result = sssb(app, 'package-server')
+            expect(result.status, target).toBe(1)
+            expect(result.stderr, target).toContain(expected)
+            rmSync(at)
+        }
+
+        // What a rule by name or by directory must leave alone.
+        write(path.join(app, '.github/workflows/ci.yml'), 'ok')
+        write(path.join(app, '.gitignore'), 'ok')
+        write(path.join(app, 'node_modules/pkg/logo.svg'), 'ok')
+        write(path.join(app, 'shared/monkey.txt'), 'ok')
+        write(path.join(app, 'shared/key-notes.txt'), 'ok')
+        link(publicLink('ci.yml'), path.join(app, '.github/workflows/ci.yml'))
+        link(publicLink('ignore.txt'), path.join(app, '.gitignore'))
+        link(publicLink('logo.svg'), path.join(app, 'node_modules/pkg/logo.svg'))
+        link(publicLink('monkey.txt'), path.join(app, 'shared/monkey.txt'))
+        link(publicLink('notes.txt'), path.join(app, 'shared/key-notes.txt'))
+        link(publicLink('main.js'), path.join(app, '.next/static/chunks/main.js'))
+        // A file put in public/ itself is the adopter's own act, whatever its name.
+        write(publicLink('site.pem'), 'public certificate')
+        write(publicLink('.npmrc'), 'registry')
+        const packaged = sssb(app, 'package-server')
+        expect(packaged.stderr).toBe('')
+        expect(packaged.status).toBe(0)
+        const out = path.join(app, '.next', 'sssb-server', 'static')
+        for (const name of [
+            'ci.yml',
+            'ignore.txt',
+            'logo.svg',
+            'monkey.txt',
+            'notes.txt',
+            'main.js',
+            'site.pem',
+            '.npmrc',
+        ]) {
+            expect(existsSync(path.join(out, name)), name).toBe(true)
+        }
+    })
+
     it('refuses a link to nothing and a link that loops, and keeps the last good output when it refuses', () => {
         const app = appWithBuild(HEALTHY_SERVER)
         expect(sssb(app, 'package-server').status).toBe(0)

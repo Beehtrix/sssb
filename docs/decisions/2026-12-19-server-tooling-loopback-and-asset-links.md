@@ -46,3 +46,24 @@ Two findings of the whole-branch review of the int-p2-wave2 branch, fixed togeth
   first name and the final file's are tested), a hard link, a directory named `.env` (a Python virtual environment, say), and a secret under another name, `.env-production` and `.env~` included. A link from
   `public/` to another secret-bearing part of the app (`.git`, `.next/standalone`, a key file) is published too, since
   the boundary is the app's directory; safeinsights/sssb#1031 files the follow-up.
+- **A link into the repository, the build output or a credential file is refused too** (safeinsights/sssb#1031,
+  `fix/package-server-secret-links`). The boundary stays the app's directory (above), so a denylist covers what in the
+  app must not be served. **Judged on what a link finally stands for** (the native real path, so a chain is followed),
+  and on everything reached through a linked directory, never on what was put in `public/` itself: a file placed there
+  is the adopter's own act, and a public certificate named `site.pem` is theirs to publish; a link is where the
+  adopter's eye is not. Two rules, both on the target:
+    - **By path, relative to the app:** anything under `.next` except `.next/static` (the standalone tree, the server's
+      chunks with server-side values in them, the cache), and any directory named `.git`, `.ssh`, `.aws`, `.gnupg`,
+      `.kube`, `.docker` or `.terraform` at any depth (a submodule's `.git` too).
+    - **By name, of the file it stands for, in any letter case:** `.npmrc`, `.yarnrc`, `.yarnrc.yml`, `.netrc`,
+      `.pypirc`, `.git-credentials`, `.pgpass`, `.htpasswd`, `.dockercfg`; `id_rsa`, `id_dsa`, `id_ecdsa`,
+      `id_ed25519`; `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `*.ppk`; `credentials` and
+      `credentials.json`; `secret.*` and `secrets.*` (`json`, `yml`, `yaml`, `toml`, `txt`); `*.tfstate`, `*.tfvars` and
+      their `.backup`. A public certificate that is a link is copied into `public/` under its own name instead; the
+      message says so.
+      Refused, as the rest are, whole and before `out` is emptied. **Accepted gaps, as before and now explicit:** a link
+      to `node_modules` is allowed (a package's assets are a legitimate thing to publish, and the issue's `node_modules`
+      was left out for it); a link to source directories is allowed (source is not a credential); a credential under
+      any other name (`service-account.json`, `token.txt`), a hard link, and a file inside `public/` or a directory of its
+      own put there are not seen; the list is the likely names, not all of them. **Not a defence against** a file swapped
+      for a link while the command runs.

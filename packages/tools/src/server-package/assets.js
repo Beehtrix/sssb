@@ -3,9 +3,10 @@
 // check on each: a link is followed only when what it stands for is inside the app's directory, and is then copied
 // as the file or directory it stands for, never as a link (the bundle holds no links, and S3 has none to hold:
 // ../commands/package-server.js, safeinsights/sssb#1017). A dotenv file (`.env`, `.env.*`, the rule of
-// ./materialize.js), or a link to one, is refused too (safeinsights/sssb#1024). A link that stands for something
-// outside the app, or for nothing, or that loops back into a directory being read, is refused whole: skipping it would ship an artifact
-// that differs from the tree the adopter saw, and the file it names would be the one that mattered.
+// ./materialize.js), or a link to one, is refused too (safeinsights/sssb#1024), and so is a link to the repository, the
+// build output or a file named like a credential (safeinsights/sssb#1031). A link that stands for something outside
+// the app, or for nothing, or that loops back into a directory being read, is refused whole: skipping it would ship an
+// artifact that differs from the tree the adopter saw, and the file it names would be the one that mattered.
 import { copyFileSync, lstatSync, mkdirSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { DOTENV } from './materialize.js'
@@ -28,6 +29,36 @@ function inside(real, root) {
     return real === root || real.startsWith(root.endsWith(path.sep) ? root : root + path.sep)
 }
 
+/** Directories whose name, anywhere in the app, marks what is inside as one that holds credentials or history. */
+const SECRET_DIRECTORIES = new Set(['.git', '.ssh', '.aws', '.gnupg', '.kube', '.docker', '.terraform'])
+
+/**
+ * Names of the files that hold a credential, matched in any letter case against the name of what a link finally stands
+ * for: package-manager and network credentials, private keys and key stores, cloud credentials, and Terraform state.
+ */
+const SECRET_FILES = [
+    /^\.(?:npmrc|yarnrc|yarnrc\.yml|netrc|pypirc|git-credentials|pgpass|htpasswd|dockercfg)$/i,
+    /^id_(?:rsa|dsa|ecdsa|ed25519)$/i,
+    /\.(?:pem|key|p12|pfx|jks|keystore|ppk)$/i,
+    /^credentials(?:\.json)?$/i,
+    /^secrets?\.(?:json|ya?ml|toml|txt)$/i,
+    /\.(?:tfstate|tfvars)(?:\.backup)?$/i,
+]
+
+/**
+ * Why `real` (a native real path inside `appRoot`, reached through a link) must not be published, or null.
+ * @param {string} real
+ * @param {string} appRoot
+ * @returns {string | null}
+ */
+function secretPart(real, appRoot) {
+    const segments = path.relative(appRoot, real).split(path.sep).filter(Boolean)
+    if (segments[0] === '.next' && segments[1] !== 'static') return 'the build output outside `.next/static`'
+    const directory = segments.find((segment) => SECRET_DIRECTORIES.has(segment))
+    if (directory !== undefined) return `a \`${directory}\` directory`
+    return null
+}
+
 /**
  * Every file and directory under `dir`, in a stable order (a directory before what it holds), with each link replaced
  * by what it stands for. Throws an `AssetLinkError` for a link that stands for anything outside `appRoot`.
@@ -41,8 +72,14 @@ function inside(real, root) {
 export function resolveAssets(dir, name, appRoot, forbidden) {
     /** @type {Asset[]} */
     const found = []
-    /** @param {string} at @param {string} rel @param {string} label @param {string[]} above real paths of the directories being read */
-    const visit = (at, rel, label, above) => {
+    /**
+     * @param {string} at
+     * @param {string} rel
+     * @param {string} label
+     * @param {string[]} above real paths of the directories being read
+     * @param {boolean} linked a link, this entry's or one of its directories', led here
+     */
+    const visit = (at, rel, label, above, linked) => {
         const isLink = lstatSync(at).isSymbolicLink()
         let real = at
         if (isLink || above.length === 0) {
@@ -65,6 +102,15 @@ export function resolveAssets(dir, name, appRoot, forbidden) {
                     'remove it.',
             )
         }
+        // Where a link leads is where its reader cannot see, so what it reaches is held to a list of what must not be
+        // published. A file or directory placed in the tree itself is the adopter's own act, and is not.
+        const reason = isLink || linked ? secretPart(real, appRoot) : null
+        if (reason !== null) {
+            throw new AssetLinkError(
+                `${label} stands for ${real}, ${reason}: it would be published to the assets bucket and bundled in ` +
+                    'the server, where anyone can read it. Remove the link.',
+            )
+        }
         const stat = statSync(real)
         if (stat.isDirectory()) {
             const canonical = real
@@ -73,7 +119,13 @@ export function resolveAssets(dir, name, appRoot, forbidden) {
             }
             found.push({ rel, real, directory: true })
             for (const entry of readdirSync(real).sort()) {
-                visit(path.join(real, entry), path.join(rel, entry), `${label}/${entry}`, [...above, canonical])
+                visit(
+                    path.join(real, entry),
+                    path.join(rel, entry),
+                    `${label}/${entry}`,
+                    [...above, canonical],
+                    isLink || linked,
+                )
             }
         } else if (stat.isFile()) {
             // The server tree's name rule (./materialize.js, which leaves such a file out), applied to the entry's own
@@ -89,12 +141,19 @@ export function resolveAssets(dir, name, appRoot, forbidden) {
                         'read it. Remove it, or rename the file if it holds no environment.',
                 )
             }
+            if ((isLink || linked) && SECRET_FILES.some((pattern) => pattern.test(path.basename(real)))) {
+                throw new AssetLinkError(
+                    `${label} stands for ${real}, a file named like a credential: it would be published to the assets ` +
+                        'bucket and bundled in the server, where anyone can read it. Remove the link, or copy the ' +
+                        'file into `public/` under its own name if it is meant to be public.',
+                )
+            }
             found.push({ rel, real, directory: false })
         } else {
             throw new AssetLinkError(`${label} is neither a file nor a directory: remove it.`)
         }
     }
-    visit(dir, '', name, [])
+    visit(dir, '', name, [], false)
     return found
 }
 
