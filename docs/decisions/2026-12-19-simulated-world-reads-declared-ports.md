@@ -15,7 +15,7 @@ tab (2026-12-18) recorded that the kit's server host could not read `params.port
 
 - **The identity seam exports `ports`, from `config/ports.ts`, which `config/params.ts` also holds.** The theme tokens'
   precedent exactly: `config/theme.ts` is `params.ui.theme` and the identity seam's `themeTokens`. The identity seam
-  is the one seam module every host already resolves (the server, the static demo's Vite build, Vitest), and the kit's
+  is a seam module every host already resolves (the server, the static demo's Vite build, Vitest), and the kit's
   fakes import it statically, so the registry can read it while it loads, with no cycle. `@sssb/kit/core/app-ports`
   parses it (`declaredPorts()`): an unknown port or choice throws naming it; no export means every port in use, as
   before.
@@ -47,8 +47,15 @@ red: the registry made to ignore the declaration, and the starter's seam export 
   (the server answers 501 `export-unavailable`), no erasure is logged or replayed, and the restore guard does not run.
   The static demo's personal-data twin takes `hasStorage` from the same declaration: no copy is offered, and asking
   for one (the person's or an operator's) is refused as `unavailable`, where the server's service refuses it.
-- **Email, LLM and jobs `none`:** absent, so a call throws as it will deployed. The preset replay in the conformance
-  suite takes the registry's email choice too.
+- **Email, LLM and jobs `none`:** absent, so a call throws as it will deployed. The simulated job runner hands a
+  handler the declared storage, email and model, as a deployment's in-process runner is handed the registry's, and
+  sends a job's end notice through the declared email (`adapters/fake/declared.ts`); with jobs `none` the Simulator's
+  run-pending runs nothing. The preset replay in the conformance suite takes the declared email too.
+- **The seeder keeps the fakes.** A seed is the simulated world's own fixture, which no deployment runs: a seed that
+  stores a file or sends mail under a `none` port would otherwise stop the world from booting at all. What it stores
+  is out of the app's reach, since the registry hands out the absent port.
+- **Not yet followed:** the static demo's mail and jobs twins, inbound mail in the Simulator and the demo, and the
+  `personal-data` check's in-memory store (safeinsights/sssb#1070).
 - **Inbound email:** no port to leave out. Its switch decides only whether a deployment's webhook verifies, and the
   Simulator hands a composed message to intake directly; unchanged.
 

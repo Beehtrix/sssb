@@ -1414,9 +1414,10 @@ the parameters: `llm` (`anthropic` or `none`), `email` (`mailgun` or `none`),
 first value, which is what real mode required before the switches existed.
 
 - **`none` makes the port absent, deployed and simulated.** Its settings are not required, its SDK is never loaded,
-  its cutover rows do not apply, and a call through it throws an error that names the switch. `pnpm dev`, the e2e
-  builds and the static demo leave it out too, so they offer nothing the deployment will not (the conformance suite's
-  `simulated-ports` check holds the two declarations equal and the simulated registry to them). Never fill an unused port's settings with
+  its cutover rows do not apply, and a call through it throws an error that names the switch. `pnpm dev` and the e2e
+  builds leave it out too, so a call through it fails there as it will deployed, and the static demo offers no copy of a
+  person's data under storage `none` (the conformance suite's `simulated-ports` check holds the two declarations equal
+  and the simulated registry to them). Never fill an unused port's settings with
   placeholder values instead: the placeholder reaches the vendor and fails there, far from the cause. `email: 'none'`
   turns off SSSB's own mail too: an invitation or a notification is still created, and its email, sent after the
   response, fails there (recorded as a `deferred_work_failed` analytics event and a `SSSB deferred work … failed` log line) instead of sending.

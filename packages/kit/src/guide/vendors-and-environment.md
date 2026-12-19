@@ -74,7 +74,8 @@ Read this before adding a vendor SDK, reading configuration or the environment, 
   reads the first, the simulated world (`pnpm dev`, the e2e builds, the static demo) the second, and the conformance
   suite's `simulated-ports` check holds them equal. A port the app does not use is `none`, never configured with
   placeholder values, and is absent in the simulated world too: with storage `none` no copy of a person's data is
-  offered and no erasure is logged, and mail, a model call or a job through a `none` port throws, as it will deployed.
+  offered (the static demo included) and no erasure is logged, and in `pnpm dev` and the e2e builds mail, a model call
+  or a job through a `none` port throws, as it will deployed.
 - `pnpm dev` stays hermetic: no docker, no credentials, no network. Never add `next/font/google`, telemetry, or
   anything that phones home.
 - Anything that needs real credentials, accounts or money is a row in the workspace's cutover checklist, never a

@@ -2,8 +2,9 @@
  * Which of SSSB's optional ports this app uses, `params.ports` (./params.ts); infra/ (SssbApp) sets LLM_PROVIDER,
  * EMAIL_PROVIDER, INBOUND_EMAIL_PROVIDER, JOBS_RUNNER and STORAGE_PROVIDER from it. `none` leaves the port absent:
  * real mode requires none of its settings (and its cutover row does not apply), and a call through it fails naming the
- * switch. Never fill an unused port's settings with placeholder values instead. The simulated world (`pnpm dev`, the
- * e2e builds, the static demo) leaves a `none` port out too, so it offers nothing the deployment will not.
+ * switch. Never fill an unused port's settings with placeholder values instead. The simulated world leaves a `none`
+ * port out too: `pnpm dev` and the e2e builds serve none of its calls, and the static demo offers no copy of a person's
+ * data under storage `none`.
  *
  * In a file of its own because the identity seam (`src/app-config/identity.ts`) hands it to SSSB as `ports`, and the
  * static demo's browser bundle reads it there: importing `params` would put every parameter in it.

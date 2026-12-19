@@ -55,8 +55,9 @@ export const SEAM_PORTS_WHERE = "the identity seam's `ports` (src/app-config/ide
 /**
  * The optional ports the app declares, as the identity seam's optional `ports` export says (`params.ports`, which an app
  * keeps in `config/ports.ts` so the browser bundle can import it without the rest of its parameters; the conformance
- * suite's `simulated-ports` check holds the two equal). Read by the simulated world, the server's and the static demo's
- * alike, so it offers what the deployment will: a deployment reads its switches from its environment instead
+ * suite's `simulated-ports` check holds the two equal). Read by the server's simulated world, which leaves out a port
+ * the app declares `none` as the deployment does (`../adapters/simulated-ports.ts`), and by the static demo, which so
+ * far follows only storage (safeinsights/sssb#1070); a deployment reads its switches from its environment instead
  * (`../adapters/real/optional-ports.ts`). With no export, every port is in use, as before the export existed.
  *
  * Looked up rather than imported by name, and asked with `in` first, as the locales are (./locale.ts): a test's mock

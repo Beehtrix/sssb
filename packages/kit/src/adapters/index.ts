@@ -116,7 +116,7 @@ const real =
 
 // The optional ports: a deployment's, as its switches choose them (./real/optional-ports.ts), and a simulated world's, as
 // the app declares them (`params.ports`, through the identity seam's `ports`: ./simulated-ports.ts). A port that is
-// `none` is absent in both, so the simulated world offers nothing the deployment will not.
+// `none` is absent in both, so the simulated registry serves no port the deployment leaves out.
 const optional: SimulatedPorts = real
     ? {
           storage: real.storage,

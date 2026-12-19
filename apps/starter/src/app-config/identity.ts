@@ -14,7 +14,7 @@ export { APP_SLUG } from '../../config/app'
 export { theme as themeTokens } from '../../config/theme'
 /**
  * Which of SSSB's optional ports the app uses (`params.ports`), which SSSB's simulated world reads here, so it leaves out
- * a port the deployment declares `none`: the server's and the static demo's alike.
+ * a port the deployment declares `none` (the static demo, for now, only storage).
  */
 export { ports } from '../../config/ports'
 /**

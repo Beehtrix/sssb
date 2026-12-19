@@ -10,11 +10,12 @@
 
 **Action.** required
 
-**What changed.** `pnpm dev`, the e2e builds, a hosted demo and the static demo used to serve a working fake for
-storage, email, the model and jobs whatever `params.ports` said, so an app with storage `none` offered a copy of a
-person's data and kept an erasure log in dev that its deployment never would, and mail or a model call worked in dev
-and threw deployed. They now read the app's declaration from the identity seam's new optional `ports` export: a port
-declared `none` is absent there too, so `storageInUse` and `erasureLog` (`@sssb/kit/adapters/index`) are null for
+**What changed.** `pnpm dev`, the e2e builds and a hosted demo used to serve a working fake for storage, email, the
+model and jobs whatever `params.ports` said, and the static demo offered a copy of a person's data whatever it said, so
+an app with storage `none` offered that copy and kept an erasure log in dev that its deployment never would, and mail
+or a model call worked in dev and threw deployed. They now read the app's declaration from the identity seam's new
+optional `ports` export: a port declared `none` is absent in the server's simulated world (its registry and its job
+runner) too, so `storageInUse` and `erasureLog` (`@sssb/kit/adapters/index`) are null for
 storage `none`, "Download a copy" is not offered on the server's profile or in the static demo, asking for one answers
 501 `export-unavailable` (the demo refuses it the same way), the personal tokens' restore guard does not run, and a call
 through an absent port throws `AbsentPortError`, naming the declaration. A new conformance check, `simulated-ports`,
