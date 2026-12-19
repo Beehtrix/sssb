@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { COLLECTED_HEADERS, scrubEvent, scrubSpan } from './scrub'
+import { COLLECTED_HEADERS, scrubEvent, scrubSession, scrubSpan } from './scrub'
 
 // Every credential header an app's request can carry: SSSB's own, an app verifier's (`x-fixture-credential`), and a
 // provider's webhook signature (`x-fixture-signature`).
@@ -22,7 +22,7 @@ describe('scrubEvent', () => {
                 query_string: 'returnTo=/x',
                 headers: { ...CREDENTIAL_HEADERS, accept: 'text/html', 'User-Agent': 'fixture-agent/1' },
             },
-            user: { id: 'fixture-lead', email: 'ada@example.test', ip_address: '10.0.0.1' },
+            user: { id: 'fixture-lead', email: 'ada@example.test', ip_address: '10.0.0.1', username: 'ada' },
         })
         expect(event.request?.cookies).toBeUndefined()
         expect(event.request?.query_string).toBeUndefined()
@@ -36,6 +36,32 @@ describe('scrubEvent', () => {
         expect(scrubEvent({ request: { url: 'https://app.test/api/dockets' } }).request?.url).toBe(
             'https://app.test/api/dockets',
         )
+    })
+
+    // Shapes as Sentry 11's browser and Node SDKs write them (seen on the wire, 2026-12-19): fetch and XHR breadcrumbs
+    // carry `url`, navigation ones `from` and `to`, Node's HTTP ones `url` beside `url.query` and `url.fragment`.
+    test("cuts every query and fragment off the breadcrumbs' URLs, and drops their query keys", () => {
+        const event = scrubEvent({
+            transaction: 'GET /en/accept-invite?__clerk_ticket=t',
+            breadcrumbs: [
+                { category: 'fetch', data: { method: 'GET', url: '/api/dockets?cursor=c&token=t', status_code: 200 } },
+                { category: 'xhr', data: { method: 'POST', url: 'api/dockets?code=c' } },
+                { category: 'navigation', data: { from: '/en/accept-invite?__clerk_ticket=t#f', to: '/en/x?state=s' } },
+                {
+                    category: 'http',
+                    data: { url: 'http://127.0.0.1/up', 'url.query': '?X-Amz-Signature=s', 'url.fragment': '#f' },
+                },
+                { category: 'app', message: 'kept as written', data: { note: 'a ? b', link: 'https://h.test/p?k=v' } },
+            ],
+        })
+        expect(event.transaction).toBe('GET /en/accept-invite')
+        expect(event.breadcrumbs).toStrictEqual([
+            { category: 'fetch', data: { method: 'GET', url: '/api/dockets', status_code: 200 } },
+            { category: 'xhr', data: { method: 'POST', url: 'api/dockets' } },
+            { category: 'navigation', data: { from: '/en/accept-invite', to: '/en/x' } },
+            { category: 'http', data: { url: 'http://127.0.0.1/up' } },
+            { category: 'app', message: 'kept as written', data: { note: 'a ? b', link: 'https://h.test/p' } },
+        ])
     })
 
     test('passes through events without request/user', () => {
@@ -65,11 +91,57 @@ describe('scrubSpan', () => {
         })
     })
 
-    test("removes the user's email and IP, as scrubEvent does", () => {
+    test("removes the user's email, IP and name, as scrubEvent does", () => {
         const span = scrubSpan({
-            attributes: { 'user.id': 'fixture-lead', 'user.email': 'a@example.test', 'user.ip_address': '10.0.0.1' },
+            attributes: {
+                'user.id': 'fixture-lead',
+                'user.email': 'a@example.test',
+                'user.ip_address': '10.0.0.1',
+                'user.name': 'ada',
+            },
         })
         expect(span.attributes).toStrictEqual({ 'user.id': 'fixture-lead' })
+    })
+
+    // `url.full` and `url.query` from Sentry's HTTP spans and the browser's pageload ones, Next.js's raw `http.target`,
+    // and a URL under a key no list names (the browser's `lcp.url`).
+    test('cuts every query and fragment off its URLs and its name, and drops the query keys', () => {
+        const span = scrubSpan({
+            name: 'GET /en/accept-invite?__clerk_ticket=t',
+            attributes: {
+                'url.full': 'https://app.test/en/accept-invite?__clerk_ticket=t#f',
+                'url.query': '__clerk_ticket=t',
+                'url.fragment': 'f',
+                'http.query': '__clerk_ticket=t',
+                'http.fragment': 'f',
+                'query.__clerk_ticket': 't',
+                'http.target': '/en/accept-invite?__clerk_ticket=t',
+                'http.url': 'http://127.0.0.1/up?code=c',
+                'lcp.url': 'https://bucket.test/k.png?X-Amz-Signature=s',
+                'url.path': '/en/accept-invite',
+                'http.route': '/en/accept-invite',
+                'sentry.op': 'http.server',
+                'db.system': 'postgresql',
+            },
+        })
+        expect(span).toStrictEqual({
+            name: 'GET /en/accept-invite',
+            attributes: {
+                'url.full': 'https://app.test/en/accept-invite',
+                'http.target': '/en/accept-invite',
+                'http.url': 'http://127.0.0.1/up',
+                'lcp.url': 'https://bucket.test/k.png',
+                'url.path': '/en/accept-invite',
+                'http.route': '/en/accept-invite',
+                'sentry.op': 'http.server',
+                'db.system': 'postgresql',
+            },
+        })
+    })
+
+    test('cuts a query only off a path in a name, never other text with ? or #', () => {
+        expect(scrubSpan({ name: 'GET https://h.test/p?k=v' }).name).toBe('GET https://h.test/p')
+        expect(scrubSpan({ name: 'render C# sample?' }).name).toBe('render C# sample?')
     })
 
     test('scrubs a span whose attributes are frozen, without throwing', () => {
@@ -81,6 +153,17 @@ describe('scrubSpan', () => {
 
     test('passes through a span without attributes', () => {
         expect(scrubSpan({ name: 'plain' })).toEqual({ name: 'plain' })
+    })
+})
+
+describe('scrubSession', () => {
+    test("removes a session's distinct id and IP, and an aggregate's IP", () => {
+        const session = { sid: 's1', did: 'ada@example.test', ipAddress: '10.0.0.1', status: 'ok' }
+        scrubSession(session)
+        expect(session).toStrictEqual({ sid: 's1', status: 'ok' })
+        const aggregates = { attrs: { release: 'r1', ip_address: '{{auto}}' }, aggregates: [] }
+        scrubSession(aggregates)
+        expect(aggregates).toStrictEqual({ attrs: { release: 'r1' }, aggregates: [] })
     })
 })
 
