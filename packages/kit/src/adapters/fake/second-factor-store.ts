@@ -409,7 +409,7 @@ export async function confirmAuthenticator(
  */
 export async function forgetSecondFactor(personId: string): Promise<void> {
     await withEntry(personId, (_entry, existed) => ({ result: undefined, next: existed ? null : undefined }))
-    await forgetNotebook(personId)
+    await besideTheStore(forgetNotebook(personId))
 }
 
 /**
@@ -417,12 +417,12 @@ export async function forgetSecondFactor(personId: string): Promise<void> {
  * replay floor and every backup code go, since codes are worth nothing without a factor and must never work again
  * after a new setup.
  */
-export function removeAuthenticator(
+export async function removeAuthenticator(
     personId: string,
     proof: SecondFactorProof,
     now: number = Date.now(),
 ): Promise<StoreOutcome<void>> {
-    return withEntry(
+    const outcome = await withEntry(
         personId,
         (entry): { result: StoreOutcome<void>; next?: StoredSecondFactor | null | undefined } => {
             const checked = proofStep(entry, proof, now)
@@ -431,6 +431,9 @@ export function removeAuthenticator(
             return { result: { status: 'done', value: undefined }, next: null }
         },
     )
+    // The codes are worth nothing now: their page of the person's notebook goes with them.
+    if (outcome.status === 'done') await besideTheStore(forgetNotebook(personId))
+    return outcome
 }
 
 /** Replaces `personId`'s whole set of backup codes once `proof` is taken (`checkProof`'s rules); the new codes, once. */
@@ -515,13 +518,31 @@ function notebookFile(): string {
     return path.join(dataDir('auth'), 'backup-code-notebook.json')
 }
 
+/** The notebook, or an empty one when there is none or it cannot be read: it is a demo's convenience, never a record. */
 function readNotebook(): Record<string, string[]> {
     const file = notebookFile()
     if (!existsSync(file)) return {}
-    const stored: unknown = JSON.parse(readFileSync(file, 'utf8'))
+    let stored: unknown
+    try {
+        stored = JSON.parse(readFileSync(file, 'utf8'))
+    } catch {
+        return {}
+    }
     return typeof stored === 'object' && stored !== null && !Array.isArray(stored)
         ? (stored as Record<string, string[]>)
         : {}
+}
+
+/**
+ * Runs a notebook change after the store's own change has been written, and never fails that change: a notebook that
+ * cannot be written leaves the demo fill without a backup code to type, and says so in the server's log.
+ */
+async function besideTheStore(change: Promise<void>): Promise<void> {
+    try {
+        await change
+    } catch (error) {
+        console.warn('SSSB simulated second factor: the backup-code notebook could not be written', error)
+    }
 }
 
 /** Writes the notebook with `personId`'s page set to `codes`, or removed for `null`, in the store's one queue. */
@@ -552,7 +573,7 @@ async function notedBackupCodes(
     personId: string,
     outcome: StoreOutcome<{ backupCodes: string[] }>,
 ): Promise<StoreOutcome<{ backupCodes: string[] }>> {
-    if (outcome.status === 'done') await writeNotebookPage(personId, outcome.value.backupCodes)
+    if (outcome.status === 'done') await besideTheStore(writeNotebookPage(personId, outcome.value.backupCodes))
     return outcome
 }
 

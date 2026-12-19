@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
@@ -8,8 +8,8 @@ import { describe, expect, it } from 'vitest'
  * A real build holds none of the demo fill. Its control and its sources (./control.tsx, ./server-sources.ts) may be
  * reached by a value import only from the simulated hosts: SSSB's `SimulatorHost`, which an app's layout loads with
  * `import()` behind `isSimulated` (the Simulator's own rule), and the static demo (`demo-static/`), a simulated build.
- * This reads the kit's static import graph: every value import and re-export of a shipped module, never an `import()`
- * nor a type-only import, which the compiler drops. The published slot (./demo-fill.tsx), which SSSB's secret fields
+ * This reads the kit's import graph: every value import, re-export, `import()` and `require()` of a shipped module (a
+ * chunk split off is still in the build), never a type-only import, which the compiler drops. The published slot (./demo-fill.tsx), which SSSB's secret fields
  * and an app's render in every build, must not reach them, and nothing an `exports` entry names may either, but those
  * two hosts. An app cannot reach them by another path: they have no `exports` entry, and `sssb/no-path-into-kit` bars
  * a path into the package.
@@ -23,7 +23,11 @@ function sourceFiles(dir: string): string[] {
     return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
         const full = path.join(dir, entry.name)
         if (entry.isDirectory()) return sourceFiles(full)
-        if (!/\.tsx?$/.test(entry.name) || /\.(test|stories)\.tsx?$/.test(entry.name) || entry.name.endsWith('.d.ts'))
+        if (
+            !/\.(tsx?|[cm]?js)$/.test(entry.name) ||
+            /\.(test|stories)\.[a-z]+$/.test(entry.name) ||
+            entry.name.endsWith('.d.ts')
+        )
             return []
         return [path.relative(SRC, full).split(path.sep).join('/')]
     })
@@ -31,14 +35,28 @@ function sourceFiles(dir: string): string[] {
 
 const FILES = new Set(sourceFiles(SRC))
 
-/** The kit module a relative specifier names, or null for a package or an alias (outside the kit's own graph). */
-function resolveRelative(from: string, specifier: string): string | null {
+const EXPORTS = (
+    JSON.parse(readFileSync(path.join(SRC, '../package.json'), 'utf8')) as { exports: Record<string, string> }
+).exports
+
+/**
+ * The kit module a specifier names: a relative path, or the kit's own published name (`@sssb/kit/<subpath>`, through the
+ * `exports` map); null for any other package. A relative path that names no module of the kit throws, unless it names a
+ * file that is no module (a stylesheet, a catalog): a path the graph cannot follow is never read as no edge.
+ */
+function resolveSpecifier(from: string, specifier: string): string | null {
+    if (specifier.startsWith('@sssb/kit/')) {
+        const target = EXPORTS[`./${specifier.slice('@sssb/kit/'.length)}`]
+        return target?.startsWith('./src/') ? target.slice('./src/'.length) : null
+    }
     if (!specifier.startsWith('.')) return null
     const base = path.posix.normalize(path.posix.join(path.posix.dirname(from), specifier))
-    for (const candidate of [base, `${base}.ts`, `${base}.tsx`, `${base}/index.ts`, `${base}/index.tsx`]) {
+    const stem = base.replace(/\.(js|jsx|mjs)$/, '')
+    for (const candidate of [base, stem, `${stem}.ts`, `${stem}.tsx`, `${stem}/index.ts`, `${stem}/index.tsx`]) {
         if (FILES.has(candidate)) return candidate
     }
-    return null
+    if (/\.(json|css|svg|png|md)$/.test(base) && existsSync(path.join(SRC, base))) return null
+    throw new Error(`${from}: cannot follow '${specifier}' to a module of the kit`)
 }
 
 /** Whether an import declaration loads anything at run time: not `import type`, nor one whose every name is a type. */
@@ -52,19 +70,41 @@ function loadsValues(node: ts.ImportDeclaration): boolean {
     return bindings.elements.length === 0 || bindings.elements.some((element) => !element.isTypeOnly)
 }
 
-/** The kit modules `file` imports or re-exports values from, statically. */
-function staticImports(file: string, text: string = readFileSync(path.join(SRC, file), 'utf8')): string[] {
-    const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false, ts.ScriptKind.TSX)
+/**
+ * The kit modules `file` can load: every value import and re-export, and every `import()` and `require()` too, since a
+ * chunk a real build splits off is still in the build. Only a type-only import, which the compiler drops, is no edge.
+ */
+function loadedModules(file: string, text: string = readFileSync(path.join(SRC, file), 'utf8')): string[] {
+    const source = ts.createSourceFile(
+        file,
+        text,
+        ts.ScriptTarget.Latest,
+        true,
+        /\.[cm]?js$/.test(file) ? ts.ScriptKind.JS : ts.ScriptKind.TSX,
+    )
     const found: string[] = []
-    for (const statement of source.statements) {
-        let specifier: ts.Expression | undefined
-        if (ts.isImportDeclaration(statement) && loadsValues(statement)) specifier = statement.moduleSpecifier
-        if (ts.isExportDeclaration(statement) && !statement.isTypeOnly) specifier = statement.moduleSpecifier
-        if (specifier && ts.isStringLiteral(specifier)) {
-            const resolved = resolveRelative(file, specifier.text)
-            if (resolved) found.push(resolved)
-        }
+    const add = (specifier: ts.Node | undefined) => {
+        if (!specifier || !ts.isStringLiteralLike(specifier)) return
+        const resolved = resolveSpecifier(file, specifier.text)
+        if (resolved) found.push(resolved)
     }
+    const visit = (node: ts.Node): void => {
+        if (ts.isImportDeclaration(node) && loadsValues(node)) add(node.moduleSpecifier)
+        if (ts.isExportDeclaration(node) && !node.isTypeOnly) add(node.moduleSpecifier)
+        if (
+            ts.isImportEqualsDeclaration(node) &&
+            !node.isTypeOnly &&
+            ts.isExternalModuleReference(node.moduleReference)
+        )
+            add(node.moduleReference.expression)
+        if (ts.isCallExpression(node)) {
+            const callee = node.expression
+            if (callee.kind === ts.SyntaxKind.ImportKeyword) add(node.arguments[0])
+            if (ts.isIdentifier(callee) && callee.text === 'require') add(node.arguments[0])
+        }
+        ts.forEachChild(node, visit)
+    }
+    visit(source)
     return found
 }
 
@@ -84,16 +124,13 @@ function importersOf(targets: readonly string[], graph: Map<string, string[]>): 
     return reached
 }
 
-const GRAPH = new Map([...FILES].map((file) => [file, staticImports(file)]))
-const EXPORTED = Object.values(
-    (JSON.parse(readFileSync(path.join(SRC, '../package.json'), 'utf8')) as { exports: Record<string, string> })
-        .exports,
-)
+const GRAPH = new Map([...FILES].map((file) => [file, loadedModules(file)]))
+const EXPORTED = Object.values(EXPORTS)
     .filter((target) => target.startsWith('./src/'))
     .map((target) => target.slice('./src/'.length))
 
 describe('the demo fill in a real build', () => {
-    it('is reached by value imports only from the simulated hosts', () => {
+    it('is loaded only by the simulated hosts', () => {
         const importers = [...importersOf(IMPLEMENTATION, GRAPH)].filter((file) => !IMPLEMENTATION.includes(file))
         expect(importers.length).toBeGreaterThan(0)
         expect(importers.filter((file) => !SIMULATED_HOSTS(file))).toEqual([])
@@ -106,23 +143,35 @@ describe('the demo fill in a real build', () => {
         expect(EXPORTED.filter((file) => importers.has(file) && !SIMULATED_HOSTS(file))).toEqual([])
     })
 
-    it('reads a value import as a path into the graph, and an import() or a type-only import as none', () => {
+    it('reads a value import, a re-export, an import() and a require() as edges, and a type-only import as none', () => {
         const from = 'components/auth/second-factor-step.tsx'
-        expect(staticImports(from, "import { DemoFillProvider } from '../demo-fill/control'")).toEqual([
-            'components/demo-fill/control.tsx',
+        const control = ['components/demo-fill/control.tsx']
+        for (const text of [
+            "import { DemoFillProvider } from '../demo-fill/control'",
+            "export { DemoFillProvider } from '../demo-fill/control'",
+            "export * from '../demo-fill/control.js'",
+            "import '../demo-fill/control'",
+            "const loaded = lazy(() => import('../demo-fill/control'))",
+            "const loaded = require('../demo-fill/control')",
         ])
-        expect(staticImports(from, "export { DemoFillProvider } from '../demo-fill/control'")).toEqual([
-            'components/demo-fill/control.tsx',
-        ])
+            expect(loadedModules(from, text)).toEqual(control)
         expect(
-            staticImports(
+            loadedModules(
                 from,
                 [
                     "import type { DemoFillSources } from '../demo-fill/control'",
                     "import { type DemoFillSource } from '../demo-fill/control'",
-                    "const loaded = () => import('../demo-fill/control')",
+                    "export type { DemoFillSources } from '../demo-fill/control'",
                 ].join('\n'),
             ),
         ).toEqual([])
+    })
+
+    it("follows the kit's own published names, and refuses a path it cannot follow", () => {
+        const from = 'components/auth/second-factor-step.tsx'
+        expect(loadedModules(from, "import { DemoFill } from '@sssb/kit/components/demo-fill'")).toEqual([
+            'components/demo-fill/demo-fill.tsx',
+        ])
+        expect(() => loadedModules(from, "import { x } from '../demo-fill/nowhere'")).toThrow(/cannot follow/)
     })
 })

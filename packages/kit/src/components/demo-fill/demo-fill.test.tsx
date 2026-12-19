@@ -109,6 +109,28 @@ describe('the control', () => {
         expect(asked).toEqual([{ kind: 'backup-code', person: 'ana' }])
     })
 
+    it('asks once for two presses that come before the answer', async () => {
+        let answer: (value: string) => void = () => undefined
+        const source = vi.fn(
+            () =>
+                new Promise<string>((resolve) => {
+                    answer = resolve
+                }),
+        )
+        const onFill = vi.fn()
+        const container = await render(<DemoFill secret={{ kind: 'authenticator-code' }} onFill={onFill} />, {
+            'authenticator-code': source,
+        })
+        const button = fillButton(container, 'authenticator-code')!
+        await act(async () => {
+            button.click()
+            button.click()
+        })
+        await act(async () => answer('123456'))
+        expect(source).toHaveBeenCalledTimes(1)
+        expect(onFill.mock.calls).toEqual([['123456']])
+    })
+
     it('says there is nothing to fill in when the source has none, or cannot answer', async () => {
         const onFill = vi.fn()
         const container = await render(<DemoFill secret={{ kind: 'authenticator-code' }} onFill={onFill} />, {

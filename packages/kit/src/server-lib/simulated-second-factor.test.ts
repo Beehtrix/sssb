@@ -401,6 +401,22 @@ describe("the demo fill's codes (the world control)", () => {
         expect((await call('second-factor/code?kind=setup&person=person:fixture-lead')).status).toBe(400)
     })
 
+    test("a session that lacks only a required second factor is the session's own person, who sets one up", async () => {
+        await signInAs('fixture-lead')
+        const started = (await (await call('second-factor/start', {})).json()) as { value: { secret: string } }
+        // Signed in but for the factor the deployment requires: `getCurrentUser` answers no one, the pending check them.
+        cookieStore.clear()
+        const { auth } = await import('../adapters/index')
+        const pending = auth as { pendingSecondFactor?: () => Promise<{ id: string; email: string } | null> }
+        pending.pendingSecondFactor = async () => ({ id: 'fixture-lead', email: await emailOf('fixture-lead') })
+        try {
+            expect(await codeOf('kind=setup')).toBe(totpCode(started.value.secret, Date.now()))
+        } finally {
+            delete pending.pendingSecondFactor
+        }
+        expect(await codeOf('kind=setup')).toBeNull()
+    })
+
     test('a backup code the person wrote down, unspent and of the current set; the store keeps only hashes', async () => {
         await signInAs('fixture-lead')
         const { backupCodes } = await enrolThroughRoutes()
@@ -431,6 +447,15 @@ describe("the demo fill's codes (the world control)", () => {
         for (const code of fresh) expect(stored).not.toContain(code)
     })
 
+    test('a notebook that cannot be read fails no change of the factor, and is written afresh', async () => {
+        const { writeFileSync } = await import('node:fs')
+        const { dataDir } = await import('../adapters/fake/data-dir')
+        writeFileSync(path.join(dataDir('auth'), 'backup-code-notebook.json'), '{ not json')
+        await signInAs('fixture-lead')
+        const { backupCodes } = await enrolThroughRoutes()
+        expect(backupCodes.map(formatBackupCode)).toContain(await codeOf('kind=backup'))
+    })
+
     test("a sign-in's code step names the person, who has no session yet", async () => {
         await signInAs('fixture-lead')
         const { backupCodes } = await enrolThroughRoutes()
@@ -448,6 +473,12 @@ describe("the demo fill's codes (the world control)", () => {
         const removed = await call('second-factor/remove', { proof: { code: backupCodes[0]!, kind: 'backup' } })
         expect(removed.status).toBe(200)
         expect(await codeOf('kind=backup')).toBeNull()
+        // The codes are worth nothing now, and their page of the notebook went with them.
+        const notebook = path.join(
+            (await import('../adapters/fake/data-dir')).dataDir('auth'),
+            'backup-code-notebook.json',
+        )
+        expect(JSON.parse((await import('node:fs')).readFileSync(notebook, 'utf8'))).toEqual({})
 
         await enrolThroughRoutes()
         const { forgetSecondFactor } = await import('../adapters/fake/second-factor-store')

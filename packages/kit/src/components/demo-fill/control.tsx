@@ -42,6 +42,8 @@ function DemoFillControl({ secret, onFill }: DemoFillProps) {
     const source = useContext(SourcesContext)[secret.kind]
     const [busy, setBusy] = useState(false)
     const [nothing, setNothing] = useState(false)
+    // A press while one is answered is dropped: read from a ref, since two presses can come before a render.
+    const asking = useRef(false)
     const live = useRef(true)
     useEffect(() => {
         live.current = true
@@ -52,7 +54,8 @@ function DemoFillControl({ secret, onFill }: DemoFillProps) {
     if (!source) return null
 
     async function fill(from: DemoFillSource) {
-        if (busy) return
+        if (asking.current) return
+        asking.current = true
         setBusy(true)
         setNothing(false)
         let value: string | null = null
@@ -61,6 +64,7 @@ function DemoFillControl({ secret, onFill }: DemoFillProps) {
         } catch {
             // Shown as nothing to fill: the world could not answer.
         }
+        asking.current = false
         if (!live.current) return
         setBusy(false)
         if (value === null || value === '') setNothing(true)
