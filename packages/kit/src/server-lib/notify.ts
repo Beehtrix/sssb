@@ -242,7 +242,8 @@ async function notify(deps: NotifyDeps, input: NotifyInput): Promise<Fanned> {
         written.push('email')
     }
 
-    // sms — the fake channel (a recipe adds Twilio). Deferred + isolated like email.
+    // sms — the app's own channel (./sms.ts: the server-only seam's `smsChannel`; the catch-store in simulated mode).
+    // Deferred + isolated like email.
     if (channels.includes('sms')) {
         const to = input.recipientName ?? input.recipientEmail ?? input.recipientUserId
         await deferAfterResponse(`notify-sms:${input.kind}`, async () => {

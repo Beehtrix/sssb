@@ -12,6 +12,9 @@
  *   personal-data hooks and job handlers as `context.app`: `export const appContext = { crm }`, with `crm` imported
  *   from your registry here. Those hooks and handlers are registered in seam modules the browser bundles too, so they
  *   never import such code themselves, not even with `import()`.
+ * - `smsChannel` (`SmsChannel`, `@sssb/kit/server-lib/sms`): the SMS channel a deployment sends through, for an app that
+ *   lists `'sms'` in `notificationChannels` (`./notifications.ts`): your SMS adapter's send function, from your registry
+ *   (`export { smsChannel } from '../adapters/index'`). SSSB ships no SMS vendor; its SMS recipe writes one for Twilio.
  *
  * EMPTY REGISTRATION: this app exports none of them.
  */

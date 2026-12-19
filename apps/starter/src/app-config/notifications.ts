@@ -12,8 +12,8 @@ export const appNotificationKinds = [] as const
 
 /**
  * The channels this app delivers notifications on, which the preferences screen offers: in the app (the bell) and by
- * email. SSSB's SMS channel sends nothing in a real deployment (no vendor is wired to it), so it is left out. Leave
- * the export out to use every channel.
+ * email, which is also the default without the export. To deliver SMS, list `'sms'` and export your SMS channel from
+ * the server-only seam as `smsChannel` (./server.ts): SSSB ships no SMS vendor.
  */
 export const notificationChannels: readonly NotificationChannel[] = ['in_app', 'email']
 export type AppNotificationKind = (typeof appNotificationKinds)[number]

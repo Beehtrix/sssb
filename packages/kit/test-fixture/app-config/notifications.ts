@@ -1,4 +1,4 @@
-import type { NotificationCopy, NotificationEmailHtml } from '@sssb/kit/core/notifications'
+import type { NotificationChannel, NotificationCopy, NotificationEmailHtml } from '@sssb/kit/core/notifications'
 
 /**
  * The APP's notification kinds (the seam side of @sssb/kit/core/notifications.ts, ADR-0012). The framework
@@ -12,6 +12,12 @@ import type { NotificationCopy, NotificationEmailHtml } from '@sssb/kit/core/not
  * ../messages/en.json.
  */
 export const appNotificationKinds = ['docket.flagged'] as const
+
+/**
+ * Every channel, SMS included, so the kit's tests fan out on all three: the fixture's server seam supplies the SMS channel
+ * a deployment needs (`smsChannel`, ./server.ts), as the conformance suite's `sms-channel` check asks.
+ */
+export const notificationChannels: readonly NotificationChannel[] = ['in_app', 'email', 'sms']
 export type AppNotificationKind = (typeof appNotificationKinds)[number]
 
 /** Per-kind payload shapes (jsonb-serializable) for the app kinds. */

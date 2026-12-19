@@ -189,8 +189,9 @@ invite, job completion, escalation received. **Size: M.**
 _Built 2026-07-23, as intended, with these design choices recorded in `docs/decision-log.md`:_ the fan-out is
 app-owned server machinery (`packages/kit/src/server-lib/notify.ts` + injected deps), NOT a vendor port
 — the webhook-dispatch settlement, since `in_app` is the db, `email` the existing port, and `sms` an app-owned
-fake-only seam (`packages/kit/src/server-lib/sms.ts`, `.data/sms/` catch-store, NO-OP in real mode; so
-the plan's `packages/kit/src/ports/notify.ts` never materialised). The pure decision
+seam (`packages/kit/src/server-lib/sms.ts`, `.data/sms/` catch-store in simulated mode; real mode was a no-op until
+2026-12-19, when it began sending through the app's own `smsChannel` on the server-only seam, and an app offers SMS only
+by listing it; so the plan's `packages/kit/src/ports/notify.ts` never materialised). The pure decision
 (`resolveEnabledChannels`, `notificationCopy`) lives in `packages/kit/src/core/notifications.ts`, shared
 verbatim by server and the static twin. Prefs are OPT-OUT (every channel on unless a row disables it) and
 org-scoped; the fan-out resolves them by the notification's org. Recipients where the obvious one is absent:
@@ -200,8 +201,8 @@ admins for the user-facing `export-tickets` kind only (the `jobs` table has no c
 (durable bell), `email`/`sms` ride `deferAfterResponse` with per-channel fault isolation. The header bell
 polls on the house doctrine and marks ALL read on open; `Notification` / `NotificationPref` are new self-only
 ability subjects. Simulator grew a read-only **Messages** tab (the SMS catch-store, a new LIVE_DIR). The
-Twilio and web-push channels ship as `docs/recipes/sms-twilio.md` + `docs/recipes/web-push.md`. No cutover row
-— zero vendor is forced.
+Twilio and web-push channels ship as `docs/recipes/sms-twilio.md` + `docs/recipes/web-push.md`; Twilio is an adapter the
+app owns, behind the server seam's `smsChannel`. No cutover row — zero vendor is forced.
 
 **Inbound email**. Completes the existing Mailgun vendor in both
 directions. `POST /api/webhooks/email` verifying Mailgun's signature scheme (HMAC over

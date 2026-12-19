@@ -1,4 +1,4 @@
-import type { NotificationCopy, NotificationEmailHtml } from '@sssb/kit/core/notifications'
+import type { NotificationChannel, NotificationCopy, NotificationEmailHtml } from '@sssb/kit/core/notifications'
 
 /**
  * The APP's notification kinds (the seam side of packages/kit/src/core/notifications.ts, ADR-0012). The framework
@@ -18,6 +18,13 @@ import type { NotificationCopy, NotificationEmailHtml } from '@sssb/kit/core/not
  *   team's admins. It is the registry's proof that recipient selection is the caller's business.
  */
 export const appNotificationKinds = ['escalation.received', 'ticket.assigned'] as const
+
+/**
+ * Every channel, SMS included, so the simulated world shows SMS in the Simulator's Messages tab. An app that delivers SMS
+ * supplies the channel its deployment sends it through, the server-only seam's `smsChannel`; the showcase is deployed
+ * nowhere and supplies none, so its conformance suite opts the `sms-channel` check out (../sssb.conformance.test.ts).
+ */
+export const notificationChannels: readonly NotificationChannel[] = ['in_app', 'email', 'sms']
 export type AppNotificationKind = (typeof appNotificationKinds)[number]
 
 /** Per-kind payload shapes (jsonb-serializable) for the app kinds — the machine-readable facts. */
