@@ -33,10 +33,17 @@ function worldInstant(): Date {
     return new Date()
 }
 
-function instance() {
-    // The kit judges every expiry on `family.currentTime()`; where this database is in use, that is the world clock.
-    // Set here and not when the module loads, which the registry also does in a deployment (`adapters/index.ts`).
+/**
+ * Makes the world clock the one the kit judges every expiry on (`family.currentTime()`). Called where the simulated
+ * database is chosen (`adapters/index.ts`, in a simulated world only) and again whenever it is used, never when this
+ * module loads, which the registry also does in a deployment.
+ */
+export function installWorldClock(): void {
     setWorldClock(worldInstant)
+}
+
+function instance() {
+    installWorldClock()
     if (!globalStore.__appFakeDb) {
         // Persisted under .data so dev data survives restarts; delete .data/pglite to reset. A directory another
         // PostgreSQL major wrote fails here with what to do (`pgliteReady`).

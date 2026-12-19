@@ -27,3 +27,15 @@ The kit judges every expiry (personal tokens, device logins, command-line login 
   two real clocks.
 - The inbound-email "run in flight" window and the token `last_used_at` write-saving window compare an instant stamped by
   `currentTime()` with the server's clock, so they read `currentInstant()` too.
+- The mint route (`mintPersonalTokenPOST`) takes its starting instant from `currentInstant()` too; the first review found it
+  on `Date.now()`, which refused a 7-day token after a 10-day advance. Every caller of `issuePersonalToken` in the kit is now
+  on the one clock (the mint route, the CLI login, the device login), and every table with an `expires_at` that
+  `currentTime()` judges (`personal_tokens`, `device_logins`, `cli_login_codes`) is written by a module that takes the same
+  instant; `webhook_replay_claims` is judged on `realTime()`.
+- The registry installs the clock in a simulated world as it chooses the fake database (`adapters/index.ts`), so an expiry
+  set before the first query is on the world clock, and `instance()` installs it again on use.
+- Known and accepted, simulated world only: the Simulator's clock reset without a data reset leaves stamps ahead of real time
+  (a claimed inbound run answers `InboundRunInFlightError` until real time reaches it); rows created after an advance linger
+  until the login sweep's real `now()` passes their world-based expiry; a hand-edited negative clock offset makes a CLI or
+  device login's token fail its table's CHECK (`advanceClockMs` never writes one); and a Vitest worker that does not isolate
+  files keeps the clock installed for the files after one that used the fake database.
