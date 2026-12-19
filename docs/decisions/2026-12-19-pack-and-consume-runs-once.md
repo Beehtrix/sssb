@@ -7,7 +7,7 @@ three times a pass. `pnpm verify` ran them all; then the unit and contract suite
 so the conformance tests could be counted; then `sssb ci lint-typecheck-unit` ran lint, typecheck and the unit suite a
 third time; then `sssb ci synth`, `pnpm knip` and `pnpm jscpd` repeated verify's. The `remove-items` pass repeated
 verify and the held runs again. The repeats were deliberate (the old `OWN_STEP_GATES`: "verify naming them is not verify
-running them"), and they bought proof by running everything twice. JP decided we stop paying for it twice.
+running them"), and they bought proof by running everything twice. The maintainer decided to stop paying for it twice.
 
 Decisions:
 
@@ -27,11 +27,13 @@ Decisions:
 - **What the record shows is checked, not only the exit code.** Every gate's script that `verifyGateProblems` says
   verify reaches must appear in the record, and none twice (`verifyRunProblems`): the static reading is now confirmed by
   the run, and a verify that runs a suite twice fails. A shim that never saw a command line (a pnpm that put itself
-  ahead of it on PATH) leaves an empty record and fails every gate, so it cannot pass vacuously. A held script that
+  ahead of it on PATH) leaves an empty record and fails every gate a script meets, and every held run, so it cannot pass
+  vacuously. A held script that
   wrote no report fails by name.
 - **`sssb ci lint-typecheck-unit` runs under the shim with every root script skipped.** Its own in-process checks
-  (`check-fences` per app and `--packages`, one `doctor` walk, `check-e2e` per app) run for real: that is the reusable
-  workflow's code path, and the only part of the job verify does not already run. The root scripts it would run (lint,
+  (`check-fences` per app and `--packages`, one `doctor` walk, `check-e2e` per app) run for real: they are the reusable
+  workflow's own code path for checks verify also runs through its scripts (`check:fences`, `sssb:doctor`,
+  `check:e2e`), and they read files and list tests rather than run a suite. The root scripts it would run (lint,
   typecheck, its unit script) are recorded, and each must be one this pass ran (`jobRunProblems`). The same holds for
   the generated workflow's own job (`pnpm knip`, `pnpm jscpd`), read from its `checks.yml`. If the job's unit script is
   not verify's (`heldUnitScripts` names both), it runs once on its own, held the same way.
@@ -44,8 +46,8 @@ Decisions:
 - **The `remove-items` pass runs the same verify (held the same way) and `sssb ci synth` (held to it)**, and no longer re-runs the
   unit, contract, knip and jscpd gates after it. `--skip-build-and-e2e` runs verify whole too, with the shim skipping its
   e2e and static-demo scripts, so a gate verify runs inline is no longer left out of that mode.
-- The multi-app shape already ran each suite once (its unit, contract, typecheck and lint steps are the script's own,
-  not an adopter's verify), and is unchanged.
+- The multi-app shape already ran its unit and contract suites once each (`unitTests` and `contractTests`, the script's
+  own steps, not an adopter's verify), and is unchanged.
 - Still run more than once, knowingly: `check-fences`, `doctor` and `check-e2e` run in verify's scripts and again in the
   CI job's in-process form (different entry points, a few seconds, no test suite); `sssb doctor` also runs in the pins
   check and after each partial install, which check other things. The `remove-items` default mode's typecheck and lint

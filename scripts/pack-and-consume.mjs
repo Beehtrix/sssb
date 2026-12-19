@@ -12,8 +12,8 @@
 //   generated  (shape 2) the generator's output and NOTHING else: not one file of it is edited (the run fails if one
 //              changed), and the workspace's OWN gates run, each once a pass: `pnpm verify`, whose unit and contract
 //              runs (`pnpm test:contract` on embedded Postgres) are held to the conformance suite, then the reusable
-//              workflow's `sssb ci lint-typecheck-unit` (its own checks; the scripts it runs must be ones verify ran, and
-//              are not run again, nor are `pnpm knip` and `pnpm jscpd`, the workspace's own CI job) and `sssb ci synth`
+//              workflow's `sssb ci lint-typecheck-unit` (its own checks; the scripts it would run must be ones verify ran,
+//              and are not run again, nor are `pnpm knip` and `pnpm jscpd`, the workspace's own CI job) and `sssb ci synth`
 //              (its checks; the packages it would synthesize must be ones verify did; see THE PNPM SHIM below), `sssb check-gitleaks
 //              --no-scan` (its secret-scan job's check, without the binary), then that the workflow's
 //              pin, the plugin marketplace's in `.claude/settings.json` and the packed kit's release stamp are one
