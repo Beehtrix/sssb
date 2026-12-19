@@ -199,7 +199,7 @@ async function proveStore(
         lifetimeMs: 5 * 60 * 1_000,
     })
     const hash = hashOf(`store-${stamp}`)
-    expect(await insertCliLoginCode(dbPort, code(hash))).toBe(true)
+    expect(await insertCliLoginCode(dbPort, code(hash))).toBe('stored')
     const approved = await db
         .selectFrom('audit_events')
         .select(['action', 'credential_kind'])
@@ -235,10 +235,29 @@ async function proveStore(
         })
         .execute()
     expect(await takeCliLoginCode(dbPort, alphaTenantId, expiredHash)).toBe(null)
-    // and the person's next approval deletes it
-    expect(await insertCliLoginCode(dbPort, code(hashOf(`next-${stamp}`)))).toBe(true)
+    // and the take deleted it, as it deletes any code it is handed
     const left = await db.selectFrom('cli_login_codes').select('id').where('code_hash', '=', expiredHash).execute()
     expect(left.length).toBe(0)
+    // an approval deletes the tenant's other expired codes
+    const staleHash = hashOf(`stale-${stamp}`)
+    await db
+        .insertInto('cli_login_codes')
+        .values({
+            tenant_id: alphaTenantId,
+            org_id: orgId,
+            user_id: `clc-someone-else-${stamp}`,
+            code_hash: staleHash,
+            code_challenge: 'C'.repeat(43),
+            redirect_uri: 'http://127.0.0.1:53682/callback',
+            label: 'stale',
+            expires_in_days: null,
+            created_at: new Date('2020-01-01T00:00:00.000Z'),
+            expires_at: new Date('2020-01-01T00:05:00.000Z'),
+        })
+        .execute()
+    expect(await insertCliLoginCode(dbPort, code(hashOf(`next-${stamp}`)))).toBe('stored')
+    const stale = await db.selectFrom('cli_login_codes').select('id').where('code_hash', '=', staleHash).execute()
+    expect(stale.length).toBe(0)
 
     // no approval while an erasure of the person runs
     const [erasure] = await db
@@ -253,7 +272,7 @@ async function proveStore(
         })
         .returning('id')
         .execute()
-    expect(await insertCliLoginCode(dbPort, code(hashOf(`late-${stamp}`)))).toBe(false)
+    expect(await insertCliLoginCode(dbPort, code(hashOf(`late-${stamp}`)))).toBe('erasing')
     await db.updateTable('personal_data_requests').set({ state: 'cancelled' }).where('id', '=', erasure!.id).execute()
 }
 

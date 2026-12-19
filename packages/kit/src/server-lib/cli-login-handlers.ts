@@ -36,7 +36,8 @@ const APPROVE_STEP_UP_MINUTES = 10
  * Approves a command-line login for the signed-in person in their ACTIVE team (mount as `POST` at
  * `src/app/api/cli-login/approve/route.ts`): body `{ redirectUri, codeChallenge, state, label, expiresInDays }`.
  * Answers 200 `{ redirectTo }`, the CLI's loopback redirect with the one-time code and the state, where the page sends
- * the browser. 400 `invalid-request`, `invalid-label` or `invalid-expiry`; 404 for a person in no team; 409 `erasing`;
+ * the browser. 400 `invalid-request`, `invalid-label` or `invalid-expiry`; 404 for a person in no team; 409 `erasing`, or
+ * `too-many` (50 approvals in the team in a day); 503 `late` (ask again);
  * 403 `second-factor-step-up` where the deployment requires a second factor of them and theirs is older than ten
  * minutes. `no-store`: the answer carries the code.
  */
@@ -69,7 +70,9 @@ export async function approveCliLoginPOST(request: Request): Promise<Response> {
             return Response.json(approved, { headers: { 'cache-control': 'no-store' } })
         } catch (error) {
             if (!(error instanceof CliLoginRefusedError)) throw error
-            return Response.json({ error: error.code }, { status: error.code === 'erasing' ? 409 : 400 })
+            const status =
+                error.code === 'erasing' || error.code === 'too-many' ? 409 : error.code === 'late' ? 503 : 400
+            return Response.json({ error: error.code }, { status })
         }
     })
 }

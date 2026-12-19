@@ -72,7 +72,8 @@ export async function up(db: Kysely<any>): Promise<void> {
         .addCheckConstraint('cli_login_codes_challenge_check', sql`code_challenge ~ '^[A-Za-z0-9_-]{43}$'`)
         .addCheckConstraint(
             'cli_login_codes_redirect_check',
-            sql`redirect_uri ~ '^http://(127[.]0[.]0[.]1|[[]::1[]]):[0-9]{1,5}/' AND char_length(redirect_uri) <= 200`,
+            sql`redirect_uri ~ '^http://(127[.]0[.]0[.]1|[[]::1[]]):[0-9]{1,5}(/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)*/?$'
+                AND char_length(redirect_uri) <= 200`,
         )
         .addCheckConstraint(
             'cli_login_codes_label_check',
@@ -86,6 +87,8 @@ export async function up(db: Kysely<any>): Promise<void> {
             'cli_login_codes_expiry_check',
             sql`expires_at > created_at AND expires_at <= created_at + interval '10 minutes'`,
         )
+        // The day's approvals per person per team are counted from the audit trail; the codes themselves are deleted.
+
         .execute()
     await sql`CREATE INDEX cli_login_codes_owner_idx ON cli_login_codes (tenant_id, user_id)`.execute(db)
 

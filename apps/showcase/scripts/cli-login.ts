@@ -42,6 +42,12 @@ export interface LoopbackLoginOptions {
 /** Starts a login: listens, and answers the approval address and the token to come. */
 export async function startLoopbackLogin(options: LoopbackLoginOptions): Promise<LoopbackLogin> {
     const origin = options.origin.replace(/\/+$/, '')
+    // The code, the verifier and the token cross this connection: https, but for an app on this machine.
+    const { protocol, hostname: host } = new URL(origin)
+    const onThisMachine = ['localhost', '127.0.0.1', '[::1]'].includes(host) || host.endsWith('.localhost')
+    if (protocol !== 'https:' && !(protocol === 'http:' && onThisMachine)) {
+        throw new Error(`refusing to sign in over ${protocol} to ${host}: use https`)
+    }
     const verifier = randomBytes(32).toString('base64url')
     const challenge = createHash('sha256').update(verifier).digest('base64url')
     const state = randomBytes(16).toString('base64url')
@@ -61,8 +67,8 @@ export async function startLoopbackLogin(options: LoopbackLoginOptions): Promise
             server.close()
         }
         if (url.searchParams.get('state') !== state) {
-            done(400, 'This sign-in did not come from this terminal. Start again.')
-            settle?.reject(new Error('the redirect carried another state'))
+            // Not this login's redirect (a page probing loopback ports can send one): refused, and the login goes on.
+            response.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' }).end('Not this sign-in.')
             return
         }
         const refused = url.searchParams.get('error')

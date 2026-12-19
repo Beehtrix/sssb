@@ -732,7 +732,7 @@
     "cliLogin": {
         "title": "Sign in a command-line tool",
         "intro": "Approving gives this tool a personal API token that acts as you in your current team.",
-        "address": "The tool is listening at {address}.",
+        "address": "The tool is waiting at {address}. Approve only if you started it in your terminal.",
         "labelLabel": "Token name",
         "defaultLabel": "Command-line tool",
         "expiryLabel": "Expires",
@@ -750,7 +750,8 @@
             "invalid-request": "The request from the tool is not valid.",
             "invalid-label": "Enter a token name of up to 100 characters.",
             "invalid-expiry": "That expiry is not allowed.",
-            "erasing": "Your data is being erased, so a token cannot be made."
+            "erasing": "Your data is being erased, so a token cannot be made.",
+            "too-many": "Too many sign-ins approved today. Try again tomorrow."
         }
     },
     "personalDataRequests": {

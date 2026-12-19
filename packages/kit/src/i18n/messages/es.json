@@ -732,7 +732,7 @@
     "cliLogin": {
         "title": "Iniciar sesión de una herramienta de línea de comandos",
         "intro": "Al aprobar, esta herramienta recibe un token de API personal que actúa como usted en su equipo actual.",
-        "address": "La herramienta escucha en {address}.",
+        "address": "La herramienta espera en {address}. Apruébalo solo si la iniciaste en tu terminal.",
         "labelLabel": "Nombre del token",
         "defaultLabel": "Herramienta de línea de comandos",
         "expiryLabel": "Caduca",
@@ -750,7 +750,8 @@
             "invalid-request": "La solicitud de la herramienta no es válida.",
             "invalid-label": "Introduzca un nombre de token de hasta 100 caracteres.",
             "invalid-expiry": "Esa caducidad no está permitida.",
-            "erasing": "Sus datos se están borrando, por lo que no se puede crear un token."
+            "erasing": "Sus datos se están borrando, por lo que no se puede crear un token.",
+            "too-many": "Demasiados inicios de sesión aprobados hoy. Vuelve a intentarlo mañana."
         }
     },
     "personalDataRequests": {

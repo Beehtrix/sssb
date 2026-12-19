@@ -14,7 +14,7 @@
  */
 
 /** The query parameters the approval page reads. */
-export const CLI_LOGIN_PARAMS = {
+const CLI_LOGIN_PARAMS = {
     redirectUri: 'redirect_uri',
     codeChallenge: 'code_challenge',
     codeChallengeMethod: 'code_challenge_method',
@@ -23,7 +23,7 @@ export const CLI_LOGIN_PARAMS = {
 } as const
 
 /** The one challenge method SSSB takes: `plain` would hand the verifier to whoever reads the address. */
-export const CLI_LOGIN_CHALLENGE_METHOD = 'S256'
+const CLI_LOGIN_CHALLENGE_METHOD = 'S256'
 
 /** A `S256` challenge: base64url of a SHA-256, unpadded, 43 characters. */
 const CHALLENGE = /^[A-Za-z0-9_-]{43}$/
@@ -31,8 +31,12 @@ const CHALLENGE = /^[A-Za-z0-9_-]{43}$/
 const VERIFIER = /^[A-Za-z0-9._~-]{43,128}$/
 /** A state: 1 to 128 unreserved characters, enough for a random value and nothing to smuggle. */
 const STATE = /^[A-Za-z0-9._~-]{1,128}$/
-/** A redirect's path: unreserved characters and slashes, starting with one. */
-const PATH = /^\/[A-Za-z0-9._~/-]*$/
+/**
+ * A redirect's path: `/`, or segments of unreserved characters each starting with a letter, digit, `_`, `~` or `-`,
+ * with an optional trailing slash. So no empty segment (`//evil.example/`, which a local server on the port may read as
+ * another host and redirect to, query and all) and no `.` or `..` segment.
+ */
+const PATH = /^(\/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)*\/?$/
 
 /** Whether `value` is a well-formed `S256` code challenge. */
 export function isCliLoginChallenge(value: unknown): value is string {
@@ -52,7 +56,8 @@ export function isCliLoginState(value: unknown): value is string {
 /**
  * The redirect as SSSB stores and compares it, or null when it is not a loopback redirect (RFC 8252 7.3): `http`, the
  * host the literal `127.0.0.1` or `[::1]` (never `localhost`, which a hosts file or a resolver may point elsewhere), an
- * explicit port, a path of unreserved characters, and no user, password, query or fragment. The text must already be
+ * explicit port, a path of non-empty segments of unreserved characters (no `//`, `.` or `..`), and no user, password,
+ * query or fragment. The text must already be
  * in that form (no case or default port to normalise): the trade compares it with the approved one exactly, so the
  * redirect the code goes to is the one the person approved, and no other site is ever a destination.
  */
@@ -61,7 +66,7 @@ export function loopbackRedirect(value: unknown): string | null {
     const match = /^http:\/\/(127\.0\.0\.1|\[::1\]):([0-9]{1,5})(\/[^?#]*)$/.exec(value)
     if (!match) return null
     const port = Number(match[2])
-    if (port < 1 || port > 65535 || String(port) !== match[2] || !PATH.test(match[3]!)) return null
+    if (port < 1 || port > 65535 || String(port) !== match[2] || match[3] === '' || !PATH.test(match[3]!)) return null
     return value
 }
 

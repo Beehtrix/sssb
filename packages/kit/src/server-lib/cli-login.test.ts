@@ -217,6 +217,27 @@ describe('the approval', () => {
         expect(stored).toEqual([])
     })
 
+    test("refuses past the day's approvals in the team, counted from the audit trail", async () => {
+        const { orgIdForSlug } = await import('../db/org-lookup')
+        const depot = (await orgIdForSlug(fakeDb, harbor, 'depot'))!
+        await fakeDb
+            .getDb()
+            .insertInto('audit_events')
+            .values(
+                Array.from({ length: 50 }, () => ({
+                    tenant_id: harbor,
+                    org_id: depot,
+                    actor_user_id: h.user!.id,
+                    action: 'cli-login.approved',
+                    subject_type: 'PersonalToken',
+                })),
+            )
+            .execute()
+        const { response } = await approve()
+        expect(response.status).toBe(409)
+        expect(await response.json()).toEqual({ error: 'too-many' })
+    })
+
     test('a person in no team approves nothing', async () => {
         h.user = { ...h.user!, orgSlug: '' }
         expect((await approve()).response.status).toBe(404)

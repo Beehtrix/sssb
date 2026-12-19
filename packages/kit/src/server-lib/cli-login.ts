@@ -48,8 +48,11 @@ function tenantOf(code: string): string | null {
     return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
 }
 
-/** Why an approval was refused: a 400 for the first three, a 409 for `erasing`. */
-export type CliLoginRefusal = 'invalid-request' | 'invalid-label' | 'invalid-expiry' | 'erasing'
+/**
+ * Why an approval was refused: a 400 for the first three, a 409 for `erasing` and `too-many` (the day's approvals in the
+ * team), a 503 for `late` (the approval ran past its deadline: ask again).
+ */
+export type CliLoginRefusal = 'invalid-request' | 'invalid-label' | 'invalid-expiry' | 'erasing' | 'too-many' | 'late'
 
 /** {@link approveCliLogin} refused; `code` says why. Nothing was stored. */
 export class CliLoginRefusedError extends Error {
@@ -87,7 +90,8 @@ export interface CliLoginApproval {
  * trades for a token that acts as that person.
  *
  * @throws CliLoginRefusedError `invalid-request` (the redirect is not a loopback one, or the challenge or state is
- *   malformed), `invalid-label`, `invalid-expiry` (not a whole number of days from 1 to 366, nor null), or `erasing`.
+ *   malformed), `invalid-label`, `invalid-expiry` (not a whole number of days from 1 to 366, nor null), `erasing`,
+ *   `too-many` or `late`.
  */
 export async function approveCliLogin(approval: CliLoginApproval): Promise<{ redirectTo: string }> {
     const { tenantId, orgId, userId } = approval
@@ -119,7 +123,7 @@ export async function approveCliLogin(approval: CliLoginApproval): Promise<{ red
         expiresInDays: days,
         lifetimeMs: CODE_LIFETIME_MS,
     })
-    if (!stored) throw new CliLoginRefusedError('erasing')
+    if (stored !== 'stored') throw new CliLoginRefusedError(stored)
     return { redirectTo: loopbackRedirectWith(redirectUri, { code, state: approval.state }) }
 }
 
