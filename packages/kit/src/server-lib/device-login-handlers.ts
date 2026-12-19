@@ -16,6 +16,7 @@ import {
 } from './device-login'
 import { PersonalTokenRefusedError } from './personal-tokens'
 import { readJsonObject, refuseOtherMethod, withPortErrors } from './route-respond'
+import { sessionPassedOwnSecondFactor } from '../core/second-factor'
 import { requireRecentSecondFactor } from './second-factor'
 
 /**
@@ -165,6 +166,7 @@ export async function deviceLoginDecidePOST(request: Request): Promise<Response>
                 approve,
                 label: body['label'],
                 expiresInDays: body['expiresInDays'],
+                secondFactor: sessionPassedOwnSecondFactor(user),
             })
             if (!decided) return Response.json({ error: 'unknown-code' }, { status: 404 })
             return Response.json({ decided: true })

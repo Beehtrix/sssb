@@ -3,6 +3,7 @@ import { type PersonalDataDrainResult, runDuePersonalDataRequests } from '../db/
 import type { DbPort } from '../ports/db'
 import { type ErasureLogVerdicts, type PersonalDataRunDeps, runPersonalDataRequest } from './personal-data'
 import { type ErasureReplayResult, runErasureReplay } from './personal-data-replay'
+import { type RestoreGuardResult, runPersonalTokenRestoreGuard } from './personal-token-restore-guard'
 
 /** What the scheduled tick's personal-data work did, and left, half by half. */
 export interface PersonalDataTickResult {
@@ -24,6 +25,12 @@ export interface PersonalDataTickResult {
      * `exports.deferred` too, and said apart here, since such an export writes nothing to its row (safeinsights/sssb#485).
      */
     exportsLeftForTime: number
+    /**
+     * The personal API tokens' restore guard (./personal-token-restore-guard.ts, safeinsights/sssb#991), run last; null
+     * where no erasure log is kept (storage `none`), beside which it keeps its counter, or where listing the tenants
+     * failed (a warning says so).
+     */
+    tokenRestoreGuard: RestoreGuardResult | null
 }
 
 /**
@@ -34,7 +41,11 @@ export interface PersonalDataTickResult {
  *    settle pass;
  * 2. the REPLAY after a backup restore (`runErasureReplay`, ./personal-data-replay.ts), where an erasure log is kept:
  *    everyone a restore brought back gets an erasure, `running` and due at once (run by the next tick's erasure half);
- * 3. the due EXPORTS (kind `export`): a copy to make, one to expire, a blocked one to cancel, an ended one's cleanup.
+ * 3. the due EXPORTS (kind `export`): a copy to make, one to expire, a blocked one to cancel, an ended one's cleanup;
+ * 4. the personal API tokens' RESTORE GUARD (`runPersonalTokenRestoreGuard`, ./personal-token-restore-guard.ts), where
+ *    an erasure log is kept, in a budget of its own (the scheduled tick passes the audit purge's window), so it never
+ *    takes the erasures' time: it revokes every live token of a tenant whose database was restored to before a
+ *    revocation it had counted.
  *
  * Exports come after the replay so that an export a restore brought back in `requested` or `running`, for a person
  * erased after the backup, meets the erase request the replay has just reopened (`running`), and the run's own check
@@ -63,7 +74,12 @@ export async function runPersonalDataTick(
     db: DbPort,
     now: Date,
     deps: PersonalDataRunDeps,
-    budgets: { erasures?: DrainBudget; replay?: DrainBudget; exports?: DrainBudget } = {},
+    budgets: {
+        erasures?: DrainBudget
+        replay?: DrainBudget
+        exports?: DrainBudget
+        tokenRestoreGuard?: DrainBudget
+    } = {},
 ): Promise<PersonalDataTickResult> {
     const verdicts: ErasureLogVerdicts = new Map()
     // `deps` with the tick's verdicts, and not a spread of it: the scheduled tick reads the registry's ports through
@@ -121,5 +137,16 @@ export async function runPersonalDataTick(
             `SSSB personal data: ${overdue} request(s) have been due for a day or more (erasures ${erasures.overdue}, exports ${exports.overdue}); each is run on a tick that has time for it`,
         )
     }
-    return { erasures, erasureReplay, exports, exportsLeftForTime: leftForTime }
+    let tokenRestoreGuard: RestoreGuardResult | null = null
+    if (deps.erasureLog) {
+        try {
+            tokenRestoreGuard = await runPersonalTokenRestoreGuard(db, deps.erasureLog, budgets.tokenRestoreGuard)
+        } catch (error) {
+            // Only listing the tenants throws: a later tick guards again.
+            console.warn(
+                `SSSB personal tokens: the restore guard did not run: ${error instanceof Error ? error.message : String(error)}`,
+            )
+        }
+    }
+    return { erasures, erasureReplay, exports, exportsLeftForTime: leftForTime, tokenRestoreGuard }
 }

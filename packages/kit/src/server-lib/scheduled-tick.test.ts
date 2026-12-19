@@ -1045,6 +1045,13 @@ describe("the scheduled tick's audit purge", () => {
         )
     }
 
+    test("steps every tenant's personal-token restore guard, after the personal-data work (safeinsights/sssb#991)", async () => {
+        const { runScheduledTick } = await import('./scheduled-tick')
+        const result = await runScheduledTick()
+        expect(result.tokenRestoreGuard).toMatchObject({ restored: 0, failed: 0, deferred: 0 })
+        expect(result.tokenRestoreGuard?.tenants).toBeGreaterThanOrEqual(2)
+    })
+
     test('is not run, and not mentioned, where the deployment keeps its trail forever', async () => {
         const id = await oldRow(4000)
         const { runScheduledTick } = await import('./scheduled-tick')

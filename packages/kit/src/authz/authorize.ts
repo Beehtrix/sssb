@@ -133,7 +133,10 @@ export function abilityActorFromUser(user: AuthUser, activeOrgId: string): Abili
  * `orgIdentityForSlug` (@sssb/kit/db/org-lookup), or from the inbound context's `ctx.org`, never by pairing
  * two values, and never from the request.
  *
- * Returns null when the person is no longer an active member of that org: their credential is dead. A
+ * Returns null when the person is no longer an active member of that org: their credential is dead. So it is when
+ * `issuedAt` (when the credential was issued) is more than {@link MEMBERSHIP_CLOCK_SLACK_MS} before the membership
+ * began (`MemberStanding.memberSince`, where the port says): the credential was issued to an earlier membership of a
+ * person removed and added again since (safeinsights/sssb#1009). A
  * route that uses this should answer 401 (throw `AuthRequiredError`), as `requirePersonCaller`
  * (@sssb/kit/server-lib/person-caller) does; the inbound-email handlers file the message 'unmatched'. The actor never wields `manageAll`, even acting in the staff org; that power
  * belongs to a session, and @sssb/kit/core/abilities enforces it whatever this field says.
@@ -148,6 +151,8 @@ export async function abilityActorFromCredential(
         userId: string
         org: OrgIdentity
         credential: { kind: Exclude<PersonCredentialKind, 'session'>; id: string }
+        /** When the credential was issued (an ISO time), where its verifier says: judged against `memberSince`. */
+        issuedAt?: string
     },
 ): Promise<AbilityActor | null> {
     // The type excludes `session`, but an app that registered it as one of its own kinds, or a cast,
@@ -163,6 +168,7 @@ export async function abilityActorFromCredential(
         typeof tenantId === 'string' && tenantId !== '' ? { tenantId } : undefined,
     )
     if (!standing) return null
+    if (issuedBeforeMembership(input.issuedAt, standing.memberSince)) return null
     return {
         kind: 'person',
         credential: input.credential,
@@ -285,4 +291,24 @@ export function canInActiveOrg(user: AuthUser, action: AbilityAction, type: Subj
         // gate never hard-codes app-subject fields (ADR-0012).
         ...anchorSubjectExtras(anchor),
     })
+}
+
+/**
+ * How far a credential's issue may fall before its membership began and still be taken for one issued to it: the
+ * provider's clock (`memberSince`) and the database's (`issuedAt`) may disagree by this much. A credential issued in the
+ * last minutes of an earlier membership, of a person removed and added again within them, is not told apart.
+ */
+const MEMBERSHIP_CLOCK_SLACK_MS = 5 * 60 * 1_000
+
+/**
+ * Whether a credential issued at `issuedAt` belongs to an earlier membership than the one that began at `memberSince`
+ * (safeinsights/sssb#1009). False when either is absent or does not parse: a credential is then judged by membership
+ * alone.
+ */
+export function issuedBeforeMembership(issuedAt: string | undefined, memberSince: string | undefined): boolean {
+    if (issuedAt === undefined || memberSince === undefined) return false
+    const issued = Date.parse(issuedAt)
+    const since = Date.parse(memberSince)
+    if (!Number.isFinite(issued) || !Number.isFinite(since)) return false
+    return issued < since - MEMBERSHIP_CLOCK_SLACK_MS
 }
