@@ -909,6 +909,16 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
      *  REAL core signer; a toggled-failing endpoint fails and re-arms on the SAME backoff the server
      *  uses, marking 'dead' at MAX_DELIVERY_ATTEMPTS. Reads current state from the closure (the house
      *  pattern here, like runDueSchedules). Returns how many were delivered. */
+    /**
+     * When a drain's row happens, on the world clock: real time plus the offset the drain was handed (`worldNowMs` is the
+     * mount time plus it), as `appendAudit`'s default is and the server's rows take the database's world now. Never
+     * `worldNowMs` itself, which stands still between advances; and never the offset's state, which an advance of the
+     * clock has not settled yet when it runs its drains in the same handler.
+     */
+    function drainAt(worldNowMs: number): string {
+        return new Date(Date.now() + (worldNowMs - mountedAtMs)).toISOString()
+    }
+
     function runDueDeliveries(worldNowMs: number): number {
         let delivered = 0
         const attempted = deliveries.map((delivery) => {
@@ -929,9 +939,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                     },
                     delivery.tenantSlug,
                     delivery.orgSlug,
-                    // Dated by the drain's world time, as the server's rows take the database's (world) now: a drain an
-                    // advance of the clock runs reads its new time before the offset's state has settled.
-                    new Date(worldNowMs).toISOString(),
+                    drainAt(worldNowMs),
                 )
             if (!endpoint || !endpoint.enabled) {
                 recordEnd('webhook.dead', { reason: 'endpoint-disabled' })
@@ -1190,8 +1198,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                 },
                 schedule.tenantSlug,
                 schedule.orgSlug,
-                // Dated when it fired on the world clock, as the job it spawned is (see `recordEnd`'s note).
-                iso,
+                drainAt(worldNowMs),
             )
         for (const schedule of fired) {
             // Any kind but the framework's digest is a job of its own kind, queued and run as the server's tick

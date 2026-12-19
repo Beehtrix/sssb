@@ -897,27 +897,32 @@ export interface PersonalDataSources {
     tokens: readonly DemoToken[]
 }
 
-/** Oldest first, as the server's copy orders each section by its time; the world keeps its rows newest first. */
-const byTime =
-    <T>(time: (row: T) => string) =>
-    (a: T, b: T): number =>
-        time(a).localeCompare(time(b))
+/**
+ * `rows` oldest first, as the server's copy orders each section by its time; the world keeps its rows newest first, so
+ * rows of one instant are reversed too, which keeps the order they were written in.
+ */
+function oldestFirst<T>(rows: readonly T[], time: (row: T) => string): T[] {
+    return rows
+        .map((row, index) => ({ row, index }))
+        .sort((a, b) => time(a.row).localeCompare(time(b.row)) || b.index - a.index)
+        .map(({ row }) => row)
+}
 
 function rowsOf(sources: PersonalDataSources): Record<(typeof SECTIONS)[number], Row[]> {
     const { person } = sources
     const email = person.email.toLowerCase()
     return {
-        notifications: sources.notifications
-            .filter((n) => n.recipientPersonId === person.id)
-            .sort(byTime((n) => n.createdAt))
-            .map((n) =>
-                exportRow('notifications', {
-                    org_id: n.orgSlug,
-                    kind: n.kind,
-                    read_at: n.readAt,
-                    created_at: n.createdAt,
-                }),
-            ),
+        notifications: oldestFirst(
+            sources.notifications.filter((n) => n.recipientPersonId === person.id),
+            (n) => n.createdAt,
+        ).map((n) =>
+            exportRow('notifications', {
+                org_id: n.orgSlug,
+                kind: n.kind,
+                read_at: n.readAt,
+                created_at: n.createdAt,
+            }),
+        ),
         notificationPreferences: Object.entries(sources.notifPrefs)
             .filter(([key]) => key.startsWith(`${person.id}:`))
             .flatMap(([key, prefs]) =>
@@ -943,49 +948,49 @@ function rowsOf(sources: PersonalDataSources): Record<(typeof SECTIONS)[number],
                     metadata: null,
                 })
             }),
-        activity: sources.audit
-            .filter((e) => e.actorUserId === person.id)
-            .sort(byTime((e) => e.at))
-            .map((e) =>
-                exportRow('activity', {
-                    org_id: e.orgSlug ?? null,
-                    action: e.action,
-                    subject_type: e.subjectType,
-                    credential_kind: null,
-                    at: e.at,
-                }),
-            ),
-        jobs: sources.jobs
-            .filter((j) => j.requestedBy === person.id)
-            .sort(byTime((j) => j.createdAt))
-            .map((j) =>
-                exportRow('jobs', {
-                    id: j.id,
-                    org_id: j.orgSlug,
-                    kind: j.kind,
-                    status: j.status,
-                    attempt: j.attempt ?? 1,
-                    created_at: j.createdAt,
-                    updated_at: j.timeline.at(-1)?.at ?? j.createdAt,
-                }),
-            ),
+        activity: oldestFirst(
+            sources.audit.filter((e) => e.actorUserId === person.id),
+            (e) => e.at,
+        ).map((e) =>
+            exportRow('activity', {
+                org_id: e.orgSlug ?? null,
+                action: e.action,
+                subject_type: e.subjectType,
+                credential_kind: null,
+                at: e.at,
+            }),
+        ),
+        jobs: oldestFirst(
+            sources.jobs.filter((j) => j.requestedBy === person.id),
+            (j) => j.createdAt,
+        ).map((j) =>
+            exportRow('jobs', {
+                id: j.id,
+                org_id: j.orgSlug,
+                kind: j.kind,
+                status: j.status,
+                attempt: j.attempt ?? 1,
+                created_at: j.createdAt,
+                updated_at: j.timeline.at(-1)?.at ?? j.createdAt,
+            }),
+        ),
         schedules: [],
         webhookEndpoints: [],
-        inboundMail: sources.inbound
-            .filter((m) => m.fromEmail.toLowerCase() === email)
-            .sort(byTime((m) => m.createdAt))
-            .map((m) =>
-                exportRow('inboundMail', {
-                    id: m.id,
-                    org_id: m.orgSlug,
-                    from_email: m.fromEmail,
-                    subject: m.subject,
-                    body_text: null,
-                    body_html: null,
-                    status: m.status,
-                    received_at: m.createdAt,
-                }),
-            ),
+        inboundMail: oldestFirst(
+            sources.inbound.filter((m) => m.fromEmail.toLowerCase() === email),
+            (m) => m.createdAt,
+        ).map((m) =>
+            exportRow('inboundMail', {
+                id: m.id,
+                org_id: m.orgSlug,
+                from_email: m.fromEmail,
+                subject: m.subject,
+                body_text: null,
+                body_html: null,
+                status: m.status,
+                received_at: m.createdAt,
+            }),
+        ),
         peopleDirectory: sources.directory
             .filter((d) => d.personId === person.id)
             .sort((a, b) => a.firstSeenAt.localeCompare(b.firstSeenAt))

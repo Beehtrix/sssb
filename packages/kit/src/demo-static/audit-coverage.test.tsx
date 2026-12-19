@@ -4,7 +4,7 @@ import { loadAppMessages } from '@sssb/app-config/messages'
 import { NextIntlClientProvider } from 'next-intl'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
     FRAMEWORK_AUDIT_ACTIONS,
     type FrameworkAuditAction,
@@ -73,7 +73,11 @@ async function renderWorld(options: DemoWorldOptions = {}): Promise<{ current: W
 const unmounts: Array<() => void> = []
 afterEach(() => {
     for (const unmount of unmounts.splice(0)) act(unmount)
+    vi.useRealTimers()
 })
+
+const T0 = Date.parse('2026-11-17T12:00:00.000Z')
+const MINUTE = 60_000
 
 describe("the demo's audit trail", () => {
     it("writes every verb of the server's list, or names it here with why, and never both", () => {
@@ -87,6 +91,8 @@ describe("the demo's audit trail", () => {
     })
 
     it('records a submitted job, a fired schedule, and a delivery delivered and one dead, as the server does', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(T0)
         const world = await renderWorld({ teamSchedules: { 'quiet-dockets': { type: 'interval', everyMinutes: 60 } } })
         act(() => world.current.signIn('fixture-lead'))
         act(() => world.current.setActiveOrgSlug('depot'))
@@ -107,8 +113,12 @@ describe("the demo's audit trail", () => {
             }),
         ])
 
+        // Ten minutes on, with the clock not advanced: the drain's rows are dated then, as the server's (never at the
+        // moment the demo opened).
+        vi.setSystemTime(T0 + 10 * MINUTE)
         act(() => world.current.runDueDeliveriesNow())
         expect(rows('webhook.delivered').length).toBeGreaterThan(0)
+        expect(rows('webhook.delivered')[0]!.at).toBe(new Date(T0 + 10 * MINUTE).toISOString())
         expect(rows('webhook.delivered')[0]).toMatchObject({
             actorUserId: WEBHOOKS_AUDIT_ACTOR,
             subjectType: 'WebhookDelivery',
@@ -118,16 +128,12 @@ describe("the demo's audit trail", () => {
 
         // The schedule fires an hour on, and the job it starts queues its deliveries; the endpoint is turned off before
         // they are attempted, so they die, as the server's drain records it.
-        act(() => world.current.clock.advance(61 * 60_000))
+        act(() => world.current.clock.advance(61 * MINUTE))
         act(() => world.current.toggleEndpoint(world.current.endpoints[0]!.id, false))
         const fired = rows('schedule.fired').find((entry) => entry.orgSlug === 'depot')
         // Dated on the world clock the advance moved, as the server's rows take the database's (world) now: never the
         // time before it.
-        const spawned = world.current.jobs.find(
-            (j) => j.id === (fired?.detail as { jobId?: string } | undefined)?.jobId,
-        )
-        expect(fired?.at).toBe(spawned?.createdAt)
-        expect(Date.parse(fired!.at)).toBeGreaterThan(Date.now() + 60 * 60_000)
+        expect(fired?.at).toBe(new Date(T0 + 10 * MINUTE + 61 * MINUTE).toISOString())
         expect(fired).toMatchObject({
             actorUserId: SCHEDULER_AUDIT_ACTOR,
             subjectType: 'JobSchedule',
@@ -135,7 +141,7 @@ describe("the demo's audit trail", () => {
             detail: { jobKind: 'quiet-dockets', jobId: expect.any(String) },
         })
         act(() => world.current.runDueDeliveriesNow())
-        expect(Date.parse(rows('webhook.dead')[0]!.at)).toBeGreaterThan(Date.now() + 60 * 60_000)
+        expect(rows('webhook.dead')[0]!.at).toBe(new Date(T0 + 10 * MINUTE + 61 * MINUTE).toISOString())
         expect(rows('webhook.dead')[0]).toMatchObject({
             actorUserId: WEBHOOKS_AUDIT_ACTOR,
             subjectType: 'WebhookDelivery',
