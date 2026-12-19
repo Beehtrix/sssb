@@ -40,7 +40,8 @@ const KEPT_AUTH_FILES = [DEV_SECRET_FILE, ERASURE_LOG_KEY_FILE]
  * `erasure.json` ./auth.ts keeps, what erasures did to the accounts: deleted, or removed from their teams), its
  * pending invitations (`invites.json`, which an erasure's `revokeInvites` takes the person's out of), and its people's
  * second factors (`second-factor.json`, ./second-factor-store.ts: an authenticator's secret, the backup-code hashes, the
- * step last used and the lockout, which a deleted account's erasure drops), and what team management did
+ * step last used and the lockout, which a deleted account's erasure drops, and beside them the backup codes the people
+ * wrote down, `backup-code-notebook.json`, which the demo fill reads), and what team management did
  * (`team.json`, roles changed and members removed; `org-names.json`, teams renamed: safeinsights/sssb#123). A deployment's
  * identity provider is not in a database's backup, so a restore leaves it as it is, and the tick's replay rightly does
  * not take the provider's half of an erasure again (safeinsights/sssb#398). Like the erasure log beside it, a snapshot
@@ -49,7 +50,14 @@ const KEPT_AUTH_FILES = [DEV_SECRET_FILE, ERASURE_LOG_KEY_FILE]
  * overlay still applies to them: an account an erasure deleted stays out of every list (`deleted`), and one it kept
  * stays off the teams it was removed from (`leftOrgs`).
  */
-const RESTORE_KEPT_AUTH_FILES = ['erasure.json', 'invites.json', 'second-factor.json', 'team.json', 'org-names.json']
+const RESTORE_KEPT_AUTH_FILES = [
+    'erasure.json',
+    'invites.json',
+    'second-factor.json',
+    'backup-code-notebook.json',
+    'team.json',
+    'org-names.json',
+]
 
 /**
  * The erasure log, inside the fake store (`personal-data-log/` keys, ../../server-lib/erasure-log.ts). A deployment's

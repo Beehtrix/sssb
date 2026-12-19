@@ -384,7 +384,7 @@ interface CliLoginCodesTable {
 /** The restore guard's counter, one row per tenant (0044, ../personal-token-restore-guard.ts). */
 interface PersonalTokenRestoreGuardTable {
     tenant_id: string
-    beat: ColumnType<string | number, string | number | undefined, string | number>
+    beat: ColumnType<string, string | number | undefined, string | number>
 }
 
 /** A device login's request (migration 0043, safeinsights/sssb#108): hashes of its codes, never the codes. */

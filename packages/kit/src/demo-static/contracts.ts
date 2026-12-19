@@ -14,6 +14,7 @@ import type { SmsMessageRow } from '../components/simulator/messages-app'
 import type { FeatureFlag } from '../components/simulator/snapshots-app'
 import type { PickerChallenge, PickerVerifyResult } from '../components/auth/people-picker'
 import type { SecondFactorKind } from '../components/auth/second-factor-step'
+import type { DemoFillSources } from '../components/demo-fill/control'
 import type { PendingAgreement } from '../core/agreements'
 import type { DemoSecondFactorRequirement } from './second-factor-requirement'
 import type {
@@ -313,6 +314,11 @@ export interface DemoWorld {
     stepUpNeeded(maxAgeMinutes: number): { enrol: boolean } | null
     /** The code an authenticator app would show for a Simulator People-tab key (`person:<id>`) now, or none. */
     authenticatorCode: (key: string) => Promise<string | null>
+    /**
+     * The demo fill's sources (`@sssb/kit/components/demo-fill`): what the person a field names (a sign-in's code step),
+     * else the signed-in person, would type there. Stable across renders.
+     */
+    demoFillSources: DemoFillSources
     signOut: () => void
     saveProfile: (values: { name: string }) => void
 

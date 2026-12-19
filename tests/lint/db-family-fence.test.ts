@@ -99,6 +99,8 @@ const POSTGRES_FAMILY: Readonly<Record<string, string>> = {
         "the framework's half of the family's isolation proofs: the audit purge's grants, scope and bound",
     'db/login-sweep-proofs.ts':
         "the framework's half of the family's isolation proofs: the login sweep's grants, scope, grace and bound",
+    'db/value-type-proofs.ts':
+        "the framework's half of the family's engine proofs: one SELECT of typed literals, whose JavaScript types every engine must agree on",
     'db/person-eraser.ts':
         "a migration helper: writes an app table's person eraser, a Postgres SECURITY DEFINER function",
     'db/person-eraser-proofs.ts': "the family's eraser proofs: reads pg_proc and calls the eraser as app_user",

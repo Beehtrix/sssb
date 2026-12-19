@@ -25,6 +25,8 @@ import { NOTIFICATION_CHANNELS_IN_USE } from '../../core/notifications'
 import { resolveWorldStart } from '../../core/presets'
 import { sameOriginPath } from '../../core/same-origin-path'
 import { useTours } from '../../demo-static/tour/use-tours'
+import { DemoFillProvider } from '../demo-fill/control'
+import { serverDemoFillSources } from '../demo-fill/server-sources'
 import { installActorLogFrames } from './actor-log-frames'
 import type { ScrubResult } from './errors-app'
 import type { InboundComposeInput } from './inbound-app'
@@ -829,10 +831,15 @@ export function SimulatorHost({
     }
 
     const world = useMemo<SimulatorWorld>(() => ({ jobs: jobsData }), [jobsData])
+    // The demo fill on the page's secret fields (`@sssb/kit/components/demo-fill`): what the simulated person would type,
+    // from the route the People tab's readout asks. In the product's pane, so its copy names no panel.
+    const fillSources = useMemo(() => serverDemoFillSources(API), [])
 
     return (
         <div style={{ display: 'flex', minHeight: '100vh', alignItems: 'stretch' }}>
-            <div style={{ flex: 1, minWidth: 0 }}>{children}</div>
+            <div style={{ flex: 1, minWidth: 0 }}>
+                <DemoFillProvider sources={fillSources}>{children}</DemoFillProvider>
+            </div>
             <SimulatorWorldContext.Provider value={world}>
                 <ScriptNonceProvider nonce={nonce}>
                     <SimulatorPanel

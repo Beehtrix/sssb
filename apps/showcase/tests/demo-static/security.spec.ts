@@ -7,7 +7,8 @@ import { TOTP_PERIOD_SECONDS, totpCode } from '@sssb/kit/testing/e2e'
  * The same walk as the simulated app's security spec, from `file://`: set up an authenticator app, sign in with a code
  * and with a backup code, replace the backup codes and remove the app, every sensitive change asking for a proof first.
  * The demo's world keeps the factors in memory, so each test starts with none, and the Simulator's People tab shows the
- * code the person's app would give, which is how the sign-in's code is read without a phone.
+ * code the person's app would give, which is how the sign-in's code is read without a phone. The last test walks it with
+ * only the demo's fill typing the codes.
  */
 const indexUrl = `file://${path.resolve(__dirname, '../../dist-demo/index.html')}`
 const PERSON = 'person-guest'
@@ -109,4 +110,50 @@ test('set up an authenticator app, sign in with it and a backup code, replace th
     await signOut(page)
     await startSignIn(page)
     await expect(page.getByTestId('signed-in-as')).toBeVisible()
+})
+
+test("the demo's fill sets up an app and signs in with its code and a backup code, with nothing typed", async ({
+    page,
+}) => {
+    await page.goto(indexUrl)
+    await startSignIn(page)
+    await expect(page.getByTestId('signed-in-as')).toBeVisible()
+
+    // Setting up: the fill types the code the app shows for the secret on the page.
+    await clickUserMenuItem(page, 'menu-security')
+    await page.getByTestId('security-set-up').click()
+    await page.getByTestId('demo-fill-setup-code').click()
+    await expect(page.getByTestId('security-code')).toHaveValue(/^\d{6}$/)
+    await page.keyboard.press('Enter')
+    const codes = await shownBackupCodes(page)
+    await saveBackupCodes(page)
+
+    // Signing in: the fill types the person's current code, and focus is left in the field for Enter.
+    await signOut(page)
+    await startSignIn(page)
+    await expect(page.getByTestId('second-factor-step')).toBeVisible()
+    await page.getByTestId('demo-fill-authenticator-code').click()
+    await expect(codeField(page)).toHaveValue(/^\d{6}$/)
+    await page.keyboard.press('Enter')
+    await expect(page.getByTestId('signed-in-as')).toBeVisible()
+
+    // And a backup code: one the person wrote down, as the panel showed it.
+    await signOut(page)
+    await startSignIn(page)
+    await page.getByTestId('second-factor-choose-backup').click()
+    await page.getByTestId('demo-fill-backup-code').click()
+    await expect(codeField(page)).toHaveValue(codes[0]!)
+    await page.keyboard.press('Enter')
+    await expect(page.getByTestId('signed-in-as')).toBeVisible()
+
+    // A sensitive change asks for a proof, which the fill gives too. The app's codes for this step and the next were used
+    // to set it up and sign in, so it has none until the clock moves on, and says so; a backup code is there at once.
+    await clickUserMenuItem(page, 'menu-security')
+    await page.getByTestId('security-new-codes').click()
+    await expect(page.getByTestId('confirm-identity')).toBeVisible()
+    await page.getByTestId('confirm-identity-switch').click()
+    await page.getByTestId('demo-fill-backup-code').click()
+    await expect(page.getByTestId('confirm-identity-code')).toHaveValue(codes[1]!)
+    await page.keyboard.press('Enter')
+    expect(await shownBackupCodes(page)).toHaveLength(10)
 })

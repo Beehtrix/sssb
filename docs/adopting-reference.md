@@ -1335,6 +1335,9 @@ not the gate a `service/` route needs (safeinsights/sssb#942).
       the two it imports. The bytes then pass through your
       proxy, where Next takes 10 MB of a body, so a larger ceiling also needs `experimental.proxyClientMaxBodySize` in
       `next.config.ts`.
+    - A machine upload's download under `pnpm dev` is a link from `getSignedDownloadUrl`, which is signed and expires as
+      S3's does; the route that serves it, which the generated app does not have either, calls `refuseUnsignedDownload`
+      (`@sssb/kit/adapters/fake/storage`), as the showcase's `apps/showcase/src/app/api/storage/[...key]/route.ts` does.
     - An upload nobody confirmed is expired after 2 days by a rule `SssbApp` puts on its bucket. A bucket of your own
       needs the same rule on `machine-uploads-staged/`.
     - A caller you cannot change, and that posts more than 1 MB, cannot be served behind the distribution. An API Gateway
@@ -1762,7 +1765,8 @@ for a person who is signed in, with the frame `frameGlueProps` builds for `(prot
 its own link back to the app (`homeHref`), for a session pending a second factor.
 
 - **Simulated mode** needs nothing: the page runs the screen (`@sssb/kit/components/auth/security-screen`) over the Simulator's routes under `pnpm dev`. The static demo does not use the page or the routes: its shell renders the same screen over the world's in-memory client (`DemoShell`'s `security` route). A person who sets one up is then asked for a code when
-  they sign in through the picker, and the Simulator's People tab shows the code their app would give.
+  they sign in through the picker, and the Simulator's People tab shows the code their app would give. Each code field
+  also carries the demo fill, a button that types it (`@sssb/kit/components/demo-fill`).
 - **Real mode** loads `RealPendingSecurityScreen` (`@sssb/kit/adapters/real/pending-security-screen`, which wraps
   `RealSecurityScreen`) with `import()`, under `RealAuthProviders`, and needs the Clerk instance's authenticator-app and backup-code multi-factor strategies turned
   on. It has run only with Clerk faked; cutover row `auth-dev` lists the live walk and what to note.

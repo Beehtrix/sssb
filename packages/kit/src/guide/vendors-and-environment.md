@@ -69,6 +69,15 @@ Read this before adding a vendor SDK, reading configuration or the environment, 
   receiver inside your network is reached through a public address of its own. A delivery's recorded error, which the
   endpoint's admins read, names no address or socket error: `refused: no public address`, `connection failed`,
   `timed out`, an HTTP status.
+- Under `pnpm dev` a download link, `storage.getSignedDownloadUrl(key, expiresInSeconds?)`, behaves like S3's: a path
+  into your own app that carries `expires` (Unix seconds) and `signature` (an HMAC over the key and that expiry) in its
+  query. It lives `expiresInSeconds` (900 by default; a copy of a person's data gets 300) and needs no session, since the
+  link is the authority. The generated app has no route that serves it. One you write opens with the simulated-mode 404,
+  then answers with the 403 from `refuseUnsignedDownload(request, key)` (`@sssb/kit/adapters/fake/storage`), which
+  refuses a link with no signature, a signature for another key or another expiry, or an expiry past, before it reads
+  the object. A route that skips it serves any stored key to anyone who has its path, on a hosted demo too. Store the
+  key, never a link, and mint a link when someone asks: a stored link fails after its lifetime in dev now, as it does in
+  production.
 - Declare which of SSSB's optional ports the app uses in `config/params.ts`'s `ports` (`llm`, `email`, `inboundEmail`,
   `jobs`, `storage`). A port the app does not use is `none`, never configured with placeholder values.
 - `pnpm dev` stays hermetic: no docker, no credentials, no network. Never add `next/font/google`, telemetry, or
