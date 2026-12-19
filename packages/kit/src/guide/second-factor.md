@@ -79,13 +79,16 @@ Read this before touching sign-in, the security page, the second-factor setting,
 - An account with no factor set up is protected only once its owner sets one up: whoever holds its password can sign
   in as pending and enrol first.
 - A simulated world models an authenticator app (each code good once, one step ahead of the clock), backup codes, the
-  lockout after five wrong codes and the session's record of when it last passed a second factor. It does not model a
-  phone and its texted codes, an emailed code for a new device, a passkey, or the identity provider's reverification
-  window before a change to the account's factors (the simulated world asks for a code every time): walk those live
-  (cutover row `auth-second-factor`). Its secret fields carry the
-  demo fill: a stand-in for the person's authenticator app or password manager ("In Ana's authenticator app"), which
-  says it is the demo's, outside the app, and holds what the simulated person would type (the app's current code, a
-  backup code they wrote down, the set-up's code) behind Show, Copy and Fill. A real build renders and ships none of it.
+  lockout after five wrong codes, the session's record of when it last passed a second factor, and the identity
+  provider's reverification window as SSSB models Clerk's: a person with no second factor whose session's last check
+  (its sign-in, or a password or code since) is older than 10 minutes proves their password before setting one up, and a
+  removal or a renewal asks a code every time. Each simulated person has a password for that step alone (sign-in asks
+  none); `SIMULATED_REVERIFICATION_MINUTES` on the dev server sets another window. It does not model a phone and its
+  texted codes, an emailed code for a new device, a passkey, Clerk's two-step `multi_factor` check, or Clerk's own
+  lockout, and the levels it asks are SSSB's model, not measured: walk those live (cutover row `auth-second-factor`).
+  Its secret fields carry the demo fill: a stand-in for the person's authenticator app or password manager ("In Ana's
+  authenticator app"), which says it is the demo's, outside the app, and holds what the simulated person would type (the
+  app's current code, a backup code they wrote down, the set-up's code, their password) behind Show, Copy and Fill. A real build renders and ships none of it.
   A secret field of your own renders the same slot beside its input,
   `<DemoFill secret={{ kind: 'authenticator-code' }} onFill={(value) => setCode(value)} />` from
   `@sssb/kit/components/demo-fill`, which renders nothing outside a simulated world; a secret of your own is a kind of
