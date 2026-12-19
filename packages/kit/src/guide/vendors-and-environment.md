@@ -72,8 +72,8 @@ Read this before adding a vendor SDK, reading configuration or the environment, 
 - Under `pnpm dev` a download link, `storage.getSignedDownloadUrl(key, expiresInSeconds?)`, behaves like S3's: a path
   into your own app that carries `expires` (Unix seconds) and `signature` (an HMAC over the key and that expiry) in its
   query. It lives `expiresInSeconds` (900 by default; a copy of a person's data gets 300) and needs no session, since the
-  link is the authority. The generated app has no route that serves it. An app that keeps storage mounts SSSB's, one
-  line at `src/app/api/storage/[...key]/route.ts`:
+  link is the authority. The generated app has no route that serves it. An app that keeps storage mounts SSSB's at
+  `/api/storage/[...key]`, a `route.ts` of one line:
   `export { simulatedDownloadGET as GET } from '@sssb/kit/server-lib/simulated-storage-handlers'`. It answers 404
   outside simulated mode, and 403 to a link with no signature, a signature for another key or another expiry, or an
   expiry past, before it reads the object. A route of your own at that path fails the authorization scan, since a copy
