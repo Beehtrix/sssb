@@ -72,7 +72,7 @@ export async function up(db: Kysely<any>): Promise<void> {
         .addCheckConstraint('cli_login_codes_challenge_check', sql`code_challenge ~ '^[A-Za-z0-9_-]{43}$'`)
         .addCheckConstraint(
             'cli_login_codes_redirect_check',
-            sql`redirect_uri ~ '^http://(127[.]0[.]0[.]1|[[]::1[]]):[0-9]{1,5}(/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)*/?$'
+            sql`redirect_uri ~ '^http://(127[.]0[.]0[.]1|[[]::1[]]):[0-9]{1,5}/callback$'
                 AND char_length(redirect_uri) <= 200`,
         )
         .addCheckConstraint(

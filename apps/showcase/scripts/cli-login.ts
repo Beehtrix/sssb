@@ -44,7 +44,8 @@ export async function startLoopbackLogin(options: LoopbackLoginOptions): Promise
     const origin = options.origin.replace(/\/+$/, '')
     // The code, the verifier and the token cross this connection: https, but for an app on this machine.
     const { protocol, hostname: host } = new URL(origin)
-    const onThisMachine = ['localhost', '127.0.0.1', '[::1]'].includes(host) || host.endsWith('.localhost')
+    // Only names Node itself keeps on this machine: not `*.localhost`, which a resolver may forward.
+    const onThisMachine = ['localhost', '127.0.0.1', '[::1]'].includes(host)
     if (protocol !== 'https:' && !(protocol === 'http:' && onThisMachine)) {
         throw new Error(`refusing to sign in over ${protocol} to ${host}: use https`)
     }

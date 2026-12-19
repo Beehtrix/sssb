@@ -17,11 +17,14 @@ const KNOWN_ERRORS = ['invalid-request', 'invalid-label', 'invalid-expiry', 'era
  */
 export function CliLoginApproval({
     search,
+    team,
     onApprove,
     navigate = (url) => window.location.assign(url),
 }: {
     /** The page's query string, with or without its `?`. */
     search: string
+    /** The team the token will act in: the session's active team, as the page knows it (its slug, or its name). */
+    team: string
     /** Approves and resolves to the address to send the browser to. */
     onApprove: (input: {
         redirectUri: string
@@ -120,7 +123,7 @@ export function CliLoginApproval({
                 {t('title')}
             </Title>
             <Stack gap="md">
-                <Text size="sm">{t('intro')}</Text>
+                <Text size="sm">{t('intro', { team })}</Text>
                 <Text size="sm" c="gray.7">
                     {t('address', { address })}
                 </Text>

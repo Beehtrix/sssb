@@ -144,7 +144,7 @@ async function proveChecks({ db, expect, alphaTenantId }: RlsProofContext, orgId
                     user_id: `clc-check-${stamp}`,
                     code_hash: hashOf(`check-${randomUUID()}`),
                     code_challenge: 'A'.repeat(43),
-                    redirect_uri: 'http://[::1]:8080/cb',
+                    redirect_uri: 'http://[::1]:8080/callback',
                     label: 'cli',
                     expires_in_days: null,
                     expires_at: new Date(Date.now() + 60_000),
@@ -167,6 +167,11 @@ async function proveChecks({ db, expect, alphaTenantId }: RlsProofContext, orgId
         'http://localhost:1/cb',
         'http://evil.test/cb',
         'http://127.0.0.1/cb',
+        'http://127.0.0.1:1/cb',
+        'http://127.0.0.1:1/callback/',
+        'http://127.0.0.1:1/evil.test/callback',
+        'http://127.0.0.1:1//evil.test/',
+        'http://127.0.0.1:1/callback?x=1',
     ]) {
         expect(/cli_login_codes_redirect_check/.test(await insert({ redirect_uri: redirect }))).toBe(true)
     }

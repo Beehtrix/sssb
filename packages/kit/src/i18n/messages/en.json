@@ -731,7 +731,7 @@
     },
     "cliLogin": {
         "title": "Sign in a command-line tool",
-        "intro": "Approving gives this tool a personal API token that acts as you in your current team.",
+        "intro": "Approving gives this tool a personal API token that acts as you in the team {team}.",
         "address": "The tool is waiting at {address}. Approve only if you started it in your terminal.",
         "labelLabel": "Token name",
         "defaultLabel": "Command-line tool",

@@ -20,12 +20,13 @@ const h = vi.hoisted(() => ({
     user: null as AuthUser | null,
     covers: false,
     stepUp: null as Error | null,
+    member: { role: 'member', restricted: false } as MemberStanding | null,
 }))
 vi.mock('../adapters/index', async () => ({
     db: (await import('../adapters/fake/db')).fakeDb,
     auth: {
         requireUser: () => Promise.resolve(h.user),
-        getMember: () => Promise.resolve({ role: 'member', restricted: false } as MemberStanding),
+        getMember: () => Promise.resolve(h.member),
         listMembers: () => Promise.resolve([]),
         secondFactorCoversPerson: () => Promise.resolve(h.covers),
     },
@@ -61,6 +62,7 @@ beforeEach(async () => {
     }
     h.covers = false
     h.stepUp = null
+    h.member = { role: 'member', restricted: false } as MemberStanding
 })
 
 /** A CLI's PKCE pair. */
@@ -147,6 +149,13 @@ describe('the command-line login, end to end', () => {
             expect(bad.status).toBe(400)
             expect((await trade({ code, codeVerifier: verifier, redirectUri: REDIRECT })).status).toBe(400)
         }
+        expect(await listOwnPersonalTokens(harbor, h.user!.id)).toEqual([])
+    })
+
+    test('a person removed from the team after approving gets nothing for the code', async () => {
+        const { code, verifier } = await approved()
+        h.member = null
+        expect((await trade({ code, codeVerifier: verifier, redirectUri: REDIRECT })).status).toBe(400)
         expect(await listOwnPersonalTokens(harbor, h.user!.id)).toEqual([])
     })
 

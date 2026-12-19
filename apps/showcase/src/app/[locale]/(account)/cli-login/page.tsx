@@ -17,7 +17,8 @@ export default async function CliLoginPage({
 }) {
     const { locale } = await params
     setRequestLocale(locale)
-    if (!(await auth.getCurrentUser())) {
+    const user = await auth.getCurrentUser()
+    if (!user) {
         const query = await searchParams
         const back = new URL(`/${locale}/cli-login`, 'http://same-origin.invalid')
         for (const key of ['redirect_uri', 'code_challenge', 'code_challenge_method', 'state', 'label']) {
@@ -26,5 +27,5 @@ export default async function CliLoginPage({
         }
         redirect(`/${locale}${auth.signInPath(back.pathname + back.search)}`)
     }
-    return <CliLoginGlue locale={locale} simulated={isSimulated} />
+    return <CliLoginGlue locale={locale} simulated={isSimulated} team={user.orgSlug} />
 }

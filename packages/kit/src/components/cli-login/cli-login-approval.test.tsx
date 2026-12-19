@@ -38,7 +38,7 @@ async function mount(
         root.render(
             <NextIntlClientProvider locale="en" messages={enFramework}>
                 <MantineProvider>
-                    <CliLoginApproval search={search} onApprove={onApprove} navigate={navigate} />
+                    <CliLoginApproval search={search} team="depot" onApprove={onApprove} navigate={navigate} />
                 </MantineProvider>
             </NextIntlClientProvider>,
         )

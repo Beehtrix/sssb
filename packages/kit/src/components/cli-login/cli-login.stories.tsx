@@ -13,7 +13,7 @@ const query = (more: Record<string, string> = {}) =>
 
 const frame = (search: string, onApprove: () => Promise<string> = () => Promise.resolve('#approved')) => (
     <Stack maw={560} p="md">
-        <CliLoginApproval search={search} onApprove={onApprove} navigate={() => undefined} />
+        <CliLoginApproval search={search} team="depot" onApprove={onApprove} navigate={() => undefined} />
     </Stack>
 )
 

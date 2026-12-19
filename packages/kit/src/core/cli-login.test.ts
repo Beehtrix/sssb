@@ -8,43 +8,47 @@ import {
 } from './cli-login'
 
 describe('a loopback redirect (RFC 8252)', () => {
-    test.each([
-        'http://127.0.0.1:53682/callback',
-        'http://[::1]:8080/cb',
-        'http://127.0.0.1:1/',
-        'http://127.0.0.1:65535/a/b-c/d.e_f~/',
-    ])('takes %s', (value) => {
-        expect(loopbackRedirect(value)).toBe(value)
-    })
+    test.each(['http://127.0.0.1:53682/callback', 'http://[::1]:8080/callback', 'http://127.0.0.1:65535/callback'])(
+        'takes %s',
+        (value) => {
+            expect(loopbackRedirect(value)).toBe(value)
+        },
+    )
 
     test.each([
-        ['localhost, which a resolver may point anywhere', 'http://localhost:1/cb'],
-        ['https', 'https://127.0.0.1:1/cb'],
-        ['an upper-case scheme', 'HTTP://127.0.0.1:1/cb'],
-        ['another address', 'http://127.0.0.2:1/cb'],
-        ['an IPv4-mapped IPv6 form', 'http://[::ffff:127.0.0.1]:1/cb'],
-        ['no port', 'http://127.0.0.1/cb'],
-        ['port 0', 'http://127.0.0.1:0/cb'],
-        ['port 65536', 'http://127.0.0.1:65536/cb'],
-        ['a zero-padded port', 'http://127.0.0.1:080/cb'],
+        ['localhost, which a resolver may point anywhere', 'http://localhost:1/callback'],
+        ['https', 'https://127.0.0.1:1/callback'],
+        ['an upper-case scheme', 'HTTP://127.0.0.1:1/callback'],
+        ['another address', 'http://127.0.0.2:1/callback'],
+        ['an IPv4-mapped IPv6 form', 'http://[::ffff:127.0.0.1]:1/callback'],
+        ['no port', 'http://127.0.0.1/callback'],
+        ['port 0', 'http://127.0.0.1:0/callback'],
+        ['port 65536', 'http://127.0.0.1:65536/callback'],
+        ['a zero-padded port', 'http://127.0.0.1:080/callback'],
         ['no path', 'http://127.0.0.1:1'],
         ['an empty segment, read as another host by some local servers', 'http://127.0.0.1:1//evil.test/'],
-        ['a dot segment', 'http://127.0.0.1:1/./cb'],
-        ['a dot-dot segment', 'http://127.0.0.1:1/a/../cb'],
-        ['a query', 'http://127.0.0.1:1/cb?x=1'],
-        ['a fragment', 'http://127.0.0.1:1/cb#x'],
-        ['a user', 'http://u@127.0.0.1:1/cb'],
-        ['a percent-encoding', 'http://127.0.0.1:1/c%2Fb'],
-        ['a backslash', 'http://127.0.0.1:1/c\\b'],
-        ['white space', 'http://127.0.0.1:1/c b'],
+        ['another path', 'http://127.0.0.1:1/cb'],
+        ['a trailing slash', 'http://127.0.0.1:1/callback/'],
+        [
+            'a host in the path, which a local path-style proxy would forward to',
+            'http://127.0.0.1:1/evil.test/callback',
+        ],
+        ['a dot segment', 'http://127.0.0.1:1/./callback'],
+        ['a dot-dot segment', 'http://127.0.0.1:1/a/../callback'],
+        ['a query', 'http://127.0.0.1:1/callback?x=1'],
+        ['a fragment', 'http://127.0.0.1:1/callback#x'],
+        ['a user', 'http://u@127.0.0.1:1/callback'],
+        ['a percent-encoding', 'http://127.0.0.1:1/call%62ack'],
+        ['a backslash', 'http://127.0.0.1:1/call\\back'],
+        ['white space', 'http://127.0.0.1:1/call back'],
         ['too long', `http://127.0.0.1:1/${'a'.repeat(200)}`],
     ])('refuses %s', (_, value) => {
         expect(loopbackRedirect(value)).toBe(null)
     })
 
     test('carries its parameters in a query of its own', () => {
-        expect(loopbackRedirectWith('http://127.0.0.1:1/cb', { code: 'c', state: 's&t' })).toBe(
-            'http://127.0.0.1:1/cb?code=c&state=s%26t',
+        expect(loopbackRedirectWith('http://127.0.0.1:1/callback', { code: 'c', state: 's&t' })).toBe(
+            'http://127.0.0.1:1/callback?code=c&state=s%26t',
         )
         expect(() => loopbackRedirectWith('https://evil.test/cb', { code: 'c' })).toThrow()
     })
@@ -70,7 +74,7 @@ describe('PKCE', () => {
 describe("the approval page's request", () => {
     const query = (over: Record<string, string>) =>
         new URLSearchParams({
-            redirect_uri: 'http://127.0.0.1:1/cb',
+            redirect_uri: 'http://127.0.0.1:1/callback',
             code_challenge: 'A'.repeat(43),
             code_challenge_method: 'S256',
             state: 's',
@@ -82,7 +86,7 @@ describe("the approval page's request", () => {
         expect(cliLoginRequestFrom(query({}))).toEqual({
             ok: true,
             request: {
-                redirectUri: 'http://127.0.0.1:1/cb',
+                redirectUri: 'http://127.0.0.1:1/callback',
                 codeChallenge: 'A'.repeat(43),
                 state: 's',
                 label: 'laptop',
@@ -101,7 +105,7 @@ describe("the approval page's request", () => {
         expect(cliLoginRequestFrom(query({ code_challenge_method: 'plain' }))).toEqual({
             ok: false,
             error: 'invalid-request',
-            redirectUri: 'http://127.0.0.1:1/cb',
+            redirectUri: 'http://127.0.0.1:1/callback',
             state: 's',
         })
         expect(cliLoginRequestFrom(query({ state: 'a b' }))).toMatchObject({ error: 'invalid-request', state: null })

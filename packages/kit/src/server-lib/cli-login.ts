@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
-import { db } from '../adapters/index'
+import { auth, db } from '../adapters/index'
 import {
     isCliLoginChallenge,
     isCliLoginState,
@@ -8,6 +8,7 @@ import {
     loopbackRedirectWith,
 } from '../core/cli-login'
 import { insertCliLoginCode, takeCliLoginCode } from '../db/cli-login-codes'
+import { orgIdentityForId } from '../db/org-lookup'
 import {
     type IssuedPersonalToken,
     PERSONAL_TOKEN_MAX_DAYS,
@@ -137,8 +138,9 @@ export interface CliLoginTrade {
 /**
  * Trades a one-time code for a personal API token: takes the code (once, whatever follows), then checks that the
  * verifier's `S256` is the approved challenge and the redirect is the approved one exactly, and issues the token for
- * the person, team, label and life the approval recorded (`issuePersonalToken`, `via: 'cli-login'`). Null, for one
- * answer, when the code is unknown, used, expired or malformed, or the verifier or the redirect does not match.
+ * the person, team, label and life the approval recorded (`issuePersonalToken`, `via: 'cli-login'`), while the person
+ * is still a member of that team (the auth port's `getMember`). Null, for one answer, when the code is unknown, used,
+ * expired or malformed, the verifier or the redirect does not match, or the person is no longer in the team.
  *
  * It acts as nobody: possession of the code and its verifier is what authorizes it, as an invitation's id authorizes its
  * acceptance. A route that calls it is the login trade the guide's callers-and-tokens topic names, exempt from
@@ -158,6 +160,9 @@ export async function redeemCliLoginCode(trade: CliLoginTrade): Promise<IssuedPe
     const approved = Buffer.from(taken.codeChallenge)
     if (challenge.length !== approved.length || !timingSafeEqual(challenge, approved)) return null
     if (redirectUri !== taken.redirectUri) return null
+    // Still a member of the team now: a code approved just before the person was removed mints nothing after it.
+    const org = await orgIdentityForId(db, tenantId, taken.orgId)
+    if (!org || !(await auth.getMember(org.slug, taken.userId, { tenantId }))) return null
     return issuePersonalToken({
         tenantId,
         orgId: taken.orgId,

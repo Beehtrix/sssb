@@ -32,11 +32,11 @@ const VERIFIER = /^[A-Za-z0-9._~-]{43,128}$/
 /** A state: 1 to 128 unreserved characters, enough for a random value and nothing to smuggle. */
 const STATE = /^[A-Za-z0-9._~-]{1,128}$/
 /**
- * A redirect's path: `/`, or segments of unreserved characters each starting with a letter, digit, `_`, `~` or `-`,
- * with an optional trailing slash. So no empty segment (`//evil.example/`, which a local server on the port may read as
- * another host and redirect to, query and all) and no `.` or `..` segment.
+ * The one path a loopback redirect may have. A free path is a hazard of its own: a local path-style proxy on the
+ * CLI's port (`/<host>/<path>`, as some development proxies forward) would carry the code to the host the path names.
+ * There is no client registration to pin a path per CLI, so SSSB pins one for every CLI.
  */
-const PATH = /^(\/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)*\/?$/
+const CLI_LOGIN_CALLBACK_PATH = '/callback'
 
 /** Whether `value` is a well-formed `S256` code challenge. */
 export function isCliLoginChallenge(value: unknown): value is string {
@@ -56,8 +56,7 @@ export function isCliLoginState(value: unknown): value is string {
 /**
  * The redirect as SSSB stores and compares it, or null when it is not a loopback redirect (RFC 8252 7.3): `http`, the
  * host the literal `127.0.0.1` or `[::1]` (never `localhost`, which a hosts file or a resolver may point elsewhere), an
- * explicit port, a path of non-empty segments of unreserved characters (no `//`, `.` or `..`), and no user, password,
- * query or fragment. The text must already be
+ * explicit port, the path {@link CLI_LOGIN_CALLBACK_PATH}, and no user, password, query or fragment. The text must already be
  * in that form (no case or default port to normalise): the trade compares it with the approved one exactly, so the
  * redirect the code goes to is the one the person approved, and no other site is ever a destination.
  */
@@ -66,7 +65,7 @@ export function loopbackRedirect(value: unknown): string | null {
     const match = /^http:\/\/(127\.0\.0\.1|\[::1\]):([0-9]{1,5})(\/[^?#]*)$/.exec(value)
     if (!match) return null
     const port = Number(match[2])
-    if (port < 1 || port > 65535 || String(port) !== match[2] || match[3] === '' || !PATH.test(match[3]!)) return null
+    if (port < 1 || port > 65535 || String(port) !== match[2] || match[3] !== CLI_LOGIN_CALLBACK_PATH) return null
     return value
 }
 

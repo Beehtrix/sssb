@@ -731,7 +731,7 @@
     },
     "cliLogin": {
         "title": "Iniciar sesión de una herramienta de línea de comandos",
-        "intro": "Al aprobar, esta herramienta recibe un token de API personal que actúa como usted en su equipo actual.",
+        "intro": "Al aprobar, esta herramienta recibe un token de API personal que actúa como tú en el equipo {team}.",
         "address": "La herramienta espera en {address}. Apruébalo solo si la iniciaste en tu terminal.",
         "labelLabel": "Nombre del token",
         "defaultLabel": "Herramienta de línea de comandos",
