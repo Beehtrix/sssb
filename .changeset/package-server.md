@@ -17,11 +17,13 @@ credentials, and fails unless `GET /api/health` answers 2xx. Neither uploads or 
 that health route, `src/app/api/health/route.ts`.
 
 **To adopt.** Copy the starter's `src/app/api/health/route.ts` into your app if it has none. In your deploy pipeline,
-after `pnpm build` in the app, run `pnpm exec sssb package-server` and `pnpm exec sssb check-server` (passing your
-optional ports' switches as `--env STORAGE_PROVIDER=none` and the like, where they are not the defaults), then upload
-`.next/sssb-server/server.zip` and sync `.next/sssb-server/static/` to the assets bucket. Under `SssbApp`'s
-`serverCode`, pass `aws_lambda.Code.fromAsset('<app>/.next/sssb-server/server.zip')` and
-`[aws_s3_deployment.Source.asset('<app>/.next/sssb-server/static')]`, never `fromAsset` of a standalone directory,
+after a real-mode build of the app (`APP_MODE=real pnpm build`, with the deployment's environment or stand-ins for its
+secrets, since the real adapters refuse a missing variable while Next collects each route), run `pnpm exec sssb
+package-server` and `pnpm exec sssb check-server` (passing your optional ports' switches as `--env
+STORAGE_PROVIDER=none` and the like, where they are not the defaults), then upload `.next/sssb-server/server.zip` and
+sync `.next/sssb-server/static/` to the assets bucket. Under `SssbApp`'s `serverCode`, pass `{ code:
+aws_lambda.Code.fromAsset('<app>/.next/sssb-server/server.zip'), staticAssets:
+[aws_s3_deployment.Source.asset('<app>/.next/sssb-server/static')] }`, never `fromAsset` of a standalone directory,
 whose zip follows pnpm's links and leaves the server unable to load its dependencies.
 
 **Now deletable.** A hand-written packaging script that zips the standalone build, rewrites pnpm's links as real

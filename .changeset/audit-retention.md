@@ -1,13 +1,14 @@
 ---
-'@sssb/kit': patch
-'@sssb/cdk': patch
+'@sssb/kit': minor
+'@sssb/cdk': minor
+'@sssb/create': minor
 ---
 
 ### `params.audit.retentionDays`: the scheduled tick purges audit rows older than a period you set
 
 **Kind.** operator
 
-**Action.** optional
+**Action.** required
 
 **What changed.** The audit trail was kept forever, and an app that had to keep it for a period purged it with a
 database role of its own holding DELETE on `audit_events`. Set `params.audit.retentionDays` (a whole number of days
@@ -23,8 +24,11 @@ The tick's answer says what it did (`auditRetention`), and `TickBudget` takes `m
 request is open or has a run due, since SSSB reads them as the request's state; the erasure log, the personal-data
 requests and the agreement acceptances are not touched. Left undefined, nothing changes.
 
-**To adopt.** Add `audit: { retentionDays: undefined as number | undefined }` to `apps/<app>/config/params.ts` (the starter
-has it), and set the number for a deployment that keeps its trail for a period. A deployment not built by `SssbApp`
+**To adopt.** `audit` is now a group of `params` that `SssbApp` reads, and it refuses any key in it but
+`retentionDays` at synth (`SssbApp: params.audit has no <key> (it takes retentionDays)`): an app that kept settings of
+its own under `params.audit` moves them to a group of another name before it upgrades. Add
+`audit: { retentionDays: undefined as number | undefined }` to `apps/<app>/config/params.ts` (the starter has it, so an
+app `@sssb/create` generates has it too), and set the number for a deployment that keeps its trail for a period. A deployment not built by `SssbApp`
 sets `AUDIT_RETENTION_DAYS` itself; a value outside the bounds purges nothing and logs an error on every tick.
 
 **Now deletable.** A database role of the app's own with DELETE on `audit_events`, the migration that grants it, a

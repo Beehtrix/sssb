@@ -31,9 +31,9 @@ export { PERSONAL_TOKENS_MAX_DAILY, PERSONAL_TOKENS_MAX_LIVE } from '../db/perso
  *     authorize(actor, 'create', { type: 'Item', orgId: org.id })
  *
  * The person mints, lists and revokes their tokens through the kit's handlers (`@sssb/kit/server-lib/personal-token-handlers`)
- * and the profile's `PersonalTokensSection`. An app that approves a login of its own (a command-line tool's loopback or
- * device login, which SSSB does not ship yet) issues the token with {@link issuePersonalToken}, after its own
- * `authorize` and step-up.
+ * and the profile's `PersonalTokensSection`. A command-line tool's loopback login is SSSB's (./cli-login.ts, mounted
+ * through ./cli-login-handlers.ts); an app that approves a login of its own (a device login) issues the token with
+ * {@link issuePersonalToken}, after its own `authorize` and step-up.
  *
  * THE TOKEN. `sssb_pat_<tenant>_<secret>`: the tenant's id (32 hex digits, its uuid without hyphens), so the row can be
  * looked up under its tenant's row-level security before the caller is known, and 32 random bytes (64 hex digits).
