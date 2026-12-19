@@ -70,3 +70,7 @@ Read this before writing a query, a migration, a table, a database role or funct
 - After any migration or database change, run the contract tests on real Postgres (`pnpm test:contract` from the
   workspace root). After renumbering or renaming a migration, wipe
   the local `.data` first.
+- The simulated database is one connection behind a mutex, so transactions never overlap under `pnpm dev` or in unit
+  tests, and a race (two mints at the same instant that both pass a count, a `FOR UPDATE` or `SKIP LOCKED` path) cannot
+  show there; a deployment's pooled connections can overlap at READ COMMITTED. Prove a path that depends on it with the
+  contract tests on real Postgres (`pnpm test:contract`).
