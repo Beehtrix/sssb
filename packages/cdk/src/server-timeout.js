@@ -14,7 +14,8 @@ export const SERVER_TIMEOUT_MAX_SECONDS = 180
  * The server's time limit and what tells the server it, for an app's `params.server` (safeinsights/sssb#951), or a
  * thrown error naming what is wrong. `timeoutSeconds`, a whole number of seconds from 30 to 180, is the server
  * function's timeout, and is set as `SERVER_TIMEOUT_SECONDS`, from which @sssb/kit derives the scheduled tick's windows
- * and deadlines (and how long a claimed inbound-mail run is taken to be running). Left out (or undefined), the limit is
+ * and deadlines, and the claims and waits that must outlast one invocation (the kit's `core/server-timeout.ts` lists
+ * them). Left out (or undefined), the limit is
  * 30 seconds and nothing is set, so the server runs as it always did. A key the construct does not know is refused, so
  * a typo is not silently dropped.
  * @param {unknown} server

@@ -44,7 +44,13 @@ prop on `SssbApp` alone would have lied about the windows, so the windows come f
   outlives. Under a longer limit an erasure's steps run until T less 11 seconds and a delivery is claimed until T less
   14, so a tick that overlaps (the tick function's second attempt, an extra rule, a short rate) could claim the same
   request or send the same delivery again. Both are now held for that backoff plus T less 30 seconds (`leaseExtraMs`),
-  none at 30 seconds. A job retry's claim clears `run_after` and holds no lease, so it needs none.
+  none at 30 seconds, and an ended export's cleanup run is put off by as much. The tick passes the extension; a
+  personal-data run a route starts after its response, which passes none, takes it from `SERVER_TIMEOUT_SECONDS`. The
+  delivery drain's other caller is the Simulator, which runs under no limit, so it takes none there (the `db/` layer
+  reads no adapter). A job retry's claim clears `run_after` and holds no lease, so it needs none.
+- **A hold's announcement is waited for past the limit.** A run repairs a missing `-held` (or `-requested`) event only
+  once the call announcing it cannot still be running: a minute, 30 seconds past a 30-second limit. Under a longer
+  limit it is the limit plus the same 30 seconds (`announceGraceMs`).
 - **The tick's function** gets two of the server's invocations and the wait between them with a minute's room,
   `max(2 minutes, 2T + 60 s)`: two minutes at 30 seconds, as before.
 - **The LLM port's 25-second default stays.** Requests reach the server through the distribution, and CloudFront waits
@@ -54,8 +60,9 @@ prop on `SssbApp` alone would have lied about the windows, so the windows come f
 
 ## Consequences
 
-- At 30 seconds, said or not, every window is the constant it always was (`tick-windows.test.ts` pins it), and a
-  deployment that sets nothing gets no new environment variable.
+- At 30 seconds, said or not, every window is the constant it always was (`tick-windows.test.ts` pins it). A
+  deployment whose params leave `server` out gets no new environment variable; one that says 30, as the generated app
+  does, gets `SERVER_TIMEOUT_SECONDS=30`, which the kit reads as it reads none.
 - A route a viewer calls still has 30 seconds through the distribution; the longer limit serves the tick, which
   invokes the server directly, and a job a route runs inline, which then outlives the viewer's request.
 - safeinsights/sssb#475 (a long in-process job starves the tick's later drains) is answered by the guide's rule that

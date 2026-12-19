@@ -17,10 +17,11 @@ by as much as the limit exceeds 30 seconds, so a job a schedule or a retry runs 
 leaves the job retries, the webhook deliveries and the personal-data work their time, and each window keeps its
 distance from the end of the server's time (a delivery's window closes 14 seconds before it, an export's copy stops 3
 before it). At 30 seconds every window is what it was. How long a claimed inbound-mail run is taken to be still running
-is two minutes, or the limit plus 90 seconds when that is longer. The LLM port's default deadline stays 25 seconds:
+is two minutes, or the limit plus 90 seconds when that is longer; a personal-data run's and a webhook delivery's claims,
+and the wait for a hold's announcement, are longer by as much as the limit exceeds 30 seconds. The LLM port's default deadline stays 25 seconds:
 requests through the distribution still get CloudFront's 30 seconds to answer, whatever the function's limit. A value
-out of bounds fails the synth, and on the server a malformed `SERVER_TIMEOUT_SECONDS` fails the tick, naming the
-variable.
+out of bounds fails the synth, and on the server a malformed `SERVER_TIMEOUT_SECONDS` fails what reads it (the tick,
+inbound mail's intake, a personal-data run), naming the variable.
 
 **To adopt.** An app whose in-process jobs need more than 30 seconds inside the tick sets the limit in
 `config/params.ts`:

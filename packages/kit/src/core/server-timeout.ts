@@ -3,8 +3,10 @@
  * platform ends it. Only the deployment knows it (the server cannot see its own function's timeout behind the Lambda
  * Web Adapter), so the deployment says it: `params.server.timeoutSeconds`, which @sssb/cdk's `SssbApp` sets as the
  * server function's timeout and passes to the server as `SERVER_TIMEOUT_SECONDS` (`../adapters/server-timeout.ts`).
- * The scheduled tick's windows and deadlines are derived from it (`tickWindowsFor`, ../db/drain-budget.ts), and so is
- * how long a claimed inbound-mail run is taken to be still running (`inboundRunInFlightMs`, ../inbound-email/intake.ts).
+ * The scheduled tick's windows and deadlines are derived from it (`tickWindowsFor`, ../db/drain-budget.ts), and so are
+ * how long a claimed inbound-mail run is taken to be still running (`inboundRunInFlightMs`, ../inbound-email/intake.ts),
+ * how long a personal-data run and a webhook delivery hold their claims (`leaseExtraMs`, ../server-lib/personal-data.ts
+ * and ../db/webhooks.ts) and how long a hold's announcement is waited for (`announceGraceMs`, the same module).
  *
  * The bounds. Below 30 seconds the tick's windows do not fit: a delivery started at its window's close needs its POST's
  * 10 seconds and about 4 of transactions, and the drains before it need theirs. Above 180 seconds a job the in-process

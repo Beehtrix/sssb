@@ -88,7 +88,7 @@ const servedLocale = (locale: Locale | undefined): Locale => (isLocale(locale) ?
  * NO STEP RUNS INSIDE A REQUEST FUNCTION. `requestErasure`, `approveRequest`, `pauseRequest`, `resumeRequest` and
  * `cancelRequest` only move a request's state. `runPersonalDataRequest` does the work, called by the scheduled tick's
  * drain (`runDuePersonalDataRequests`, ../db/personal-data-drain.ts) for every due request, and by a route after its
- * response if it likes (a hold of 0 days is due at once): a route's 30-second budget is not an erasure's, and a hold of
+ * response if it likes (a hold of 0 days is due at once): a route's time limit is not an erasure's budget, and a hold of
  * 0 must not erase during the request that asked for it.
  *
  * THE LIFE OF AN ERASURE. `requested` (a person's own request, under `selfErase: 'request'`, waiting for an operator)
