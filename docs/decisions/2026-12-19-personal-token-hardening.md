@@ -28,8 +28,8 @@ migration (0042) for the state they need.
     erasure log, and the guide says so.
 
 - **A token minted before the person's current membership began is refused (#1009).** `MemberStanding` gains
-  `memberSince`, the time the membership began, which Clerk's adapter takes from the membership and the fake's from
-  the time it recorded the join (a seeded membership has none). `VerifiedPersonCredential` gains `issuedAt`.
+  `memberSince`, the time the membership began, which Clerk's adapter takes from the membership. The fake's simulated
+  memberships record no time, so it gives none, and a credential is then judged by membership alone. `VerifiedPersonCredential` gains `issuedAt`.
   `abilityActorFromCredential` gives no standing to a credential issued more than five minutes before `memberSince`,
   which allows for skew between the provider's clock and the database's. SSSB's `standingLost` then revokes the
   token (`standing`) once `getMember` confirms the later membership, so the owner's list says why it stopped.
