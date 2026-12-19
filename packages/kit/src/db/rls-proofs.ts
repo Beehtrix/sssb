@@ -15,6 +15,7 @@ import { personalDataProofs } from './personal-data-proofs'
 import { auditRetentionProofs } from './audit-retention-proofs'
 import { loginSweepProofs } from './login-sweep-proofs'
 import { signInsProofs } from './sign-ins-proofs'
+import { valueTypeProofs } from './value-type-proofs'
 import { webhookReplayProofs } from './webhook-replay-proofs'
 import type { DB } from './schema'
 import { runWithTenant } from './with-tenant'
@@ -1629,6 +1630,12 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
     // whatever cursor arrives, with its filters held on every page and a person's own copy of their data never listed.
     // In its own module (./audit-list-proofs.ts).
     await auditListProofs(context)
+
+    // ---- the value types every engine returns: int8, numeric, timestamptz, bool, jsonb, arrays ----
+    //
+    // Not an isolation proof: one query read on pglite, `pg` and the Data API, whose JavaScript values must agree, so
+    // the fake never passes what a deployment breaks. In its own module (./value-type-proofs.ts).
+    await valueTypeProofs(context)
 
     // ---- personal data: `personal_data_requests` and `sssb_erase_person` (0023, safeinsights/sssb#101) ----
     //

@@ -288,7 +288,7 @@ export async function countInboundForWorld(db: DbPort): Promise<number> {
     const row = await db
         .getDb()
         .selectFrom('inbound_emails')
-        .select((eb) => eb.fn.countAll<string | number>().as('count'))
+        .select((eb) => eb.fn.countAll<string>().as('count'))
         .executeTakeFirst()
     return Number(row?.count ?? 0)
 }

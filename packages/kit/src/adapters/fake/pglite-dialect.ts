@@ -19,11 +19,22 @@ import {
  * Every pglite this framework opens — the fake adapter's persisted one and the in-memory one the RLS
  * suite migrates — comes from here, so tests prove the engine configuration the app actually runs.
  *
- * The one override is `date` (OID 1082): handed back as the wire string (`'2026-10-03'`), exactly as
- * the real adapter's pool does (../real/db.ts says why). pglite's default would build a UTC-midnight
- * `Date` — a different wrong answer from `pg`'s local-midnight one, so without this the fake and the
- * real engine disagree on the same row. pglite parses array elements with the element type's parser,
- * so `date[]` follows without a second entry.
+ * pglite's own value types differ from `pg`'s (and from the RDS Data API's, which copies `pg`) on the same row, so the
+ * fake would pass code that production breaks. Each override below hands back what the real adapter's pool does
+ * (../real/db.ts); `db/value-type-proofs.ts` runs one query through every engine and fails on any other JS type:
+ * - `date` (OID 1082): the wire string (`'2026-10-03'`). pglite's default builds a UTC-midnight `Date`, a different
+ *   wrong answer from `pg`'s local-midnight one. `date[]` follows, since pglite parses array elements with the element
+ *   type's parser.
+ * - `int8` (OID 20), so `count(*)`, `sum(int)` and every `bigint` column: the digits as a string, as `pg` returns
+ *   them (it cannot hold 2^53 in a number). pglite's default is a number, or a BigInt past 2^53, which also makes
+ *   `JSON.stringify` throw. `int8[]` follows. `numeric` is a string in both, and needs no override.
+ * - `numeric[]` (OID 1231): an array of numbers, which is what `pg` does (`numeric[]` is the one numeric type it parses
+ *   as floats). pglite builds an array type's parser itself from the element's, so the constructor cannot override it:
+ *   it is passed with every query (`ARRAY_PARSERS`).
+ * - `bytea` (OID 17): a `Buffer`, as `pg` returns; pglite's default is a plain `Uint8Array` with no `toString('hex')`.
+ *
+ * Known differences left as they are: `interval` (`pg` builds a `PostgresInterval` object, pglite the text) and
+ * `timestamp` without a zone (`pg` reads it as local time, pglite as UTC). The kit's tables use neither.
  *
  * `loadDataDir` opens a copy of a database another pglite dumped (`dumpDataDir`), roles and all: the conformance
  * suite's `personal-data` check erases each seed person on a fresh copy of one seeded database.
@@ -32,8 +43,25 @@ export function openPglite(dataDir?: string, options: { loadDataDir?: Blob | Fil
     return new PGlite({
         ...(dataDir === undefined ? {} : { dataDir }),
         ...(options.loadDataDir === undefined ? {} : { loadDataDir: options.loadDataDir }),
-        parsers: { [types.DATE]: (value: string) => value },
+        parsers: {
+            [types.DATE]: (value: string) => value,
+            [types.INT8]: (value: string) => value,
+            [types.BYTEA]: (value: string) => Buffer.from(bytea(value)),
+        },
     })
+}
+
+const bytea = (value: string): Uint8Array => types.parsers[types.BYTEA]!(value) as Uint8Array
+
+/** `numeric[]`'s type OID, which `pg` parses as an array of floats (its `numeric` is a string). */
+const NUMERIC_ARRAY_OID = 1231
+
+/**
+ * The parsers a query is passed rather than the constructor: pglite derives an array type's parser from its element's,
+ * and ignores one the constructor gives for the array's own OID, while a query's own is used.
+ */
+const ARRAY_PARSERS = {
+    [NUMERIC_ARRAY_OID]: (value: string) => types.arrayParser(value, Number.parseFloat, NUMERIC_ARRAY_OID),
 }
 
 /**
@@ -250,7 +278,9 @@ class PGliteConnection implements DatabaseConnection {
     }
 
     async executeQuery<R>(compiledQuery: CompiledQuery): Promise<QueryResult<R>> {
-        const result = await this.client.query<R>(compiledQuery.sql, [...compiledQuery.parameters])
+        const result = await this.client.query<R>(compiledQuery.sql, [...compiledQuery.parameters], {
+            parsers: ARRAY_PARSERS,
+        })
         return {
             rows: result.rows,
             ...(result.affectedRows === undefined ? {} : { numAffectedRows: BigInt(result.affectedRows) }),
