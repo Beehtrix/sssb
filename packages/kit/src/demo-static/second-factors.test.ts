@@ -4,6 +4,12 @@ import { formatBackupCode, NO_SECOND_FACTOR } from '../core/second-factor'
 import { hotp, base32Decode, totpCode, totpStep } from '../core/totp'
 import type { SecondFactorChallenge, SecondFactorClient, SecondFactorOutcome } from '../ports/second-factor'
 import { LOCKOUT_MS, MAX_FAILED_ATTEMPTS } from '../adapters/fake/second-factor-store'
+import {
+    REVERIFICATION_SCENARIOS,
+    SESSION_AGE_MINUTES,
+    scenarioName,
+    walk,
+} from '../adapters/reverification.test.table'
 import { createDemoSecondFactors } from './second-factors'
 
 const START = 1_700_000_000_000
@@ -701,5 +707,17 @@ describe("the reverification window, the fake's", () => {
         longer.endSession('ana')
         s.clock.now += ELEVEN_MINUTES
         expect((await longer.client(() => s.ana).startAuthenticator()).status).toBe('done')
+    })
+})
+
+describe('the reverification table, which the fake and the real client walk the same way', () => {
+    it.each(REVERIFICATION_SCENARIOS.map((row) => [scenarioName(row), row] as const))('%s', async (_, row) => {
+        const s = setup()
+        if (row.person === 'authenticator') await enrol(s)
+        s.clock.now += SESSION_AGE_MINUTES[row.age] * 60_000
+        const walked = await walk(s.client, row.action, (needs) =>
+            needs.includes('password') ? { password: 'ana-password' } : { code: s.store.currentCode('ana') ?? '' },
+        )
+        expect(walked).toEqual({ asked: row.asks, ended: 'done' })
     })
 })
