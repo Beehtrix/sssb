@@ -139,30 +139,54 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
    re-run. In the static demo the world lives in the page: while a tour runs the browser asks before a reload, and a
    reload made anyway ends the tour, with a notice, rather than resuming it in a fresh world. Writing tours this way
    from the start costs nothing in either.
-8. **The gate**: a static-demo spec that runs EVERY registered tour to its last step from `file://` and fails unless
-   the end-of-run report is `data-misses="0"`. The app was generated without one, because it had no tours: with
-   your first, create `tests/demo-static/tours.spec.ts` (in place of `tests/demo-static/no-tours.spec.ts`) from the
-   reference app's
-   (`https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/tests/demo-static/tours.spec.ts`), and create
-   `tests/demo-static/support/tours.ts`, the helper it imports, from the reference app's too
-   (`https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/tests/demo-static/support/tours.ts`): it starts a tour
-   from the Tours tab and puts the misses' texts in a failure. Both read your registry, so they need no
-   editing for later tours. Run it with `pnpm build:demo-static && pnpm e2e:demo-static`.
-   A viewer is shown none of a tour's misses (a target it did not find): they would only see a tour that looks broken. The
-   bar always carries `data-step-misses` (the current step's count) and the report `data-misses` (the run's), which is what
-   the gate reads, and neither names a miss on screen until you turn on the Tours tab's **Show tour problems** (kept in
-   the browser). Turn it on while you write a tour: the bar then names what the step did not find, in a strip above it,
-   and the report lists everything. A target the step did find but could not bring into view says what covered it:
-   "(under the tour bar)", "(under a fixed header)" or "(under a fixed footer)", the app's own bars counted. While a
-   tour runs, the browser's Back and Forward ask the viewer first, so a spec that presses them sees the guard prompt
-   (`tour-guard`) rather than another page. While the tour moves the page, the tour bar (`data-testid="tour-bar"`)
-   carries `data-driving="true"`: through a step's wait for its light, its script, Next's advance, a Back replay and a
-   press that loads another document; it is gone once the step's script is done, though a light judged after the script
-   may still be scrolling into view and fading in. A spec that clicks the page, or reads `data-step-misses` for a step's own script,
-   waits for it to clear first: `await expect(page.getByTestId('tour-bar')).not.toHaveAttribute('data-driving', /.*/)`.
-   A step whose light is judged after its script can still record a miss a moment later, so wait for `tour-spotlight`
-   (or for the miss) before reading the count. Beside each count, `data-miss-list` names every miss on a line of its
-   own (`step 6: spotlight [data-testid="row"] (covered)`), shown or not: a check on it fails with what missed.
+8. **The gate**: a static-demo spec that walks EVERY registered tour to its last step from `file://`, as a viewer does,
+   and fails the step that misses. The app was generated without one, because it had no tours: with your first, create
+   `tests/demo-static/tours.spec.ts` (in place of `tests/demo-static/no-tours.spec.ts`):
+
+    ```ts
+    import path from 'node:path'
+    import { test } from '@playwright/test'
+    import { walkTour } from '@sssb/kit/testing/e2e'
+    import { tours } from '../../src/app-config/tours'
+
+    const indexUrl = `file://${path.resolve(__dirname, '../../dist-demo/index.html')}`
+
+    for (const tour of tours) {
+        test(`tour "${tour.id}" runs to its end, missing nothing`, async ({ page }) => {
+            test.setTimeout(180_000)
+            await page.goto(indexUrl)
+            await walkTour(page, tour)
+        })
+    }
+    ```
+
+    It reads your registry, so it needs no editing for later tours. Run it with
+    `pnpm build:demo-static && pnpm e2e:demo-static`. `walkTour` starts the tour from the Tours tab at Fast, waits on
+    each step until the bar says it has SETTLED (its script has run, its light has a verdict, a switch scene is up), then
+    reads its misses once and fails naming each; at the end it reads the run report. A step's own checks go in its
+    `onStep` option, which runs on each settled step before Next. It also installs three watchers, each on by default,
+    which fail the step on what a miss count cannot see: the ghost pressing an element the viewer cannot see
+    (`hiddenPress`), a click ring with less than 3:1 against the control it lands on (`ringContrast`), and the ghost
+    typing outside the lit target (`typingOutsideLight`). Turn one off only with a reason, `walkTour(page, tour, {
+watchers: { ringContrast: false } })`: an app whose buttons are filled with an image is the case the ring check cannot
+    judge. A spec about one step uses the parts: `startTour(page, tour)`, `runTo(page, step)`, `onStep(page, step)`
+    (settled, nothing missed), `waitForStep(page, step)` (settled, nothing read, for a step an issue already names),
+    `expectStepClean(page)` and `expectReportClean(page)`, all from `@sssb/kit/testing/e2e`.
+    A viewer is shown none of a tour's misses (a target it did not find): they would only see a tour that looks broken. The
+    bar always carries `data-step-misses` (the current step's count) and the report `data-misses` (the run's), and beside
+    each count `data-miss-list` names every miss on a line of its own (`step 6: spotlight [data-testid="row"] (covered)`),
+    which is what the walk reads. The count is 0 when a step arrives and stays 0 until a miss lands, seconds later for a
+    script that waits for a target that never comes, so read it only once the bar's `data-step-settled` is the step's
+    number (the walk does). Neither names a miss on screen until you turn on the Tours tab's **Show tour problems** (kept
+    in the browser). Turn it on while you write a tour: the bar then names what the step did not find, in a strip above
+    it, and the report lists everything. A target the step did find but could not bring into view says what covered it:
+    "(under the tour bar)", "(under a fixed header)" or "(under a fixed footer)", the app's own bars counted. While a
+    tour runs, the browser's Back and Forward ask the viewer first, so a spec that presses them sees the guard prompt
+    (`tour-guard`) rather than another page. While the tour moves the page, the tour bar (`data-testid="tour-bar"`)
+    carries `data-driving="true"`: through a step's wait for its light, its script, Next's advance, a Back replay and a
+    press that loads another document. A spec that clicks the page waits for the step to settle first
+    (`waitForStep`), which comes after `data-driving` clears and after the light's verdict.
+
 9. **Make the bar look like the app** with the tour's theme tokens: custom properties you set in the app's own stylesheet
    (on `:root`, say), without `!important`. A property you leave unset takes the tour's own default:
     - the bar: `--sssb-tour-bar-bg`, `--sssb-tour-bar-fg`, `--sssb-tour-bar-muted`, `--sssb-tour-bar-border`, and

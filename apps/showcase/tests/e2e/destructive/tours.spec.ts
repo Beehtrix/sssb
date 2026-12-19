@@ -1,4 +1,5 @@
 import { expect, type Page, type Request, test } from '@playwright/test'
+import { waitForStep } from '@sssb/kit/testing/e2e'
 import { openSimulatorPanel } from '../support/simulator'
 import { signInAs } from '../support/people'
 import { tours } from '../../../src/app-config/tours'
@@ -167,7 +168,8 @@ async function onStep(page: Page, step: number) {
     await expect(page.getByTestId('tour-replay-veil')).toHaveCount(0)
     // A replay the page moved under is dropped as derailed, with the marker on its target and no `replay`: not an end.
     await expect(page.getByTestId('tour-derailed')).toHaveCount(0)
-    await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', String(step))
+    // The step's misses are read once it has settled (safeinsights/sssb#920): the count is 0 until a miss lands.
+    await waitForStep(page, step, { timeout: coldRoute(60_000) })
     await expect(page.getByTestId('tour-bar')).toHaveAttribute('data-step-misses', '0')
 }
 

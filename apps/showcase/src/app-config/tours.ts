@@ -108,7 +108,8 @@ export const tours: TourDefinition[] = [
             {
                 textKey: 'tours.ticketStep4',
                 script: [
-                    ['expectText', '[data-testid="inbound-list"]', 'handled'],
+                    // The status by its value, not its translated label: `expectText` reads simulated content, never copy.
+                    ['expect', '[data-testid="inbound-list"] [data-status="handled"]'],
                     ['click', '[data-testid="nav-dashboard"]'],
                     ['expectText', '[data-testid="tickets-list"]', INBOUND_SUBJECT],
                 ],

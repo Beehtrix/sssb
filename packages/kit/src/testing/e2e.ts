@@ -21,6 +21,7 @@ export {
     pressNext,
     runTo,
     startTour,
+    waitForStep,
     walkTour,
     watchTour,
     type OnStepOptions,

@@ -13,7 +13,8 @@
  * THE WATCHERS. Three faults a miss count cannot see, each judged in the page as the ghost cursor acts, each on by
  * default with an opt-out of its own (`TourWatchers`):
  * - `hiddenPress`: the ghost pressed an element the viewer cannot see (no box, or hidden by `display`, `visibility` or
- *   `opacity`), unless it is a control one of whose labels they can (a switch's visually hidden input);
+ *   `opacity`, an element fading in excepted), unless it is a control one of whose labels they can (a switch's visually
+ *   hidden input);
  * - `ringContrast`: the click ring, as drawn (its colour and its two edges), has less than 3:1 against the fill of the
  *   control it lands on;
  * - `typingOutsideLight`: the ghost typed into a field outside the lit target while a light was up.
@@ -142,6 +143,22 @@ export async function onStep(
     step: number,
     { notDerailed = false, timeout = STEP_TIMEOUT_MS, label = `step ${step}` }: OnStepOptions = {},
 ) {
+    await waitForStep(page, step, { timeout, label })
+    const bar = await readBar(page)
+    if (bar.misses !== 0) throw new Error(`${label}: ${bar.misses} miss(es):\n  ${bar.missList.join('\n  ')}`)
+    if (notDerailed && bar.derailed) throw new Error(`${label}: the bar says the viewer wandered off the tour`)
+    expectNoFaults(page, label)
+}
+
+/**
+ * The bar is on `step` (1-based), no replay's veil is up, and the step has SETTLED; nothing is read. For a spec that
+ * knows a step misses (an issue it names) and checks something else there: `onStep` is the check.
+ */
+export async function waitForStep(
+    page: TourPage,
+    step: number,
+    { timeout = STEP_TIMEOUT_MS, label = `step ${step}` }: Pick<OnStepOptions, 'timeout' | 'label'> = {},
+) {
     await waitInPage(
         page,
         (n) => {
@@ -154,10 +171,6 @@ export async function onStep(
         timeout,
         async () => `${label}: the bar did not settle on step ${step} within ${timeout} ms (${await barState(page)})`,
     )
-    const bar = await readBar(page)
-    if (bar.misses !== 0) throw new Error(`${label}: ${bar.misses} miss(es):\n  ${bar.missList.join('\n  ')}`)
-    if (notDerailed && bar.derailed) throw new Error(`${label}: the bar says the viewer wandered off the tour`)
-    expectNoFaults(page, label)
 }
 
 /** Press the bar's Next. */
@@ -422,6 +435,28 @@ function installWatchers(options: { hiddenPress: boolean; ringContrast: boolean;
         return ground
     }
 
+    /**
+     * Why the viewer cannot see `element`, or null: it has no box, or it or an ancestor is `display: none`,
+     * `visibility: hidden` or fully transparent. An ancestor on its way in (a menu fading in, whose opacity has a
+     * transition or an animation) is not counted: the press landed as it appeared.
+     */
+    const unseen = (element: Element): string | null => {
+        const box = element.getBoundingClientRect()
+        if (box.width === 0 || box.height === 0) return 'it has no box'
+        if (getComputedStyle(element).visibility === 'hidden') return 'visibility: hidden'
+        for (let node: Element | null = element; node; node = node.parentElement) {
+            const style = getComputedStyle(node)
+            if (style.display === 'none') return `display: none on ${describe(node)}`
+            if (Number(style.opacity) !== 0) continue
+            const fading =
+                node.getAnimations().length > 0 ||
+                (/\b(opacity|all)\b/.test(style.transitionProperty) &&
+                    style.transitionDuration.split(',').some((duration) => parseFloat(duration) > 0))
+            if (!fading) return `opacity: 0 on ${describe(node)}`
+        }
+        return null
+    }
+
     // A press the app makes while the ghost's own is being dispatched (a hidden file input a button opens) is the app's.
     let depth = 0
     document.addEventListener(
@@ -436,19 +471,12 @@ function installWatchers(options: { hiddenPress: boolean; ringContrast: boolean;
             if (!ghostAtWork()) return
             const target = event.target
             if (options.hiddenPress) {
-                const seen = (element: Element) => {
-                    const box = element.getBoundingClientRect()
-                    if (box.width === 0 || box.height === 0) return false
-                    return (
-                        typeof element.checkVisibility !== 'function' ||
-                        element.checkVisibility({ opacityProperty: true, visibilityProperty: true })
-                    )
-                }
                 // A control drawn by its label (a switch or a checkbox whose native input is visually hidden) is seen
                 // where its label is.
                 const labels = 'labels' in target ? [...((target as HTMLInputElement).labels ?? [])] : []
-                if (!seen(target) && !labels.some(seen))
-                    report(`the ghost pressed ${describe(target)}, which the viewer cannot see`)
+                const why = unseen(target)
+                if (why && !labels.some((label) => unseen(label) === null))
+                    report(`the ghost pressed ${describe(target)}, which the viewer cannot see (${why})`)
             }
             if (options.ringContrast) {
                 const ring = document.getElementById('sssb-tour-cursor-ring')
