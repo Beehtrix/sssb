@@ -39,6 +39,15 @@ Read this before writing tests, running the app in development, ticking schedule
   route once, and `DEV_TICK_SECONDS=<n> pnpm dev` ticks it every n seconds. The ticker is off by default and stays off
   under e2e. The cron route (`src/app/api/webhooks/cron/route.ts`) stays behind `withWebhookSecret`: never add a
   bypass for the ticker.
+- The Simulator's world clock (Jobs tab: advance +1h, +1d, +1w) moves what the kit judges as an expiry, so advancing it
+  past a personal token's, a device login's or a command-line login code's expiry refuses each, as production's clock
+  would after the wait. It also moves schedules, retries, the personal-data routes and the `at` of audit rows. What it
+  leaves on real time: a column default (`created_at DEFAULT now()`), every SQL function (the login sweep's `now()`, say),
+  and the database's `clock_timestamp()` (`family.writeTime()`), which a write's deadline and a webhook's expiry are
+  compared with. An expiry your own code sets (a token's `expiresAt`) is judged on the world
+  clock too, so take its starting instant from `db.now?.() ?? new Date()` (the database port's optional `now`, which
+  the simulated database sets) and not from `Date.now()`: after a day's advance, `Date.now() + 1 hour` is already past. Real mode
+  has no world clock: every expiry is Postgres's `now()`.
 - The Simulator panel on `pnpm dev` is SSSB's: `src/app/api/simulator/[...path]/route.ts` serves it and the locale
   layout renders it, both in simulated mode only. The route file is one line that mounts SSSB's handlers,
   `simulatorGET` and `simulatorPOST` from `@sssb/kit/server-lib/simulator-routes`: each opens with the simulated-mode

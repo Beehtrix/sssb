@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { auth, db } from '../adapters/index'
+import { currentInstant } from '../db/family'
 import {
     isCliLoginChallenge,
     isCliLoginState,
@@ -176,7 +177,10 @@ export async function redeemCliLoginCode(trade: CliLoginTrade): Promise<IssuedPe
         orgId: taken.orgId,
         userId: taken.userId,
         label: taken.label,
-        expiresAt: taken.expiresInDays === null ? null : new Date(Date.now() + taken.expiresInDays * 86_400_000),
+        expiresAt:
+            taken.expiresInDays === null
+                ? null
+                : new Date(currentInstant().getTime() + taken.expiresInDays * 86_400_000),
         credential: { kind: 'session', id: null },
         secondFactor: taken.secondFactor,
         via: VIA,

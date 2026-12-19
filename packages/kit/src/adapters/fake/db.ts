@@ -3,7 +3,7 @@ import { Kysely, type Transaction } from 'kysely'
 import { migrateToLatest } from '../../db/migrate'
 import type { DB } from '../../db/schema'
 import { seedDb } from '../../db/seed'
-import { family } from '../../db/family'
+import { family, setWorldClock } from '../../db/family'
 import type { DbPort } from '../../ports/db'
 import { worldNow } from './clock'
 import { dataDir } from './data-dir'
@@ -19,7 +19,24 @@ const globalStore = globalThis as unknown as {
     __appFakeDb?: { db: Kysely<DB>; ready: Promise<void>; client: PGlite; dialect: PGliteDialect }
 }
 
+/**
+ * The Simulator's world clock: see `fakeDb.now` below.
+ */
+function worldInstant(): Date {
+    try {
+        const world = worldNow()
+        const year = world.getUTCFullYear() // NaN for an Invalid Date, which fails both comparisons
+        if (year >= 0 && year <= 9999) return world
+    } catch {
+        // an unreadable clock file: real time
+    }
+    return new Date()
+}
+
 function instance() {
+    // The kit judges every expiry on `family.currentTime()`; where this database is in use, that is the world clock.
+    // Set here and not when the module loads, which the registry also does in a deployment (`adapters/index.ts`).
+    setWorldClock(worldInstant)
     if (!globalStore.__appFakeDb) {
         // Persisted under .data so dev data survives restarts; delete .data/pglite to reset. A directory another
         // PostgreSQL major wrote fails here with what to do (`pgliteReady`).
@@ -89,14 +106,5 @@ export const fakeDb: DbPort = {
      * is not enough: past year 9999 (or before year 0) `toISOString()` prints an extended-year string, which
      * a timestamptz column rejects.
      */
-    now() {
-        try {
-            const world = worldNow()
-            const year = world.getUTCFullYear() // NaN for an Invalid Date, which fails both comparisons
-            if (year >= 0 && year <= 9999) return world
-        } catch {
-            // an unreadable clock file: real time
-        }
-        return new Date()
-    },
+    now: worldInstant,
 }
