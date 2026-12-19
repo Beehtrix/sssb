@@ -93,10 +93,14 @@ const UNCOVERED_MAX = 1_000
 /** `<tenant id> <user id>` → until when a token of theirs minted without a second factor is not asked about. */
 const uncoveredUntil = new Map<string, number>()
 /**
- * How long a "not required" answer still stands when the next ask fails (the identity provider throttles or is down):
- * a provider's bad minute does not refuse every token minted without a second factor. In this process only.
+ * How long after it was given a "not required" answer still stands when an ask fails (the identity provider throttles
+ * or is down), so a provider's bad minute does not refuse every token minted without a second factor; and how long a
+ * failed ask waits before the next. In this process only.
  */
-const UNCOVERED_STALE_MS = 60 * 60 * 1_000
+const UNCOVERED_STALE_MS = 15 * 60 * 1_000
+const FAILED_ASK_BACKOFF_MS = 60 * 1_000
+/** `<tenant id> <user id>` → when the provider last said a factor is not required of them. */
+const uncoveredAt = new Map<string, number>()
 
 /**
  * Whether the deployment requires a second factor of the owner of a token minted without one (safeinsights/sssb#985),
@@ -106,24 +110,33 @@ async function secondFactorNowRequired(tenantId: string, userId: string): Promis
     if (!auth.secondFactorCoversAccount) return false
     const key = `${tenantId} ${userId}`
     const now = Date.now()
-    const until = uncoveredUntil.get(key) ?? 0
-    if (until > now) return false
+    if ((uncoveredUntil.get(key) ?? 0) > now) return false
     let covered: boolean
     try {
         const tenantSlug = await tenantSlugForId(db, tenantId)
         if (tenantSlug === null) return false
         covered = await auth.secondFactorCoversAccount(tenantSlug, userId)
     } catch (error) {
-        // The last answer was "not required", recently enough: it stands until the provider answers again.
-        if (until > 0 && now - (until - UNCOVERED_RECHECK_MS) < UNCOVERED_STALE_MS) return false
+        // The provider said "not required" recently enough: that stands, and it is asked again after a short wait, so
+        // a failing provider is not asked on every use. Past the stale window the failure refuses.
+        const at = uncoveredAt.get(key)
+        if (at !== undefined && now - at < UNCOVERED_STALE_MS) {
+            uncoveredUntil.set(key, Math.min(now + FAILED_ASK_BACKOFF_MS, at + UNCOVERED_STALE_MS))
+            return false
+        }
         throw error
     }
     if (covered) {
         uncoveredUntil.delete(key)
+        uncoveredAt.delete(key)
         return true
     }
-    if (uncoveredUntil.size >= UNCOVERED_MAX) uncoveredUntil.clear()
+    if (uncoveredUntil.size >= UNCOVERED_MAX || uncoveredAt.size >= UNCOVERED_MAX) {
+        uncoveredUntil.clear()
+        uncoveredAt.clear()
+    }
     uncoveredUntil.set(key, now + UNCOVERED_RECHECK_MS)
+    uncoveredAt.set(key, now)
     return false
 }
 

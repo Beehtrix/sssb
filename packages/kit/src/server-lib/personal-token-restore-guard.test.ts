@@ -245,7 +245,7 @@ describe('the restore guard', () => {
         expect(JSON.parse(store.objects.get(restoreGuardObjectKey(harbor))!)).toMatchObject({ beat: 0 })
     })
 
-    test("a tenant with no row takes storage's counter: 0042 run again after a rollback revokes nothing", async () => {
+    test('rows lost beside a kept bucket (0042 run again, a rebuilt database) read as a restore: every token is revoked', async () => {
         const world = await load(base)
         const store = memoryStore()
         const token = await mint(world)
@@ -258,10 +258,16 @@ describe('the restore guard', () => {
             by: { actorUserId: 'fixture-hand' },
         })
         expect(await guardTenantPersonalTokens(world.port, store.log, harbor)).toMatchObject({ kind: 'noted', beat: 1 })
-        // The table dropped and made again: its rows are gone, storage still holds 1.
+        // The table dropped and made again: its rows are gone, storage still holds 1. Fail safe, never open.
         await world.db.deleteFrom('personal_token_restore_guard').execute()
-        expect(await guardTenantPersonalTokens(world.port, store.log, harbor)).toEqual({ kind: 'clean', beat: 1 })
-        expect(await live(world, token.hash)).toBe(true)
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        expect(await guardTenantPersonalTokens(world.port, store.log, harbor)).toEqual({
+            kind: 'restored',
+            beat: 2,
+            revoked: 1,
+        })
+        warn.mockRestore()
+        expect(await live(world, token.hash)).toBe(false)
     })
 
     test('a write never puts storage behind a later counter an overlapping tick wrote', async () => {
@@ -326,6 +332,42 @@ describe('the restore guard', () => {
         expect([...store.objects.keys()].sort()).toEqual(
             [restoreGuardObjectKey(harbor), restoreGuardObjectKey(lakeside)].sort(),
         )
+        // It takes at most two seconds, and never more than half of what is left of its window; each step here costs a
+        // second of the fake clock. Then the rest wait, in a new order each tick.
+        let now = 0
+        const clock = () => now
+        const stepping = { ...store.log, key: async () => ((now += 1_000), KEY) }
+        expect(
+            await runPersonalTokenRestoreGuard(world.port, stepping, { maxItems: 1, deadline: 10_000, clock }),
+        ).toMatchObject({ tenants: 2, deferred: 0 })
+        now = 0
+        expect(
+            await runPersonalTokenRestoreGuard(world.port, stepping, { maxItems: 1, deadline: 2_000, clock }),
+        ).toMatchObject({ tenants: 1, deferred: 1 })
+        const firsts = new Set<string>()
+        for (const draw of [0, 0.99]) {
+            now = 0
+            const order: string[] = []
+            const watching = {
+                ...stepping,
+                storage: {
+                    ...store.log.storage,
+                    get: (key: string) => {
+                        order.push(key)
+                        return store.log.storage.get(key)
+                    },
+                    put: store.log.storage.put.bind(store.log.storage),
+                } as unknown as StoragePort,
+            }
+            await runPersonalTokenRestoreGuard(world.port, watching, {
+                maxItems: 1,
+                deadline: 2_000,
+                clock,
+                random: () => draw,
+            })
+            firsts.add(order[0]!)
+        }
+        expect(firsts.size).toBe(2)
         // Past its deadline it starts no tenant.
         expect(await runPersonalTokenRestoreGuard(world.port, store.log, { maxItems: 1, deadline: 0 })).toEqual({
             tenants: 0,

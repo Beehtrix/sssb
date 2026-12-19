@@ -21,12 +21,13 @@ export type RestoreGuardStep =
     | { kind: 'restored'; beat: number; revoked: number }
 
 /**
- * One step of the guard in the tenant, in one transaction with the tenant's counter row locked. `stored` is the counter
- * storage holds, or null for none.
+ * One step of the guard in the tenant, in one transaction with the tenant's counter row locked (made at 0 when missing).
+ * `stored` is the counter storage holds, or null for none.
  *
- * A tenant with no row yet takes storage's counter as its own (or 0): its first step after 0042, or after the table was
- * dropped and made again (0042 rolled back and run again, a database rebuilt beside a bucket kept). So a restore to a
- * backup taken before the tenant's first step is not detected; one taken after it is.
+ * A missing row reads as 0 whatever storage holds, so a restore to a backup taken before 0042, or before the tenant's
+ * first step, is detected. So is anything else that loses the rows while storage keeps its objects (0042 rolled back and
+ * run again, a database rebuilt beside the bucket): every live token is revoked, which is the safe answer. Clear
+ * `personal-data-log/personal-tokens/` in storage alongside such a deliberate reset to avoid it.
  *
  * - `stored` ahead of the database's counter: the database was restored to before a revocation the guard had counted
  *   (storage only ever holds a value the database had committed, and the database's counter only grows). Every live
@@ -40,7 +41,7 @@ export async function stepRestoreGuard(db: DbPort, tenantId: string, stored: num
     return db.withTenant(tenantId, async (trx) => {
         await trx
             .insertInto('personal_token_restore_guard')
-            .values({ tenant_id: tenantId, beat: stored ?? 0 })
+            .values({ tenant_id: tenantId, beat: 0 })
             .onConflict((oc) => oc.column('tenant_id').doNothing())
             .execute()
         const row = await trx

@@ -129,7 +129,10 @@ export interface RestoreGuardResult {
     deferred: number
 }
 
-/** The most of a tick the guard takes: what is left of its window goes to the erasures behind it. */
+/**
+ * The most of a tick the guard takes, and never more than half of what is left of its window: the rest goes to the
+ * erasures behind it. Once it detects a restore it takes the whole window, since every tenant was restored.
+ */
 const RESTORE_GUARD_SLICE_MS = 2_000
 
 /**
@@ -146,10 +149,9 @@ export async function runPersonalTokenRestoreGuard(
     budget?: DrainBudget,
 ): Promise<RestoreGuardResult> {
     const given = resolveDrainBudget(budget)
-    const bound: DrainBudget = {
-        ...given,
-        deadline: Math.min(given.deadline, (given.clock ?? Date.now)() + RESTORE_GUARD_SLICE_MS),
-    }
+    const start = (given.clock ?? Date.now)()
+    const share = Math.max(0, Math.min(RESTORE_GUARD_SLICE_MS, (given.deadline - start) / 2))
+    let bound: DrainBudget = { ...given, deadline: Math.min(given.deadline, start + share) }
     const result: RestoreGuardResult = { tenants: 0, restored: 0, failed: 0, deferred: 0 }
     const tenants = shuffled(await allTenantIds(db), bound, (tenant) => tenant.id)
     for (const [index, { id }] of tenants.entries()) {
@@ -160,7 +162,11 @@ export async function runPersonalTokenRestoreGuard(
         try {
             const step = await guardTenantPersonalTokens(db, log, id)
             result.tenants++
-            if (step.kind === 'restored') result.restored++
+            if (step.kind === 'restored') {
+                result.restored++
+                // A restore is the whole database's: every tenant has tokens to revoke, so the slice is lifted.
+                bound = given
+            }
         } catch (error) {
             result.failed++
             console.warn(
