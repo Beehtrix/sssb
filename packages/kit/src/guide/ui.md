@@ -108,9 +108,13 @@ Read this before writing a screen, a page, copy, the theme, the page frame, time
 - Client glue calls the app's routes through `useKitFetch()` (`@sssb/kit/components/kit-fetch`) in place of `fetch`,
   and the frame glue renders its `WakingNotice` once. A read (a GET or HEAD, or a write the call marks
   `{ repeatable: true }`) is asked again after a 503 `database-unavailable` (a paused database resuming), a 502, 504 or
-  408, a dropped connection, or an attempt cut at 32 seconds (past the 30 a server function may run; `attemptTimeoutMs`
-  changes it), waiting the answer's `Retry-After`, for up to 70 seconds
-  in all; the notice shows once a read has taken 3 seconds, slow or retried. A write not marked repeatable, or whose body is a stream,
+  408, a dropped connection (twice in a row at most, and never while the browser is offline), or an attempt cut at 32
+  seconds (past the 30 a server function may run; `attemptTimeoutMs` changes it; the attempt after a cut may run twice
+  as long, within what is left of the 70 seconds, so at the default cut a read the server takes more than about 37 seconds to answer still
+  fails), waiting the answer's `Retry-After`, for up to 70 seconds in all: so a read whose connection fails offline
+  throws at once, one whose connection fails three times in a row throws after the back-off's two waits (1 and 2
+  seconds, if nothing was retried first), and any read ends by 70 seconds; the notice shows once a read has taken 3
+  seconds, slow or retried. A write not marked repeatable, or whose body is a stream,
   is sent once and never cut, since a write that failed may have happened. A 401 sends the person to the security page
   (`second-factor-required`) or to sign in (any other), with `returnTo`. Every other answer, and the last one, comes
   back to the caller as `fetch`'s would; a connection that keeps failing throws its last error.

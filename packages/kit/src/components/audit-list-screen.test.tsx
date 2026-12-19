@@ -28,6 +28,7 @@ const row = (overrides: Partial<AuditListItem>): AuditListItem => ({
     action: 'docket.created',
     which: null,
     actor: { kind: 'person', label: 'Ada Keeper' },
+    credentialKind: null,
     ...overrides,
 })
 

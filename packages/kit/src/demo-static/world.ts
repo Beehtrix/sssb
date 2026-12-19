@@ -79,6 +79,7 @@ import { webhookSignatureHeader } from '../core/webhook-signing'
 import { createDemoBuilderDriver, createDemoServiceDriver, type DemoServiceScope } from './actor-drivers'
 import type {
     DemoPersonalData,
+    DemoPersonalTokens,
     DemoWorld,
     DemoWorldOptions,
     NotifyOptions,
@@ -86,6 +87,7 @@ import type {
     StaticPresetOperationHandler,
 } from './contracts'
 import { type DemoSighting, recordDemoSighting } from './directory-twin'
+import { type DemoToken, listDemoTokens, mintDemoToken, revokeDemoToken, revokeDemoTokensInTeam } from './token-twin'
 import {
     approveErasure,
     buildDemoArchive,
@@ -429,6 +431,11 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     const [erasedPeople, setErasedPeople] = useState<DemoErasedPerson[]>([])
     // Twin of the people_directory table (./directory-twin.ts).
     const [directory, setDirectory] = useState<readonly DemoSighting[]>([])
+    // Twin of the personal_tokens table (./token-twin.ts), and how many tokens the world has minted: a token's text
+    // is numbered by it. The ref mirrors the rows for the handlers, which may make two moves before the next render.
+    const [tokens, setTokens] = useState<readonly DemoToken[]>([])
+    const tokensRef = useRef<readonly DemoToken[]>([])
+    const tokenSeq = useRef(0)
     const [mailScope, setMailScope] = useState<'person' | 'all'>('person')
     // Twin of mailSeenAt (the real app persists this to .data/simulator/state.json, keyed by PersonKey).
     const [mailSeenAt, setMailSeenAt] = useState<Record<string, string>>({})
@@ -1235,6 +1242,11 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     const worldNowMs = () => mountedAtMs + clockOffsetMs
     const pdActor: PersonalDataActor | null = person ? { person, orgSlug: activeOrgSlug } : null
 
+    function commitTokens(next: readonly DemoToken[]) {
+        tokensRef.current = next
+        setTokens(next)
+    }
+
     function commitRequests(next: DemoPersonalDataRequest[]) {
         pdRequestsRef.current = next
         setPdRequests(next)
@@ -1321,6 +1333,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                 jobs,
                 inbound,
                 directory,
+                tokens,
             },
             locale,
             nowMs: worldNowMs(),
@@ -1350,6 +1363,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             setInbound(erase.inbound)
             setInvites(erase.invites)
             setDirectory((rows) => rows.filter((row) => row.personId !== erased.personId))
+            commitTokens(erase.tokens(tokensRef.current))
             requests = erase.requests(requests, request.id)
             appendAudit(
                 {
@@ -1392,6 +1406,62 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         link.click()
         // Long enough for every browser to have started the download from the link.
         setTimeout(() => URL.revokeObjectURL(url), 30_000)
+    }
+
+    // Twin of the personal API tokens' routes (./token-twin.ts; ../server-lib/personal-token-handlers.ts): the signed-in
+    // person's own tokens, minted in the team they act in. The audit rows are the server's, `personal-token.created` in
+    // the active team and `personal-token.revoked` in the token's. Time is the audit's: real time plus the demo's offset.
+    const personalTokensTwin: DemoPersonalTokens = {
+        nowMs: () => Date.now() + clockOffsetMs,
+        list: () => {
+            if (!person) return []
+            const nowMs = Date.now() + clockOffsetMs
+            return listDemoTokens(
+                tokens,
+                person.id,
+                nowMs,
+                (slug) => orgNames[slug] ?? organizations.find((o) => o.slug === slug)?.name ?? null,
+            )
+        },
+        /** Makes a token for the signed-in person in their active team and returns its text, which is shown once. */
+        mint: (input: { label: string; expiresInDays: number | null }): string => {
+            // The server's 404 for a person in no team (nobody signed in is its 401): the section shows its generic error.
+            if (!person || !person.memberships.some((m) => m.orgSlug === activeOrgSlug)) throw new Error('failed')
+            const minted = mintDemoToken(tokensRef.current, {
+                personId: person.id,
+                orgSlug: activeOrgSlug,
+                label: input.label,
+                expiresInDays: input.expiresInDays,
+                nowMs: Date.now() + clockOffsetMs,
+                seq: tokenSeq.current + 1,
+            })
+            tokenSeq.current += 1
+            commitTokens(minted.rows)
+            logAudit('personal-token.created', 'PersonalToken', minted.row.id, {
+                owner: person.id,
+                expires: minted.row.expiresAt === null ? 'never' : 'set',
+            })
+            return minted.text
+        },
+        /** Revokes one of the signed-in person's own tokens; a token that is not theirs, or is revoked already, is one refusal. */
+        revoke: (id: string): void => {
+            const revoked = person
+                ? revokeDemoToken(tokensRef.current, person.id, id, Date.now() + clockOffsetMs)
+                : null
+            if (!person || !revoked) throw new Error('not-found')
+            commitTokens(revoked.rows)
+            appendAudit(
+                {
+                    action: 'personal-token.revoked',
+                    subjectType: 'PersonalToken',
+                    subjectId: id,
+                    actorUserId: person.id,
+                    detail: { owner: person.id, reason: 'owner' },
+                },
+                person.tenantSlug,
+                revoked.row.orgSlug,
+            )
+        },
     }
 
     const personalDataTwin: DemoPersonalData = {
@@ -1804,6 +1874,19 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             removed: { ...prev.removed, [memberId]: [...(prev.removed[memberId] ?? []), activeOrgSlug] },
         }))
         logAudit('membership.removed', 'Membership', memberId, { role })
+        // As the server's `removeMemberDELETE` does: the person's live tokens in the team end, one audit row each under
+        // the manager who removed them.
+        const ended = revokeDemoTokensInTeam(
+            tokensRef.current,
+            memberId,
+            activeOrgSlug,
+            'member-removed',
+            Date.now() + clockOffsetMs,
+        )
+        commitTokens(ended.rows)
+        for (const token of ended.revoked) {
+            logAudit('personal-token.revoked', 'PersonalToken', token.id, { owner: memberId, reason: 'member-removed' })
+        }
     }
 
     /** Twin of DELETE /api/org/invites/[id]. */
@@ -2138,6 +2221,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         commitRequests([])
         setErasedPeople([])
         setDirectory([])
+        commitTokens([])
+        tokenSeq.current = 0
         setClockOffsetMs(0)
         setMailScope('person')
         setMailSeenAt({})
@@ -2452,6 +2537,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         events,
         auditEntries,
         directory,
+        tokens,
         schedules,
         jobsHeld: flags['jobs-held'] ?? false,
         runPendingJobs,
@@ -2484,5 +2570,6 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         resetWorld,
         applyPreset,
         personalData: personalDataTwin,
+        personalTokens: personalTokensTwin,
     }
 }

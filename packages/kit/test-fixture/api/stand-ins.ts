@@ -1,4 +1,3 @@
-import type { AnalyticsPort } from '@sssb/kit/ports/analytics'
 import type { AuthPort } from '@sssb/kit/ports/auth'
 import type { LlmPort } from '@sssb/kit/ports/llm'
 import type { StoragePort } from '@sssb/kit/ports/storage'
@@ -13,13 +12,13 @@ import type { PersonCredentialVerifier } from '@sssb/kit/server-lib/person-calle
  * (h) => h` is a look-alike, not the gate, and a handler that relies on one fails its exemption. So the fixture's
  * routes import their stand-ins from here, as an app's routes import the real ones.
  *
- * Why stand-ins at all: the real ones cannot be imported into this tree. `isSimulated`, `auth`, `llm` and
- * `analytics` come from @sssb/kit/adapters, which pulls the whole adapter registry and `server-only`; and the
- * webhook wrappers are app-side machinery, each app composing them over its own respond helpers. SSSB's
- * `withServiceCaller` is the real one (./service/jobs/route.ts): the scan knows it by the file it resolves to, so a
- * stand-in would not be the gate (safeinsights/sssb#942). `auth`, `llm` and `analytics`
- * are typed against the ports they stand for, so a port rename breaks the build here instead of leaving an exemption's
- * gate pointed at a call that no longer exists.
+ * Why stand-ins at all: the scan reads a stand-in as it reads the real one wherever it knows a name by its name, and
+ * the webhook wrappers are app-side machinery, each app composing them over its own respond helpers. Where the scan
+ * knows a name by the file it resolves to, a stand-in would not be the gate, so the route imports the real one: SSSB's
+ * `withServiceCaller` (./service/jobs/route.ts, safeinsights/sssb#942), and the ports a framework `calls` gate pins,
+ * `auth.updateProfile` and `analytics.capture` (./profile/route.ts, ./analytics/page-view/route.ts,
+ * safeinsights/sssb#1001), imported from @sssb/kit/adapters/index. `auth` and `llm` are typed against the ports they
+ * stand for, so a port rename breaks the build here.
  *
  * A route that only re-exports a handler the kit declares needs none, since the scan judges the kit's own body: the
  * personal-data routes, and the session's and the Simulator's (./auth/*, ./simulator/[...path]).
@@ -28,18 +27,13 @@ import type { PersonCredentialVerifier } from '@sssb/kit/server-lib/person-calle
 /** Annotated `boolean` so `if (!isSimulated)` is not narrowed away. */
 export const isSimulated: boolean = true
 
-export const auth: Pick<AuthPort, 'requireUser' | 'updateProfile'> = {
+export const auth: Pick<AuthPort, 'requireUser'> = {
     requireUser: async () => {
-        throw new Error('fixture route — never served')
-    },
-    updateProfile: async () => {
         throw new Error('fixture route — never served')
     },
 }
 
 export const llm: Pick<LlmPort, 'complete'> = { complete: async () => ({ text: '' }) }
-
-export const analytics: Pick<AnalyticsPort, 'capture'> = { capture: async () => {} }
 
 export const storage: Pick<StoragePort, 'get'> = { get: async () => null }
 

@@ -68,6 +68,9 @@ const MIGRATIONS = [
     '0039_personal_tokens',
     '0040_cli_login_codes',
     '0041_audit_sign_ins',
+    '0043_device_logins',
+    '0044_personal_token_hardening',
+    '0045_login_sweep',
 ]
 
 /** The Postgres family's own modules, relative to `packages/kit/src`, each with why it is the family's. */
@@ -83,6 +86,7 @@ const POSTGRES_FAMILY: Readonly<Record<string, string>> = {
     ),
     'db/rls-proofs.ts': "the framework's half of the family's isolation proofs",
     'db/personal-data-proofs.ts': "the framework's half of the family's isolation proofs: its personal-data section",
+    'db/device-logins-proofs.ts': "the framework's half of the family's isolation proofs: the device login's",
     'db/cli-login-codes-proofs.ts':
         "the framework's half of the family's isolation proofs: the command-line login codes'",
     'db/personal-tokens-proofs.ts': "the framework's half of the family's isolation proofs: the personal tokens'",
@@ -93,6 +97,8 @@ const POSTGRES_FAMILY: Readonly<Record<string, string>> = {
         "the framework's half of the family's isolation proofs: the webhook replay store's grants and claims",
     'db/audit-retention-proofs.ts':
         "the framework's half of the family's isolation proofs: the audit purge's grants, scope and bound",
+    'db/login-sweep-proofs.ts':
+        "the framework's half of the family's isolation proofs: the login sweep's grants, scope, grace and bound",
     'db/person-eraser.ts':
         "a migration helper: writes an app table's person eraser, a Postgres SECURITY DEFINER function",
     'db/person-eraser-proofs.ts': "the family's eraser proofs: reads pg_proc and calls the eraser as app_user",

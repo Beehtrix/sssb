@@ -452,6 +452,7 @@ describe('expectAuditHooksScoped', () => {
         subjectType: 'Docket',
         subjectId,
         detail: null,
+        credentialKind: null,
     })
 
     async function prove(

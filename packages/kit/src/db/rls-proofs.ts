@@ -9,9 +9,11 @@ import { keysetPage, parseDbKeysetCursor } from './keyset'
 import { peopleDirectoryProofs } from './people-directory-proofs'
 import { personalTokensProofs } from './personal-tokens-proofs'
 import { cliLoginCodesProofs } from './cli-login-codes-proofs'
+import { deviceLoginsProofs } from './device-logins-proofs'
 import { personalDataReplayProofs } from './personal-data-replay-proofs'
 import { personalDataProofs } from './personal-data-proofs'
 import { auditRetentionProofs } from './audit-retention-proofs'
+import { loginSweepProofs } from './login-sweep-proofs'
 import { signInsProofs } from './sign-ins-proofs'
 import { webhookReplayProofs } from './webhook-replay-proofs'
 import type { DB } from './schema'
@@ -1654,6 +1656,12 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
     // its own module (./cli-login-codes-proofs.ts); its erasure is proved with the eraser's.
     await cliLoginCodesProofs(context)
 
+    // ---- the device login: `device_logins`, `device_login_rates` (0043, safeinsights/sssb#108) ----
+    //
+    // Tenant isolation, the column grants and the decide-once trigger, the CHECKs, and the store's cap, lookup, decision
+    // and poll states as app_user. In its own module (./device-logins-proofs.ts); its erasure is proved with the eraser's.
+    await deviceLoginsProofs(context)
+
     // ---- the replay's progress: `personal_data_replay_scans`, `personal_data_replay_targets` (0034, #401) ----
     //
     // Tenant isolation of both, and the replay's own functions on them as app_user. In its own module
@@ -1672,6 +1680,13 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
     // the tenant named, the cut-off and its limit, and the tick's run that records its audit rows. In its own module
     // (./audit-retention-proofs.ts).
     await auditRetentionProofs(context)
+
+    // ---- the login sweep: `sssb_sweep_logins` (0045, safeinsights/sssb#1003) ----
+    //
+    // How the command-line logins' dead rows leave their tables: a definer function only its owner may call, never
+    // app_user, that keeps to the tenant named, the grace past an expiry and its limit, and the tick's run. In its own
+    // module (./login-sweep-proofs.ts).
+    await loginSweepProofs(context)
 
     // ---- sign-in rows: `sign-in.succeeded` and `sign-in.failed` (0041, safeinsights/sssb#959, #108) ----
     //

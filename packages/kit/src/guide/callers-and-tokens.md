@@ -14,10 +14,16 @@ Read this before accepting a personal API token, a service key, a machine upload
   tokens with them, and lists them (never the hash) in their copy of their data. A token is refused once its person is
   no longer a member of its team; SSSB revokes it then when the team's member list confirms they left (never under a
   fixed org source, whose teams list no one), and at once when a manager removes them through the kit's team handler.
-  A token a person left unused while out of the team works again if they rejoin before it is revoked. A token never
-  mints another, never wields `manageAll`, and reaches a session-only subject only where your
-  `nonSessionAdministration` names `api-token`. Restoring a database backup brings back tokens revoked after it was
-  taken: after a restore, have people revoke their tokens and mint new ones.
+  A token minted before its person's current membership of its team began (removed and added again since, at the
+  identity provider directly) is refused and revoked, where the identity provider says when it began (Clerk does). A token never mints, lists or revokes tokens (only a session
+  does), never wields `manageAll`, and reaches a session-only subject only where your `nonSessionAdministration` names
+  `api-token`. After a database restore, the scheduled tick revokes every live token of a tenant where a revocation made
+  since the backup had been counted, and each person mints again: SSSB keeps a counter of revocations beside the erasure log, in
+  storage, which a restore does not touch. With storage `none` nothing is kept, and a restore brings revoked tokens
+  back. A database that loses a tenant's counter row while the bucket keeps the counter (rebuilt or recreated beside
+  the bucket it used, or migration 0044 rolled back and run again) reads as restored too, and the next tick revokes
+  every token then live in each tenant where a revocation had been counted: when you reset a database on purpose and
+  keep its bucket, delete `personal-data-log/personal-tokens/` from the bucket with it.
 - SSSB ships a command-line login a CLI on the person's own machine runs (OAuth's for a native app, with PKCE): the
   CLI listens on `127.0.0.1` or `[::1]`, opens your approval page with its loopback `redirect_uri` (path `/callback`), an `S256`
   `code_challenge`, a `state` and a `label`, the person approves from their session, and the CLI trades the one-time
@@ -31,10 +37,28 @@ Read this before accepting a personal API token, a service key, a machine upload
   sign in without the page's query: the page sends them itself, with its whole address (path and query) as `returnTo`
   for `auth.signInPath`, and send `frame-ancestors 'self'` (or `'none'`) for it, so no other origin frames its Approve
   button. A code lives five minutes, is used once (a trade whose verifier or redirect does not match
-  spends it, and a person no longer in the team gets nothing for theirs), and is erased with its person; the token's audit row says `via: 'cli-login'`. Your CLI copies SSSB's
+  spends it, and a person no longer in the team gets nothing for theirs), and is erased with its person; the scheduled tick deletes an untraded one fifteen minutes after it expires. The token's audit row says `via: 'cli-login'`. Your CLI copies SSSB's
   reference client (SSSB's recipe `cli-login`).
-- A login your app approves itself (a device login, say) issues its token with
-  `issuePersonalToken({ tenantId, orgId, userId, label, expiresAt })` from `@sssb/kit/server-lib/personal-tokens`. The
+- For a CLI on a machine the person's browser cannot reach (over SSH, an agent in a sandbox), SSSB ships a device login
+  (OAuth's device authorization grant): the CLI asks for a device code and a short user code, shows the person the
+  page's address and the code, and polls; the person opens the page anywhere, types the code, and approves from their
+  session. Mount the kit's four handlers, one line each, from `@sssb/kit/server-lib/device-login-handlers`, under
+  `src/app/api/`: `cli-login/device/route.ts` re-exports `startDeviceLoginPOST` and `cli-login/device/token/route.ts`
+  `deviceLoginTokenPOST` (the CLI's two, which act as nobody and pass the authorization check only by SSSB's exemptions
+  for those paths, so mount them there), `cli-login/device/lookup/route.ts` `deviceLoginLookupPOST` and
+  `cli-login/device/decide/route.ts` `deviceLoginDecidePOST`, each as POST. Render `DeviceApproval` (`@sssb/kit/components/cli-login/device-approval`) from a
+  page at `device/` under your locale segment, with the session's team and lookup and decide calls (the decision made
+  through the step-up hook), outside a layout that drops the page's address on sign-in, and framed by no other origin.
+  The page must never read a code from its address: the person types it, so a link someone sends cannot pre-fill it.
+  A request names its tenant (the CLI sends its slug) unless the deployment has one; it lives ten minutes, and the scheduled tick deletes it fifteen minutes later, collected or not; a request's polls are
+  held by its interval (`slow_down`), requests asked for are capped per network, and the page's lookups and decisions
+  per person. The token's audit row says
+  `via: 'device-login'`. SSSB's reference client has a device mode (SSSB's recipe `cli-login`).
+- A login your app approves itself issues its token with
+  `issuePersonalToken({ tenantId, orgId, userId, label, expiresAt, secondFactor })` from
+  `@sssb/kit/server-lib/personal-tokens`, `secondFactor` being `sessionPassedOwnSecondFactor(user)`
+  (`@sssb/kit/core/second-factor`) read in the approval and kept with it until the token is issued: a token issued
+  without it is revoked once the deployment requires a second factor of its person. The
   approval is a request from the person's own session that calls
   `authorize(user, orgId, 'create', { type: 'PersonalToken', ownerId: user.id, orgId })` and the step-up
   (`if (await auth.secondFactorCoversPerson?.()) requireRecentSecondFactor(user, { maxAgeMinutes: 10 })`), with the
@@ -51,11 +75,13 @@ Read this before accepting a personal API token, a service key, a machine upload
   object); one written in the route fails the check. Its `header` is `x-` and
   lowercase letters, digits and hyphens, never `Authorization`, which the distribution replaces; `verify(token)` returns
   the person, tenant, org and credential (`kind` one of your `AppPersonCredentialKind`s, never SSSB's `api-token`, `id`
-  the token row's), or null. Its optional `standingLost(credential)` is told when a token verified but its person is no
-  longer a member of its org, before the 401, so a store can revoke it.
+  the token row's), and optionally `issuedAt`, when the token was issued, or null. A token issued before its person's
+  current membership of the org began is refused. Its optional `standingLost(credential)` is told when a token verified
+  but its person is no longer a member of its org, or it was issued before their membership began, before the 401, so a
+  store can revoke it.
   With the header present the token decides: one that does not verify, or a person no longer a member, is a 401, never
-  the session. Without it, the session is read. Revoke a person's tokens when they leave a tenant: their standing is
-  re-read by org, never which tenant their account names. The cross-site guard still runs first, so a token caller sends a JSON
+  the session. Without it, the session is read. A person whose account names another tenant now has no standing in
+  this one's orgs, so their tokens there are refused. The cross-site guard still runs first, so a token caller sends a JSON
   body on a POST, PUT or PATCH. Never resolve a token in a helper of your own: one that reads the header through
   `headers()` inside itself passes the check unseen, which is the shape this rule replaces. A login trade (a route that
   turns a one-time code a signed-in person approved into a token) acts as nobody. A command-line login's is the kit's
@@ -134,3 +160,7 @@ Read this before accepting a personal API token, a service key, a machine upload
   carry it (the provider's member list does not say, and one call per member would): decide a grant from the person's own
   session or standing, never from a member list. Seed a person with `emailVerified: false` (`SeedPerson`) to see the
   refusing path in a simulated world.
+- A credential in a URL (an invitation's ticket, a one-time code, a signed link's signature) goes in its query string or
+  its fragment, never in a path segment: SSSB's error tracking drops every query string and fragment from what it sends
+  to Sentry, on spans, breadcrumbs and errors alike, and keeps the path. So a route that takes a code from its address
+  reads it from `searchParams`, never from a `[code]` segment.

@@ -249,6 +249,169 @@ const directMkdtemp = {
     },
 }
 
+// AN AUDIT-LIST CHECK IS AWAITED (safeinsights/sssb#1012). `canReadAuditList(user)` from `@sssb/kit/server-lib/audit-list`
+// answers with a promise, since the server seam it judges is loaded with `import()`. TypeScript flags a promise
+// tested bare (`if (canReadAuditList(user))`, a ternary, `&&`: TS2801) and a stored one tested bare (`const ok = …; if (ok)`), but not under `!`
+// (`!canReadAuditList(user)`, `!ok`) or as a stored value's ternary, and a promise is always truthy, so a page
+// written `if (!canReadAuditList(user)) redirect(…)` never redirects and shows a screen that then fails. The type
+// cannot be made to refuse `!`, and the preset has no type-aware linting, so this rule reads the call: it must be
+// awaited or returned, directly or through a `then`/`catch`/`finally` chain or a Promise.all/allSettled/race/any of it,
+// or read with React's `use` (imported from `react`). Started early in a `const`, it passes when every read of the
+// `const` is consumed so (`const p = canReadAuditList(u); …; return (await p) && other`), and fails when any read
+// tests it as a value or none reads it.
+//
+// The callee is followed to its import (a scope lookup, so a local of the same name is no finding): the named import
+// under any local name, or the member of a namespace import. Deliberately narrow, like sssb/no-direct-mkdtemp: a call
+// through a destructured `import()`, a re-export of the helper under another module, a function the helper was
+// assigned to, and what a caller does with a promise it was returned (a `.filter` callback's, say) are outside its
+// reach. The guide's rule that every route authorizes on its own path is what keeps this a usability bug, never a bypass.
+const ASYNC_CHECKS = new Map([['@sssb/kit/server-lib/audit-list', new Set(['canReadAuditList'])]])
+const PROMISE_COMBINATORS = new Set(['all', 'allSettled', 'race', 'any'])
+const PROMISE_CHAIN = new Set(['then', 'catch', 'finally'])
+const TS_WRAPPERS = new Set(['TSNonNullExpression', 'TSAsExpression', 'TSSatisfiesExpression', 'TSTypeAssertion'])
+
+/** The import binding `name` resolves to at `node`, or null for a local, a global or an unresolved name. */
+function importBindingOf(sourceCode, node, name) {
+    for (let scope = sourceCode.getScope(node); scope; scope = scope.upper) {
+        const variable = scope.set.get(name)
+        if (variable) {
+            const def = variable.defs[0]
+            return def?.type === 'ImportBinding' ? def.node : null
+        }
+    }
+    return null
+}
+
+/** Whether `callee` is React's `use`: the named import from `react`, or `use` on its namespace or default import. */
+function isReactUse(sourceCode, callee, call) {
+    if (callee.type === 'Identifier') {
+        const binding = importBindingOf(sourceCode, call, callee.name)
+        if (binding?.type !== 'ImportSpecifier' || binding.parent.source.value !== 'react') return false
+        return (binding.imported.name ?? binding.imported.value) === 'use'
+    }
+    if (callee.type === 'MemberExpression' && !callee.computed && callee.object.type === 'Identifier') {
+        if (callee.property.name !== 'use') return false
+        const binding = importBindingOf(sourceCode, call, callee.object.name)
+        return (
+            (binding?.type === 'ImportNamespaceSpecifier' || binding?.type === 'ImportDefaultSpecifier') &&
+            binding.parent.source.value === 'react'
+        )
+    }
+    return false
+}
+
+/**
+ * Whether a promise-returning expression at `node` is consumed as one: awaited, returned, an arrow's body, or React's
+ * `use`'s argument. A `then`/`catch`/`finally` call, and a `Promise.all/allSettled/race/any` of it, make another
+ * promise, so that one is judged in its turn (`!check(u).catch(f)` is as truthy as `!check(u)`). A value passed through
+ * a conditional, a logical operator's right side or a sequence's last expression, or an optional call, is judged where
+ * it ends up; one stored in a `const`, at each read of the `const` (every one consumed, and at least one).
+ */
+function isConsumedAsPromise(node, sourceCode, followed = new Set()) {
+    let child = node
+    for (;;) {
+        const parent = child.parent
+        if (TS_WRAPPERS.has(parent?.type) || parent?.type === 'ChainExpression') {
+            child = parent
+        } else if (parent?.type === 'ConditionalExpression' && parent.test !== child) {
+            child = parent
+        } else if (parent?.type === 'LogicalExpression' && parent.right === child) {
+            child = parent
+        } else if (parent?.type === 'SequenceExpression' && parent.expressions.at(-1) === child) {
+            child = parent
+        } else break
+    }
+    const parent = child.parent
+    switch (parent?.type) {
+        case 'AwaitExpression':
+        case 'ReturnStatement':
+            return true
+        case 'ArrowFunctionExpression':
+            return parent.body === child
+        case 'CallExpression':
+            return parent.arguments[0] === child && isReactUse(sourceCode, parent.callee, parent)
+        case 'VariableDeclarator': {
+            if (parent.init !== child || parent.id.type !== 'Identifier' || parent.parent?.kind !== 'const')
+                return false
+            // A `const` read in its own initializer leads back here: that read is no consumption, and is not followed.
+            if (followed.has(parent)) return false
+            followed.add(parent)
+            const reads = sourceCode
+                .getDeclaredVariables(parent)
+                .flatMap((variable) => variable.references)
+                .filter((reference) => reference.isRead())
+            return (
+                reads.length > 0 &&
+                reads.every((reference) => isConsumedAsPromise(reference.identifier, sourceCode, followed))
+            )
+        }
+        case 'MemberExpression':
+            return (
+                parent.object === child &&
+                !parent.computed &&
+                PROMISE_CHAIN.has(parent.property.name) &&
+                parent.parent?.type === 'CallExpression' &&
+                parent.parent.callee === parent &&
+                isConsumedAsPromise(parent.parent, sourceCode, followed)
+            )
+        case 'ArrayExpression': {
+            const call = parent.parent
+            return (
+                call?.type === 'CallExpression' &&
+                call.arguments[0] === parent &&
+                call.callee.type === 'MemberExpression' &&
+                !call.callee.computed &&
+                call.callee.object.type === 'Identifier' &&
+                call.callee.object.name === 'Promise' &&
+                PROMISE_COMBINATORS.has(call.callee.property.name) &&
+                isConsumedAsPromise(call, sourceCode, followed)
+            )
+        }
+        default:
+            return false
+    }
+}
+
+/** @type {import('eslint').Rule.RuleModule} */
+const awaitAuditListCheck = {
+    meta: {
+        type: 'problem',
+        docs: { description: 'canReadAuditList(user) answers with a promise: await it.' },
+        schema: [],
+        messages: {
+            unawaited:
+                '`{{name}}()` answers with a promise, which is always truthy: a page that tests it un-awaited ' +
+                "(`if (!{{name}}(user))`) never redirects. Write `await {{name}}(user)` (SSSB's guide, topic `teams-and-audit`).",
+        },
+    },
+    create(context) {
+        const { sourceCode } = context
+        /** The helper's name when the call is to one of the async checks, else null. */
+        const checkOf = (callee, call) => {
+            const named = (module, name) => ASYNC_CHECKS.get(module)?.has(name)
+            if (callee.type === 'Identifier') {
+                const binding = importBindingOf(sourceCode, call, callee.name)
+                if (binding?.type !== 'ImportSpecifier') return null
+                const imported = binding.imported.name ?? binding.imported.value
+                return named(binding.parent.source.value, imported) ? imported : null
+            }
+            if (callee.type === 'MemberExpression' && !callee.computed && callee.object.type === 'Identifier') {
+                const binding = importBindingOf(sourceCode, call, callee.object.name)
+                if (binding?.type !== 'ImportNamespaceSpecifier') return null
+                return named(binding.parent.source.value, callee.property.name) ? callee.property.name : null
+            }
+            return null
+        }
+        return {
+            CallExpression(node) {
+                const name = checkOf(node.callee, node)
+                if (name !== null && !isConsumedAsPromise(node, sourceCode))
+                    context.report({ node, messageId: 'unawaited', data: { name } })
+            },
+        }
+    },
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // SSSB-INTERNAL FENCES: rules SSSB's own repository enables over packages/kit. They ship in the same object (see
 // the top of this file); no preset enables them.
@@ -1383,6 +1546,7 @@ export const rules = {
     'no-jsx-literals': jsxLiterals,
     'no-raw-db-handle': rawDbHandle,
     'no-direct-mkdtemp': directMkdtemp,
+    'await-audit-list-check': awaitAuditListCheck,
     'no-path-into-kit': pathIntoKit,
     'no-unfenced-import': unfencedImport,
     // SSSB-internal: SSSB's own repository enables these over packages/kit

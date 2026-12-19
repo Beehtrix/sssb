@@ -106,6 +106,15 @@ const DERAIL_POLL_MS = 400
  * for that move (safeinsights/sssb#714): a slow server's answer, not a move that never unloaded (a download, a 204).
  */
 const OWN_MOVE_UNLOAD_MS = 15_000
+/**
+ * How long after a script's press started a move to another document the page must still be here before the press is
+ * the step's miss (`pageStayed`, safeinsights/sssb#1004). Longer than `OWN_MOVE_UNLOAD_MS`, after which the bar is at
+ * rest again: no page says whether a move is still loading or will never come (a 204, an attachment), and a cold route on
+ * a loaded machine can take more than 15 s, which would fail a walk at once (`walkTour`, `@sssb/kit/testing/tour-walk`).
+ * Under the walk's 60-second step timeout, so a press whose page never goes is still named as the step's miss there. A
+ * page that goes before it resumes after the press, as the press's own record says.
+ */
+const PRESS_STAYED_MS = 45_000
 
 /** A step's own move to another document, as its `navigate` event flagged it (#714): the step, when, how far its script got. */
 interface OwnMove {
@@ -946,6 +955,17 @@ export function useTours(
     const [misses, setMisses] = useState<StepMiss[]>([])
     const [showProblems, setShowProblems] = useState(false)
     const [derailed, setDerailed] = useState(false)
+    /** `derailed` as of the last commit, for a wait that outlives the render it began in (`pageStayed`). */
+    const derailedRef = useRef(false)
+    useEffect(() => {
+        derailedRef.current = derailed
+    })
+    /**
+     * The step whose script press was taken to have never left its page (`pageStayed`), the miss it recorded and the run
+     * it was in: if that page goes after all, later than the wait for it (a cold server's answer), and no other move has
+     * replaced the press's in the meantime, the new page carries on after the press, without the miss (`onPageHide`).
+     */
+    const stayedRef = useRef<{ tourId: string; idx: number; miss: TourMiss; token: number } | null>(null)
     const [report, setReport] = useState<{ steps: number; misses: StepMiss[] } | null>(null)
     const [speed, setSpeed] = useState<TourSpeed>('normal')
     // The click guard's prompt (safeinsights/sssb#520): up after a stray click or Esc, until Continue or Leave.
@@ -1056,16 +1076,16 @@ export function useTours(
     /** The tour moved the page itself within the last poll: a move that lands now is its own, late (#527). */
     const justMoved = () => Date.now() - quietSinceRef.current <= DERAIL_POLL_MS
     /**
-     * Run `then` once a page that has started to leave has had `OWN_MOVE_UNLOAD_MS` to go: it is still here, so the move
-     * never unloaded it (a 204, a download, a declined `beforeunload`). Never after the engine unmounts, whose state is
-     * gone by then (safeinsights/sssb#785).
+     * Run `then` once a page that has started to leave has had `ms` (`OWN_MOVE_UNLOAD_MS` unless said) to go: it is still
+     * here, so the move never unloaded it (a 204, a download, a declined `beforeunload`), or is slow. Never after the
+     * engine unmounts, whose state is gone by then (safeinsights/sssb#785).
      */
-    const afterUnloadWait = (then: () => void) => {
+    const afterUnloadWait = (then: () => void, ms = OWN_MOVE_UNLOAD_MS) => {
         if (!engineMountedRef.current) return
         const wait = window.setTimeout(() => {
             unloadWaitsRef.current.delete(wait)
             then()
-        }, OWN_MOVE_UNLOAD_MS)
+        }, ms)
         unloadWaitsRef.current.add(wait)
     }
     // Bumped on every goto and end, so a script that finishes AFTER the viewer pressed Back cannot light that
@@ -1534,6 +1554,7 @@ export function useTours(
         const token = (runTokenRef.current += 1)
         setEntering(token)
         setSettledStep(-1)
+        stayedRef.current = null
         // A replay that was under way has handed over (or was abandoned): the veil lifts and the viewer's speed is back.
         setReplayTo(null)
         setReplayStep(-1)
@@ -1631,42 +1652,7 @@ export function useTours(
             })
             .then(() => {
                 if (runTokenRef.current !== token) return
-                // The baseline for the derail guard is where the STEP left the viewer, not where it
-                // started — a step whose script navigates has moved the story on purpose.
-                stepLocationRef.current = window.location.href
-                settleDerail()
-                // And the resume marker keeps it: an engine that mounts somewhere else comes up derailed (#665). Only while
-                // the marker still names this step: a Next pressed as the script ended has already moved it on.
-                settledRef.current = { idx: next, at: window.location.href }
-                const current = readResumeMarker()
-                if (current?.tourId === tourId && current.idx === next && !current.intro && !current.replay)
-                    writeResumeMarker({ ...current, place: window.location.href })
-                // A lit target the script replaced is found again by the light itself (./spotlight.tsx).
-                setSpotlight(lit)
-                // The script is over: only a switch scene still to open holds the backdrop now.
-                if (!step.switchTo) setStageHold(null)
-                if (step.switchTo) {
-                    // A host that has just reloaded may not have its people yet: the scene waits for them a moment.
-                    const presses = nextPressesRef.current
-                    const open = (tries: number): void => {
-                        void peopleLoaded().then(() => {
-                            // Not once the viewer has pressed Next: the switch is then under way, and its own stage is up.
-                            if (runTokenRef.current !== token || nextPressesRef.current !== presses) return
-                            // People still to come (a slow first summary): wait a while longer, then call the pick missing.
-                            if ((sourceRef.current?.people().length ?? 1) === 0 && tries > 1) open(tries - 1)
-                            else {
-                                openScene(target, step, next)
-                                // The scene is up, or its pick is the step's miss: nothing more comes before Next.
-                                settleStep(token, next)
-                            }
-                        })
-                    }
-                    open(SCENE_PEOPLE_TRIES)
-                } else if (lit === null) settleStep(token, next)
-                else settleOnLight(token, next, lit)
-                // The ghost leaves focus where it typed. Take it back to the page, so a key the viewer presses next
-                // scrolls rather than reaching the app's field (the guard holds it either way); the value stays.
-                releaseAppFocus()
+                finishEntry(token, target, step, next, lit)
             })
             // The entry is over, run or abandoned; a later step's own entry is not this one's to clear.
             .finally(() => {
@@ -1674,12 +1660,89 @@ export function useTours(
                     if (engineMountedRef.current) setEntering((current) => (current === token ? null : current))
                 }
                 // A press's document that never comes (a declined `beforeunload`, a 204, a download) leaves this one
-                // in place: it is at rest after all, once the wait for an unload has run out.
-                // It does not settle the step: its script was cut at the press and its light never asked, so a walk
-                // that waits for the step fails rather than reading the step as clean.
-                if (leavingRef.current === token) afterUnloadWait(clear)
-                else clear()
+                // in place: it is at rest after all, once the wait for an unload has run out, and the press is the step's
+                // miss once the longer wait for a slow page has too.
+                if (leavingRef.current === token) {
+                    // What the story is when the wait begins: a Next pressed or a derail meanwhile has moved it on, though
+                    // neither moves the run token until it lands.
+                    const presses = nextPressesRef.current
+                    afterUnloadWait(clear)
+                    afterUnloadWait(() => {
+                        if (nextPressesRef.current === presses && !derailedRef.current)
+                            pageStayed(token + 1, target, step, next, lit)
+                    }, PRESS_STAYED_MS)
+                } else clear()
             })
+    }
+
+    /**
+     * The rest of a step's entry once its script has ended (or was cut, `pageStayed`): where the step left the viewer, its
+     * light or its switch scene, then settled. `token` is the run the step is in now.
+     */
+    function finishEntry(token: number, target: TourDefinition, step: TourStep, next: number, lit: string | null) {
+        const tourId = target.id
+        // The baseline for the derail guard is where the STEP left the viewer, not where it
+        // started — a step whose script navigates has moved the story on purpose.
+        stepLocationRef.current = window.location.href
+        settleDerail()
+        // And the resume marker keeps it: an engine that mounts somewhere else comes up derailed (#665). Only while
+        // the marker still names this step: a Next pressed as the script ended has already moved it on.
+        settledRef.current = { idx: next, at: window.location.href }
+        const current = readResumeMarker()
+        if (current?.tourId === tourId && current.idx === next && !current.intro && !current.replay)
+            writeResumeMarker({ ...current, place: window.location.href })
+        // A lit target the script replaced is found again by the light itself (./spotlight.tsx).
+        setSpotlight(lit)
+        // The script is over: only a switch scene still to open holds the backdrop now.
+        if (!step.switchTo) setStageHold(null)
+        if (step.switchTo) {
+            // A host that has just reloaded may not have its people yet: the scene waits for them a moment.
+            const presses = nextPressesRef.current
+            const open = (tries: number): void => {
+                void peopleLoaded().then(() => {
+                    // Not once the viewer has pressed Next: the switch is then under way, and its own stage is up.
+                    if (runTokenRef.current !== token || nextPressesRef.current !== presses) return
+                    // People still to come (a slow first summary): wait a while longer, then call the pick missing.
+                    if ((sourceRef.current?.people().length ?? 1) === 0 && tries > 1) open(tries - 1)
+                    else {
+                        openScene(target, step, next)
+                        // The scene is up, or its pick is the step's miss: nothing more comes before Next.
+                        settleStep(token, next)
+                    }
+                })
+            }
+            open(SCENE_PEOPLE_TRIES)
+        } else if (lit === null) settleStep(token, next)
+        else settleOnLight(token, next, lit)
+        // The ghost leaves focus where it typed. Take it back to the page, so a key the viewer presses next
+        // scrolls rather than reaching the app's field (the guard holds it either way); the value stays.
+        releaseAppFocus()
+    }
+
+    /**
+     * A press in the step's script started a move to another document, and the page is still here `PRESS_STAYED_MS`
+     * later (a 204, an attachment, a declined `beforeunload`; safeinsights/sssb#1004). The press ended the
+     * script and moved the run on (`onPress`), so `token` is the run after it: if it is still the run (no Back, Exit or
+     * remount since; the caller has checked that no Next was pressed and nothing derailed, which move no token), the press
+     * is the step's miss, naming it and how many actions after it did not run, and the step finishes as one whose script
+     * ended, so it settles with that miss.
+     */
+    function pageStayed(token: number, target: TourDefinition, step: TourStep, next: number, lit: string | null) {
+        if (!engineMountedRef.current || runTokenRef.current !== token) return
+        // The page did not go: a `beforeunload` it sent on the way is not a page leaving, and the miss is the tour's.
+        unloadingRef.current = false
+        const ran = ranRef.current
+        const at = ran?.idx === next ? ran.done - 1 : -1
+        const press = at >= 0 ? step.script?.[at] : undefined
+        const cut = (step.script?.length ?? 0) - (at + 1)
+        const what = typeof press?.[1] === 'string' ? press[1] : (press?.[0] ?? 'a press')
+        const miss: TourMiss = {
+            action: press?.[0] ?? 'click',
+            target: `${what} (its page never left${at >= 0 && cut > 0 ? `; ${cut} later action(s) not run` : ''})`,
+        }
+        addMiss(miss, next)
+        stayedRef.current = { tourId: target.id, idx: next, miss, token }
+        finishEntry(token, target, step, next, lit)
     }
 
     /** The step entered under `token` has settled (`settledStep`), unless the story has moved on since. */
@@ -2530,6 +2593,8 @@ export function useTours(
                 setAdvancing(false)
                 setEntering(null)
             }
+            // At once, not at the commit: a wait that ends before it (`pageStayed`) must not finish a step on this page.
+            derailedRef.current = true
             setDerailed(true)
         }, DERAIL_POLL_MS)
         return () => clearInterval(id)
@@ -2825,6 +2890,28 @@ export function useTours(
         const onPageHide = () => {
             const flagged = own
             own = null
+            // The press whose page was taken to have stayed (`pageStayed`, safeinsights/sssb#1004), its document come after
+            // all: no other move has replaced its record since, and the run is still the one it was in. The new page
+            // carries on after the press (the marker's `ran` says how far), with no place on this page and without the miss.
+            const stayed = stayedRef.current
+            stayedRef.current = null
+            if (flagged && stayed && stayed.idx === flagged.idx && stayed.token === runTokenRef.current) {
+                const current = readResumeMarker()
+                if (current && !current.replay && current.tourId === stayed.tourId && current.idx === stayed.idx) {
+                    const rest: ResumeMarker = { ...current }
+                    delete rest.place
+                    rest.misses = (current.misses ?? []).filter(
+                        (miss) =>
+                            !(
+                                miss.step === stayed.idx &&
+                                miss.action === stayed.miss.action &&
+                                miss.target === stayed.miss.target
+                            ),
+                    )
+                    writeResumeMarker(rest)
+                }
+                return
+            }
             if (!flagged || Date.now() - flagged.at > OWN_MOVE_UNLOAD_MS) return
             const current = readResumeMarker()
             if (!current || current.replay || current.idx !== flagged.idx) return

@@ -3,6 +3,7 @@ import {
     AUDIT_RETENTION_WINDOW_MS,
     DELIVERIES_WINDOW_MS,
     ERASURE_REPLAY_WINDOW_MS,
+    LOGIN_SWEEP_WINDOW_MS,
     PERSONAL_DATA_ERASE_DEADLINE_MS,
     PERSONAL_DATA_EXPORT_DEADLINE_MS,
     PERSONAL_DATA_EXPORTS_WINDOW_MS,
@@ -27,6 +28,7 @@ describe('tickWindowsFor', () => {
             erasureReplayWindowMs: ERASURE_REPLAY_WINDOW_MS,
             personalDataExportsWindowMs: PERSONAL_DATA_EXPORTS_WINDOW_MS,
             personalDataExportDeadlineMs: PERSONAL_DATA_EXPORT_DEADLINE_MS,
+            loginSweepWindowMs: LOGIN_SWEEP_WINDOW_MS,
             auditRetentionWindowMs: AUDIT_RETENTION_WINDOW_MS,
         })
         // And those are the numbers the guide's jobs topic quotes.
@@ -48,7 +50,11 @@ describe('tickWindowsFor', () => {
             expect(limit - w.deliveriesWindowMs).toBe(14_000) // a delivery's POST (10) and its transactions
             expect(limit - w.personalDataExportDeadlineMs).toBe(3_000) // a copy's put, its move and the response
             expect(limit - w.personalDataEraseDeadlineMs).toBe(11_000)
+            expect(limit - w.loginSweepWindowMs).toBe(6_000) // a sweep batch's three DELETEs, then the purge's window
             expect(limit - w.auditRetentionWindowMs).toBe(5_000) // a purge batch's DELETE and INSERT, and the response
+            // The sweep starts after the exports' window and stops a second before the purge's.
+            expect(w.loginSweepWindowMs).toBeGreaterThan(w.personalDataExportsWindowMs)
+            expect(w.auditRetentionWindowMs - w.loginSweepWindowMs).toBe(1_000)
             // The order holds: sweep, schedules, retries, deliveries, erasures, the erase deadline, replay, exports.
             const order = [
                 w.sweepWindowMs,

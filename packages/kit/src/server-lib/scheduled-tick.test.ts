@@ -438,6 +438,74 @@ describe('runScheduledTick', () => {
         expect(state.sweeps).toEqual([])
     })
 
+    test.each([
+        // Under a longer limit the last start moves later (the limit less 12 seconds), and the wake with it, up to 30 s.
+        [40_000, 28_000],
+        [42_000, 30_000],
+        [60_000, 30_000],
+        [180_000, 30_000],
+    ])(
+        'under a %i ms server limit, gives up on a silent wake after %i ms, never more than 30 s (#1016)',
+        async (serverTimeoutMs, givesUpAt) => {
+            const { runScheduledTick, WAKE_GIVE_UP_CEILING_MS } = await import('./scheduled-tick')
+            const { fakeDb } = await import('../adapters/fake/db')
+            expect(WAKE_GIVE_UP_CEILING_MS).toBe(30_000)
+            state.db = { ...fakeDb, ready: () => new Promise<void>(() => undefined) }
+            vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+
+            let settled: unknown
+            const tick = runScheduledTick({ serverTimeoutMs }).then(
+                () => (settled = 'resolved'),
+                (error: unknown) => (settled = error),
+            )
+            await vi.advanceTimersByTimeAsync(givesUpAt - 1)
+            expect(settled, `still waiting at ${givesUpAt - 1} ms`).toBeUndefined()
+            await vi.advanceTimersByTimeAsync(1)
+            await tick
+            expect(settled).toMatchObject({
+                name: 'DatabaseUnavailableError',
+                reason: 'timed-out',
+                message: `SSSB tick: the database did not answer the tick's wake within ${givesUpAt} ms`,
+            })
+            expect(state.sweeps).toEqual([])
+        },
+    )
+
+    test('the ceiling gives way to a resume wait the deployment raised, and never to the last start (#1016)', async () => {
+        const { wakeGiveUpMs } = await import('./scheduled-tick')
+        expect(wakeGiveUpMs(18_000)).toBe(18_000)
+        expect(wakeGiveUpMs(168_000)).toBe(30_000)
+        // The Data API transport's default wait, or any under 25 s, leaves the ceiling where it is.
+        expect(wakeGiveUpMs(168_000, 18_000)).toBe(30_000)
+        expect(wakeGiveUpMs(168_000, 60_000)).toBe(65_000)
+        expect(wakeGiveUpMs(40_000, 60_000)).toBe(40_000)
+        expect(wakeGiveUpMs(Number.POSITIVE_INFINITY, 60_000)).toBe(Number.POSITIVE_INFINITY)
+    })
+
+    test("in real mode, on the RDS Data API transport, the deployment's DATABASE_RESUME_BUDGET_MS raises the ceiling (#1016)", async () => {
+        const { runScheduledTick } = await import('./scheduled-tick')
+        const { fakeDb } = await import('../adapters/fake/db')
+        state.simulated = false
+        state.db = { ...fakeDb, ready: () => new Promise<void>(() => undefined) }
+        vi.stubEnv('DATABASE_TRANSPORT', 'data-api')
+        vi.stubEnv('DATABASE_RESUME_BUDGET_MS', '60000')
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+        try {
+            let settled: unknown
+            const tick = runScheduledTick({ serverTimeoutMs: 120_000 }).then(
+                () => (settled = 'resolved'),
+                (error: unknown) => (settled = error),
+            )
+            await vi.advanceTimersByTimeAsync(64_999)
+            expect(settled, 'still waiting at 64.999 s').toBeUndefined()
+            await vi.advanceTimersByTimeAsync(1)
+            await tick
+            expect(settled).toMatchObject({ name: 'DatabaseUnavailableError', reason: 'timed-out' })
+        } finally {
+            vi.unstubAllEnvs()
+        }
+    })
+
     test('a wake that leaves a drain no time runs what it can, then answers 503 naming the drain (#361)', async () => {
         const { ScheduledTickIncompleteError, runScheduledTick, scheduledTickResponse } =
             await import('./scheduled-tick')
@@ -977,6 +1045,13 @@ describe("the scheduled tick's audit purge", () => {
         )
     }
 
+    test("steps every tenant's personal-token restore guard, after the personal-data work (safeinsights/sssb#991)", async () => {
+        const { runScheduledTick } = await import('./scheduled-tick')
+        const result = await runScheduledTick()
+        expect(result.tokenRestoreGuard).toMatchObject({ restored: 0, failed: 0, deferred: 0 })
+        expect(result.tokenRestoreGuard?.tenants).toBeGreaterThanOrEqual(2)
+    })
+
     test('is not run, and not mentioned, where the deployment keeps its trail forever', async () => {
         const id = await oldRow(4000)
         const { runScheduledTick } = await import('./scheduled-tick')
@@ -1018,5 +1093,120 @@ describe("the scheduled tick's audit purge", () => {
         const result = await runScheduledTick({ clock: () => now })
         expect(result.auditRetention).toMatchObject({ deleted: 0, tenantsRead: 0, stoppedBy: 'time' })
         expect(await stillThere(id)).toBe(true)
+    })
+})
+
+describe("the scheduled tick's login sweep", () => {
+    afterEach(() => {
+        vi.unstubAllEnvs()
+    })
+
+    /** A command-line login code in the fixture's harbor/depot org that expired `minutes` minutes ago (real time). */
+    async function codeExpired(minutes: number): Promise<string> {
+        const { createHash, randomUUID } = await import('node:crypto')
+        const { fakeDb } = await import('../adapters/fake/db')
+        await fakeDb.ready()
+        const raw = fakeDb.getDb()
+        const tenant = await raw
+            .selectFrom('tenants')
+            .select('id')
+            .where('slug', '=', 'harbor')
+            .executeTakeFirstOrThrow()
+        const org = await raw
+            .selectFrom('organizations')
+            .select('id')
+            .where('tenant_id', '=', tenant.id)
+            .where('slug', '=', 'depot')
+            .executeTakeFirstOrThrow()
+        const row = await raw
+            .insertInto('cli_login_codes')
+            .values({
+                tenant_id: tenant.id,
+                org_id: org.id,
+                user_id: 'fixture-steward',
+                code_hash: createHash('sha256').update(randomUUID()).digest('hex'),
+                code_challenge: 'S'.repeat(43),
+                redirect_uri: 'http://127.0.0.1:53682/callback',
+                label: 'cli',
+                created_at: new Date(Date.now() - (minutes + 5) * 60_000),
+                expires_at: new Date(Date.now() - minutes * 60_000),
+            })
+            .returning('id')
+            .executeTakeFirstOrThrow()
+        return row.id
+    }
+    async function stillThere(id: string): Promise<boolean> {
+        const { fakeDb } = await import('../adapters/fake/db')
+        return (
+            (await fakeDb
+                .getDb()
+                .selectFrom('cli_login_codes')
+                .select('id')
+                .where('id', '=', id)
+                .executeTakeFirst()) !== undefined
+        )
+    }
+
+    test('deletes a code past its grace, keeps one within it, and says what it did', async () => {
+        const dead = await codeExpired(30)
+        const recent = await codeExpired(5)
+        const { runScheduledTick } = await import('./scheduled-tick')
+        const result = await runScheduledTick()
+        expect(result.loginSweep).toMatchObject({ tenantsFailed: 0, more: false, stoppedBy: null })
+        expect(result.loginSweep?.deleted.cliLoginCodes).toBeGreaterThanOrEqual(1)
+        expect(await stillThere(dead)).toBe(false)
+        expect(await stillThere(recent)).toBe(true)
+    })
+
+    test("starts no batch once the tick is 24 seconds old, the sweep's window", async () => {
+        const dead = await codeExpired(30)
+        let now = 1_000_000
+        state.onSweep = () => (now += 24_000)
+        vi.spyOn(console, 'warn').mockImplementation(() => {})
+        const { runScheduledTick } = await import('./scheduled-tick')
+        const result = await runScheduledTick({ clock: () => now })
+        expect(result.loginSweep).toMatchObject({ tenantsRead: 0, stoppedBy: 'time', more: true })
+        expect(await stillThere(dead)).toBe(true)
+    })
+
+    test('where the audit purge runs after it, spends at most two seconds from where it starts, and never past its window', async () => {
+        vi.stubEnv('AUDIT_RETENTION_DAYS', '30')
+        const sweep = await import('./login-sweep')
+        const deadlines: number[] = []
+        vi.spyOn(sweep, 'runLoginSweep').mockImplementation(async (_db, options) => {
+            deadlines.push(options?.budget?.deadline ?? Number.NaN)
+            return {
+                deleted: { cliLoginCodes: 0, deviceLogins: 0, deviceLoginRates: 0 },
+                tenantsRead: 0,
+                tenantsFailed: 0,
+                more: false,
+                stoppedBy: null,
+            }
+        })
+        const { runScheduledTick } = await import('./scheduled-tick')
+        // Reached at once: its slice ends two seconds later, well inside its window.
+        await runScheduledTick({ clock: () => 1_000_000 })
+        // Reached 23 seconds in: its window, 24 seconds, ends first.
+        let now = 2_000_000
+        state.onSweep = () => (now += 23_000)
+        await runScheduledTick({ clock: () => now })
+        expect(deadlines).toEqual([1_002_000, 2_024_000])
+        // Where no purge runs after it (no period, or one that does not parse), it keeps its whole window.
+        vi.stubEnv('AUDIT_RETENTION_DAYS', '')
+        await runScheduledTick({ clock: () => 3_000_000 })
+        vi.stubEnv('AUDIT_RETENTION_DAYS', '7')
+        vi.spyOn(console, 'error').mockImplementation(() => {})
+        await runScheduledTick({ clock: () => 4_000_000 })
+        expect(deadlines.slice(2)).toEqual([3_024_000, 4_024_000])
+    })
+
+    test('a sweep that cannot list the tenants is a warning, and the tick answers as it would have', async () => {
+        const sweep = await import('./login-sweep')
+        vi.spyOn(sweep, 'runLoginSweep').mockRejectedValue(new Error('the listing failed'))
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        const { runScheduledTick } = await import('./scheduled-tick')
+        const result = await runScheduledTick()
+        expect(result).not.toHaveProperty('loginSweep')
+        expect(warn.mock.calls.flat().join('\n')).toContain('SSSB tick: the login sweep stopped: the listing failed')
     })
 })

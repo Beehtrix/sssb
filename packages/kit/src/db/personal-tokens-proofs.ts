@@ -8,6 +8,7 @@ import {
     revokePersonalToken,
     revokePersonalTokensInTeam,
 } from './personal-tokens'
+import { stepRestoreGuard } from './personal-token-restore-guard'
 import type { RlsProofContext, RlsProofSuite } from './rls-proofs'
 import { runWithTenant } from './with-tenant'
 
@@ -18,13 +19,16 @@ import { runWithTenant } from './with-tenant'
  *   own tenant's id (the foreign key is the pair);
  * - `app_user` may UPDATE only the use and the revocation: never the person, the team, the tenant, the label, the hash,
  *   the expiry or when it was made; a revoked token stays revoked (the trigger); and it may not DELETE (the person's
- *   erasure deletes through `sssb_erase_person`);
+ *   erasure deletes through `sssb_erase_person`); of 0044's columns, only whether the restore guard noted a
+ *   revocation (`revocation_noted`), never the second-factor mark;
  * - deleting a team deletes its tokens;
  * - the CHECKs: no empty id and no id with a `:`, a label of 1 to 100 characters with something printable, a hash of 64
  *   lowercase hex digits and unique across tenants, an expiry after the mint, and a revocation's time and reason both
  *   or neither, from the list;
  * - the store's own statements (./personal-tokens.ts), through the port as `app_user`: a mint with its audit row, the
- *   lookup by hash that finds only a live token of its own tenant, the revocations, and the erasure guard.
+ *   lookup by hash that finds only a live token of its own tenant, the revocations, and the erasure guard;
+ * - the restore guard's counter (`personal_token_restore_guard`, 0044): isolated by tenant, its tenant never moved, no
+ *   DELETE, and never below zero; its step (./personal-token-restore-guard.ts) through the port as `app_user`.
  *
  * Its erasure is proved with the eraser's (./personal-data-proofs.ts).
  */
@@ -104,6 +108,7 @@ export const personalTokensProofs: RlsProofSuite = async (context) => {
         { token_hash: hashOf(`other-${stamp}`) },
         { expires_at: '2099-01-01T00:00:00.000Z' },
         { created_at: '2020-01-01T00:00:00.000Z' },
+        { second_factor: true },
     ]) {
         const refused = await thrown(() =>
             runWithTenant(appDb, alphaTenantId, (trx) =>
@@ -136,6 +141,16 @@ export const personalTokensProofs: RlsProofSuite = async (context) => {
         ),
     )
     expect(revoke).toBe('')
+    const noted = await thrown(() =>
+        runWithTenant(appDb, alphaTenantId, (trx) =>
+            trx
+                .updateTable('personal_tokens')
+                .set({ revocation_noted: true })
+                .where('user_id', '=', `tok-alpha-${stamp}`)
+                .execute(),
+        ),
+    )
+    expect(noted).toBe('')
     // a revoked token stays revoked, whoever writes: back to live, or a new time or reason
     for (const set of [
         { revoked_at: null, revoked_reason: null },
@@ -184,6 +199,77 @@ export const personalTokensProofs: RlsProofSuite = async (context) => {
 
     await proveChecks(context, alphaOrg!.id, demoOrg!.id, stamp)
     await proveStore(context, alphaOrg!.id, stamp)
+    await proveRestoreGuard(context, alphaOrg!.id, stamp)
+}
+
+/** The restore guard's counter (0044), and its step through the port. */
+async function proveRestoreGuard(context: RlsProofContext, alphaOrgId: string, stamp: string): Promise<void> {
+    const { db, appDb, dbPort: port, expect, alphaTenantId, demoTenantId } = context
+    // Its step as app_user: it makes the tenant's row, notes a revocation, and moves the counter on.
+    await db
+        .insertInto('personal_tokens')
+        .values({
+            tenant_id: alphaTenantId,
+            org_id: alphaOrgId,
+            user_id: `tok-guard-${stamp}`,
+            label: 'guarded',
+            token_hash: hashOf(`guard-${stamp}`),
+            revoked_at: new Date(),
+            revoked_reason: 'owner',
+        })
+        .execute()
+    const first = await stepRestoreGuard(port, alphaTenantId, null)
+    expect(first.kind).toBe('noted')
+    const second = await stepRestoreGuard(port, alphaTenantId, first.beat)
+    expect(`${second.kind} ${second.beat}`).toBe(`clean ${first.beat}`)
+    await stepRestoreGuard(port, demoTenantId, null)
+
+    // read isolation, via unfiltered selects under the policy
+    const alphaRows = await runWithTenant(appDb, alphaTenantId, (trx) =>
+        trx.selectFrom('personal_token_restore_guard').selectAll().execute(),
+    )
+    expect(alphaRows.map((r) => r.tenant_id).join()).toBe(alphaTenantId)
+    // write isolation, the tenant never moved, no DELETE, never below zero
+    const smuggled = await thrown(() =>
+        runWithTenant(appDb, alphaTenantId, (trx) =>
+            trx
+                .updateTable('personal_token_restore_guard')
+                .set({ beat: 99 })
+                .where('tenant_id', '=', demoTenantId)
+                .returning('tenant_id')
+                .execute()
+                .then((rows) => {
+                    if (rows.length > 0) throw new Error('reached another tenant')
+                }),
+        ),
+    )
+    expect(smuggled).toBe('')
+    const moved = await thrown(() =>
+        runWithTenant(appDb, alphaTenantId, (trx) =>
+            trx
+                .updateTable('personal_token_restore_guard')
+                .set({ tenant_id: demoTenantId } as never)
+                .where('tenant_id', '=', alphaTenantId)
+                .execute(),
+        ),
+    )
+    expect(/permission denied/.test(moved)).toBe(true)
+    const deleted = await thrown(() =>
+        runWithTenant(appDb, alphaTenantId, (trx) =>
+            trx.deleteFrom('personal_token_restore_guard').where('tenant_id', '=', alphaTenantId).execute(),
+        ),
+    )
+    expect(/permission denied/.test(deleted)).toBe(true)
+    const negative = await thrown(() =>
+        runWithTenant(appDb, alphaTenantId, (trx) =>
+            trx
+                .updateTable('personal_token_restore_guard')
+                .set({ beat: -1 })
+                .where('tenant_id', '=', alphaTenantId)
+                .execute(),
+        ),
+    )
+    expect(/personal_token_restore_guard_beat_check/.test(negative)).toBe(true)
 }
 
 /** A token's hash as the store keeps it. */
@@ -257,6 +343,7 @@ async function proveStore(
         label: 'laptop',
         hash,
         expiresAt: null,
+        secondFactor: false,
         audit: { actorUserId: userId, credential: { kind: 'session', id: null } },
     })
     expect(typeof minted === 'object' && minted.label === 'laptop').toBe(true)
@@ -328,6 +415,7 @@ async function proveStore(
             label,
             hash: hashOf(`${label}-${stamp}`),
             expiresAt: new Date(Date.now() + 86_400_000),
+            secondFactor: false,
             audit: { actorUserId: userId },
         })
     }
@@ -369,6 +457,7 @@ async function proveStore(
         label: 'late',
         hash: hashOf(`late-${stamp}`),
         expiresAt: null,
+        secondFactor: false,
         audit: { actorUserId: userId },
     })
     expect(erasing).toBe('erasing')

@@ -242,6 +242,39 @@ export const PERSONAL_DATA_EXPORT_DEADLINE_MS = SERVER_TIMEOUT_DEFAULT_MS - PERS
 export const PERSONAL_DATA_EXPORT_MIN_START_MS = PERSONAL_DATA_EXPORT_DEADLINE_MS - PERSONAL_DATA_EXPORTS_WINDOW_MS
 
 /**
+ * How long after the tick's start the login sweep (safeinsights/sssb#1003, ../server-lib/login-sweep.ts) may start a
+ * tenant's batch: 24 seconds under the server's 30-second limit (later by as much as a longer limit exceeds it:
+ * `tickWindowsFor`), after the personal-data work and before the audit purge, on what they leave; where the purge runs,
+ * also at most `LOGIN_SWEEP_SLICE_MS` from where the sweep starts. A batch is one transaction of three bounded DELETEs
+ * (`LOGIN_SWEEP_BATCH` rows of each table at most, found by an index), a transaction even for a tenant with nothing
+ * dead, and what it deletes lived minutes, so a tenant has few rows or none: the one started last is expected to end
+ * well inside the server's limit, with the purge's window still a second away. It comes before the purge because what
+ * it deletes names a person and lived minutes, where an audit row a tick leaves is a day past its period at most; and
+ * it leaves the purge at least the last second of its window, as each drain leaves the next. What a tick leaves, the
+ * next sweeps: a dead row stays dead.
+ */
+export const LOGIN_SWEEP_WINDOW_MS = 24_000
+/**
+ * The most wall-clock time one tick's login sweep may spend starting batches, from when it starts, where the audit purge
+ * runs after it (the deployment sets a period): 2 seconds, inside `LOGIN_SWEEP_WINDOW_MS`. A tenant's batch is a
+ * transaction even when it has nothing dead (about four calls on the RDS Data API), so on a deployment with many tenants
+ * the window alone would let the sweep spend from the end of the personal-data work to 24 seconds on tenants that are
+ * mostly empty, and leave the audit purge one second. Under the slice it serves a fresh random set of tenants each tick
+ * and the purge keeps the rest of its window; a tenant it does not reach is swept by a later tick, so with T tenants
+ * and k swept a tick, a tenant waits about T/k ticks on average. Where no purge runs, nothing after the sweep needs the
+ * time, and it keeps its whole window.
+ */
+export const LOGIN_SWEEP_SLICE_MS = 2_000
+/**
+ * The most rows of each login table (`cli_login_codes`, `device_logins`, `device_login_rates`) one batch deletes in one
+ * tenant: `sssb_sweep_logins`'s limit (migration 0045, at most 10,000). A tenant's dead rows are a few minutes' worth of
+ * logins and rate windows, far under it. A burst the caps let through (rate windows are a row per IPv4 address, and per
+ * IPv6 /64 a /48 lets through, about 120 a minute) can leave more: a tenant whose batch came back full gets further
+ * batches in the same tick, after every tenant's first, while the sweep's window, slice and bound allow, so a tick
+ * deletes as many as its time allows rather than one batch's worth.
+ */
+export const LOGIN_SWEEP_BATCH = 1_000
+/**
  * How long after the tick's start the audit purge (safeinsights/sssb#982, ../server-lib/audit-retention.ts) may start a
  * tenant's batch: 25 seconds under the server's 30-second limit (later by as much as a longer limit exceeds it:
  * `tickWindowsFor`), after everything else the tick does, on what it leaves. A batch is one transaction: one bounded
@@ -273,6 +306,7 @@ export interface TickWindows {
     erasureReplayWindowMs: number
     personalDataExportsWindowMs: number
     personalDataExportDeadlineMs: number
+    loginSweepWindowMs: number
     auditRetentionWindowMs: number
 }
 
@@ -297,6 +331,7 @@ export function tickWindowsFor(serverTimeoutMs: number): TickWindows {
         erasureReplayWindowMs: ERASURE_REPLAY_WINDOW_MS + later,
         personalDataExportsWindowMs: PERSONAL_DATA_EXPORTS_WINDOW_MS + later,
         personalDataExportDeadlineMs: PERSONAL_DATA_EXPORT_DEADLINE_MS + later,
+        loginSweepWindowMs: LOGIN_SWEEP_WINDOW_MS + later,
         auditRetentionWindowMs: AUDIT_RETENTION_WINDOW_MS + later,
     }
 }

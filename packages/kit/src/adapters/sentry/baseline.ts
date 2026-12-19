@@ -68,11 +68,14 @@ function withV10DefaultsOnly<T extends Integration>(defaults: T[]): T[] {
  * - `attachStacktrace: false`: v10's default; v11 turned it on, which adds a synthetic stack trace with source
  *   context to `captureMessage` events.
  * - `integrations`: keeps only the default integrations v10 had (or their renamed successors), above.
+ * - `traceLifecycle: 'stream'`: the default, set so `SENTRY_TRACE_LIFECYCLE` in the environment cannot switch the
+ *   server or edge SDK to `'static'`, which ignores the inits' `beforeSendSpan` (`scrubSpan`) and sends spans unscrubbed.
  *
  * Widening any of this is a privacy decision, not a dependency chore: `baseline.test.ts` pins it.
  */
 export const SENTRY_V10_BASELINE = {
     attachStacktrace: false,
+    traceLifecycle: 'stream',
     integrations: withV10DefaultsOnly,
     dataCollection: {
         userInfo: false,
@@ -88,4 +91,4 @@ export const SENTRY_V10_BASELINE = {
         stackFrameVariables: false,
         frameContextLines: 5,
     },
-} satisfies Pick<InitOptions, 'attachStacktrace' | 'dataCollection' | 'integrations'>
+} satisfies Pick<InitOptions, 'attachStacktrace' | 'dataCollection' | 'integrations' | 'traceLifecycle'>

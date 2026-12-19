@@ -37,6 +37,7 @@ export function PersonalTokensSection({
     onMint,
     onRevoke,
     header = 'x-sssb-token',
+    nowMs,
 }: {
     tokens: readonly PersonalTokenRow[]
     /** Makes a token and resolves to its text, which is shown once. */
@@ -44,6 +45,11 @@ export function PersonalTokensSection({
     onRevoke: (id: string) => Promise<void>
     /** The request header a command-line tool sends the token in. */
     header?: string
+    /**
+     * The time a row's status is judged by, in milliseconds: when the host's clock is not the browser's (the static
+     * demo's, which its Simulator moves on). Left out, the time the section was drawn.
+     */
+    nowMs?: number
 }) {
     const t = useTranslations('personalTokens')
     const locale = useLocale()
@@ -57,7 +63,8 @@ export function PersonalTokensSection({
 
     const trimmed = label.trim()
     // When the list was drawn: a token that lapses meanwhile shows as expired at the next refresh.
-    const [now] = useState(() => Date.now())
+    const [drawnAt] = useState(() => Date.now())
+    const now = nowMs ?? drawnAt
 
     async function mint() {
         setBusy(true)
@@ -217,7 +224,7 @@ export function PersonalTokensSection({
                                                             <Text size="sm">{t('revokeConfirm')}</Text>
                                                             <Button
                                                                 size="compact-sm"
-                                                                color="red.8"
+                                                                color="red"
                                                                 disabled={busy}
                                                                 data-testid="personal-tokens-revoke-yes"
                                                                 onClick={() => void revoke(row.id)}
@@ -238,7 +245,7 @@ export function PersonalTokensSection({
                                                         <Button
                                                             size="compact-sm"
                                                             variant="light"
-                                                            color="red.8"
+                                                            color="red"
                                                             disabled={busy}
                                                             aria-label={t('revokeAria', { label: row.label })}
                                                             data-testid="personal-tokens-revoke"

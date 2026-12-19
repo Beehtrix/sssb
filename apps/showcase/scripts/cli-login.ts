@@ -49,16 +49,22 @@ export function withoutTrailingSlashes(text: string): string {
     return text.slice(0, end)
 }
 
-/** Starts a login: listens, and answers the approval address and the token to come. */
-export async function startLoopbackLogin(options: LoopbackLoginOptions): Promise<LoopbackLogin> {
-    const origin = withoutTrailingSlashes(options.origin)
-    // The code, the verifier and the token cross this connection: https, but for an app on this machine.
+/**
+ * Refuses an origin a code, a verifier or a token would cross in the clear: https, but for an app on this machine (only
+ * names Node itself keeps here: not `*.localhost`, which a resolver may forward).
+ */
+function refuseCleartext(origin: string): void {
     const { protocol, hostname: host } = new URL(origin)
-    // Only names Node itself keeps on this machine: not `*.localhost`, which a resolver may forward.
     const onThisMachine = ['localhost', '127.0.0.1', '[::1]'].includes(host)
     if (protocol !== 'https:' && !(protocol === 'http:' && onThisMachine)) {
         throw new Error(`refusing to sign in over ${protocol} to ${host}: use https`)
     }
+}
+
+/** Starts a login: listens, and answers the approval address and the token to come. */
+export async function startLoopbackLogin(options: LoopbackLoginOptions): Promise<LoopbackLogin> {
+    const origin = withoutTrailingSlashes(options.origin)
+    refuseCleartext(origin)
     const verifier = randomBytes(32).toString('base64url')
     const challenge = createHash('sha256').update(verifier).digest('base64url')
     const state = randomBytes(16).toString('base64url')
@@ -145,9 +151,109 @@ function openInBrowser(url: string): void {
         .unref()
 }
 
+/** A device login in progress (RFC 8628): for a machine with no browser the person can reach from this terminal. */
+export interface DeviceLogin {
+    /** What to show the person: the page to open anywhere, and the code to type there. Never a link with the code. */
+    verificationUri: string
+    userCode: string
+    /** The token once the person approves; rejects on a denial, an expiry, a refusal or `stop()`. */
+    token: Promise<string>
+    /** The team the token acts in, once collected: show it, since whoever approved decided who the CLI acts as. */
+    team(): string | null
+    stop(): void
+}
+
+export interface DeviceLoginOptions {
+    origin: string
+    /** The tenant's slug, where the app's deployment has several. */
+    tenant?: string
+    label?: string
+}
+
+/**
+ * Starts a device login: asks the app for a device code and a user code, then polls every `interval` seconds (five
+ * more after each `slow_down`) until the person approves on the page, denies, or the request expires.
+ */
+export async function startDeviceLogin(options: DeviceLoginOptions): Promise<DeviceLogin> {
+    const origin = withoutTrailingSlashes(options.origin)
+    refuseCleartext(origin)
+    const post = (path: string, body: unknown) =>
+        fetch(`${origin}${path}`, {
+            method: 'POST',
+            redirect: 'error',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(body),
+        })
+    const asked = await post('/api/cli-login/device', {
+        label: options.label ?? `command line on ${hostname()}`.slice(0, 100),
+        ...(options.tenant === undefined ? {} : { tenant: options.tenant }),
+    })
+    const started = (await asked.json().catch(() => ({}))) as {
+        deviceCode?: string
+        userCode?: string
+        verificationUri?: string
+        interval?: number
+        error?: string
+    }
+    if (!asked.ok || !started.deviceCode || !started.userCode || !started.verificationUri) {
+        throw new Error(`the app refused the device login: ${asked.status} ${started.error ?? ''}`.trim())
+    }
+    const deviceCode = started.deviceCode
+    let stopped = false
+    let team: string | null = null
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const token = new Promise<string>((resolve, reject) => {
+        let interval = started.interval ?? 5
+        const once = () => {
+            if (stopped) return reject(new Error('stopped'))
+            post('/api/cli-login/device/token', { deviceCode })
+                .then(async (answer) => {
+                    const body = (await answer.json().catch(() => ({}))) as {
+                        token?: string
+                        error?: string
+                        row?: { teamName?: string | null }
+                    }
+                    if (answer.ok && typeof body.token === 'string') {
+                        team = body.row?.teamName ?? null
+                        return resolve(body.token)
+                    }
+                    if (body.error === 'authorization_pending' || body.error === 'slow_down') {
+                        if (body.error === 'slow_down') interval += 5
+                        timer = setTimeout(once, interval * 1_000)
+                        return
+                    }
+                    reject(new Error(`the device login ended: ${answer.status} ${body.error ?? ''}`.trim()))
+                })
+                // A network hiccup is one missed poll, not the end of the login: the request lives on until it expires.
+                .catch(() => {
+                    timer = setTimeout(once, interval * 1_000)
+                })
+        }
+        timer = setTimeout(once, interval * 1_000)
+    })
+    return {
+        verificationUri: started.verificationUri,
+        userCode: started.userCode,
+        token,
+        team: () => team,
+        stop: () => {
+            stopped = true
+            clearTimeout(timer)
+        },
+    }
+}
+
 async function main(): Promise<void> {
-    const origin = process.argv[2]
-    if (!origin) throw new Error('usage: tsx scripts/cli-login.ts <app origin>')
+    const [origin, mode, tenant] = process.argv.slice(2)
+    if (!origin) throw new Error('usage: tsx scripts/cli-login.ts <app origin> [--device [tenant slug]]')
+    if (mode === '--device') {
+        const device = await startDeviceLogin({ origin, ...(tenant === undefined ? {} : { tenant }) })
+        process.stderr.write(`Open ${device.verificationUri} and type the code ${device.userCode}\n`)
+        const token = await device.token
+        process.stderr.write(`Signed in, acting in the team ${device.team() ?? '(unknown)'}.\n`)
+        process.stdout.write(`${token}\n`)
+        return
+    }
     const login = await startLoopbackLogin({ origin })
     process.stderr.write(`Approve this sign-in in your browser:\n${login.approvalUrl}\n`)
     openInBrowser(login.approvalUrl)

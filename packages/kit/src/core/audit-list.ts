@@ -59,6 +59,8 @@ export const FRAMEWORK_AUDIT_GROUPS = {
         'personal-token.created',
         'personal-token.revoked',
         'cli-login.approved',
+        'device-login.approved',
+        'device-login.denied',
     ],
     // Failed sign-ins are listed only when the reader asks (`AuditListQuery.failed`), whatever group is chosen.
     'sign-ins': ['sign-in.succeeded', 'sign-in.failed'],
@@ -389,9 +391,10 @@ export interface AuditListRow {
     detail?: unknown
     /**
      * How the actor proved who they were (`credential_kind`, migration 0014): `session`, `api-token`, `service-key`,
-     * `inbound-email`, or a kind of the app's own; null (or absent) where the writer recorded none.
+     * `inbound-email`, or a kind of the app's own; null where the writer recorded none (every row written before the
+     * column existed). Always set, null included, so a reader never has to tell "none recorded" from "not said".
      */
-    credentialKind?: string | null
+    credentialKind: string | null
 }
 
 /**
@@ -540,11 +543,10 @@ export interface AuditListItem {
     which: string | null
     actor: AuditActorWire
     /**
-     * The credential's kind (`AuditListRow.credentialKind`), or null where none was recorded: always set by
-     * `toAuditListItems`, optional so an item written by hand (a story, a test) need not say. The screen shows a badge
+     * The credential's kind (`AuditListRow.credentialKind`), or null where none was recorded. The screen shows a badge
      * for any kind but `session`, worded from the catalog, never the kind itself (`auditCredentialLabelKey`).
      */
-    credentialKind?: string | null
+    credentialKind: string | null
     detail?: string
     href?: string
 }
@@ -589,10 +591,9 @@ export interface AuditHookRow {
     subjectId: string | null
     detail: unknown
     /**
-     * How the actor proved who they were: `AuditListRow.credentialKind`, null where none was recorded. Always set on
-     * the rows SSSB hands a hook; optional so a row an app's test seeds (`expectAuditHooksScoped`) need not say.
+     * How the actor proved who they were: `AuditListRow.credentialKind`, null where none was recorded.
      */
-    credentialKind?: string | null
+    credentialKind: string | null
 }
 
 /**
@@ -610,7 +611,7 @@ export function auditHookRows(rows: readonly AuditListRow[]): AuditHookRow[] {
             subjectType: row.subjectType,
             subjectId: row.subjectId,
             detail: row.detail ?? null,
-            credentialKind: row.credentialKind ?? null,
+            credentialKind: row.credentialKind,
         }))
 }
 
@@ -649,7 +650,7 @@ export function toAuditListItems(
             // An erasure rewrites a detail string equal to the person's id or address, which `which` can repeat.
             which: which === null || holdsErasureToken(which) ? null : which,
             actor: auditActorWire(resolveAuditActor(row, actors)),
-            credentialKind: row.credentialKind ?? null,
+            credentialKind: row.credentialKind,
             // By name, so nothing else an extra carries can stand in for the fields above.
             ...(extra?.detail === undefined ? {} : { detail: extra.detail }),
             ...(extra?.href === undefined ? {} : { href: extra.href }),

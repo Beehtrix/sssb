@@ -711,7 +711,9 @@
         "revokedReason": {
             "owner": "Revoked by you",
             "standing": "Revoked: you no longer have access",
-            "member-removed": "Revoked: you left the team"
+            "member-removed": "Revoked: you left the team",
+            "restore": "Revoked: the app's data was restored from a backup",
+            "second-factor": "Revoked: made without a second factor, which is now required"
         },
         "revoke": "Revoke",
         "revokeAria": "Revoke the token {label}",
@@ -751,6 +753,32 @@
             "erasing": "Your data is being erased, so a token cannot be made.",
             "too-many": "Too many sign-ins approved today. Try again tomorrow.",
             "late": "That took too long. Approve again."
+        }
+    },
+    "deviceLogin": {
+        "title": "Sign in a device",
+        "intro": "Type the code your terminal shows. Do this only for a sign-in you started yourself.",
+        "codeLabel": "Code",
+        "continue": "Continue",
+        "confirmAsked": "A tool asked {when}. It calls itself:",
+        "confirmIntro": "Approving gives it a personal API token that acts as you in the team {team}. Approve only if you started this sign-in yourself.",
+        "labelLabel": "Token name",
+        "expiryLabel": "Expires",
+        "expiryDays": "{days} days",
+        "expiryNever": "Never",
+        "approve": "Approve",
+        "deny": "Deny",
+        "another": "Use another code",
+        "done": "Approved. Your terminal will finish signing in.",
+        "denied": "Denied. Your terminal will not be signed in.",
+        "errors": {
+            "unknown": "That code is not valid or has expired.",
+            "expired": "That code has expired. Start again in your terminal.",
+            "failed": "Something went wrong. Try again.",
+            "too-many": "Too many attempts. Try again later.",
+            "invalid-label": "Enter a token name of up to 100 characters.",
+            "invalid-expiry": "That expiry is not allowed.",
+            "team-changed": "Your team changed since this page opened. Reload the page and type the code again."
         }
     },
     "personalDataRequests": {
@@ -901,6 +929,10 @@
             },
             "cli-login": {
                 "approved": "approved a command-line sign-in"
+            },
+            "device-login": {
+                "approved": "approved a device sign-in",
+                "denied": "denied a device sign-in"
             },
             "personal-data": {
                 "erasure-requested": "asked for a person's data to be erased",

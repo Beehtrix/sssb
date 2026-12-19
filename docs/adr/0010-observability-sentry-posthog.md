@@ -108,3 +108,35 @@ Consequences:
   sensitive field gets added.
 - The baseline is framework code, so an adopter inherits it. The kit has no per-app seam for widening it: an app
   that wants more (request bodies on its own routes, say) changes `baseline.ts` in its fork and owns that decision.
+
+## Addendum (2026-12-19): headers are allowlisted, on spans as on error events
+
+The 2026-11-17 addendum left v10-level headers on spans, where `beforeSend` never runs. Under `@sentry/nextjs` 11.20
+that held every credential header SSSB defines to `[Filtered]` (or dropped `cookie`), by the SDK's built-in name
+snippets (`auth`, `token`, `secret`, `key` and others), but not the header an app's `PersonCredentialVerifier` names nor a provider's webhook
+signature, which reached spans and error events verbatim (safeinsights/sssb#992).
+
+Decision: Sentry keeps only the request and response headers on `COLLECTED_HEADERS`
+(`packages/kit/src/observability/scrub.ts`), by exact name. `scrubEvent` deletes the rest from an error event, and
+`scrubSpan`, both inits' `beforeSendSpan`, deletes them from every streamed span it sends, with the user's email and IP. The baseline sets
+`traceLifecycle: 'stream'`, since left unset the Node and edge SDKs read `SENTRY_TRACE_LIFECYCLE`, and `'static'`
+ignores that callback. The `dataCollection` literal is unchanged. `credential-headers.test.ts` runs the installed SDK's own header collection,
+span capture and request-data processing with what the inits pass, and checks no credential is left in what they would send.
+`docs/decisions/2026-12-19-sentry-header-allowlist.md` has the reasoning.
+
+Consequences: a new sensitive header needs no change here, since it is dropped unless allowlisted; a header added to
+the allowlist is a privacy decision, pinned by `scrub.test.ts`. An app's own harmless headers are dropped too.
+
+## Addendum (2026-12-19): query strings, fragments and the user's identity are dropped everywhere
+
+The 2026-11-17 addendum left request URLs "including query parameters outside the denylist" on spans. A credential
+rides in a query (an invitation link's ticket, the command-line login's `state`), so that is withdrawn
+(safeinsights/sssb#1028): `scrubSpan` and `scrubEvent` now drop every query string and fragment from every URL on a
+span, a breadcrumb or an error event, and the query keys outright, whatever the parameter's name: `scrubEvent` walks
+every string in the event. They also drop the user's name (`user.name`, `user.username`), and both inits set
+`beforeSendLog` and `beforeSendMetric` to the same scrubbing, since 11.20 sends logs and metrics unasked. Both inits
+register client hooks for what no callback reaches: `beforeSendEvent` scrubs a feedback event as an error is, `createDsc` cuts the trace context's `transaction` (envelope headers,
+outgoing `baggage`), `spanEnd` cuts a root span's live name (which the SDK copies into its children after
+`beforeSendSpan`), and `beforeSendSession` drops a session's IP and distinct id. A secret in a URL's path is not removed; the app
+guide's callers-and-tokens topic keeps credentials out of paths. `docs/decisions/2026-12-19-sentry-url-credentials.md`
+has the reasoning; `url-credentials.test.ts` runs the real server init and checks what it sends.

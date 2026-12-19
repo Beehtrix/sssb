@@ -1490,3 +1490,79 @@ describe('a page that hands on a Server Action, which is judged on its own (Z1)'
         expect(scan.failures[0]).toMatch(/^acme: lib\/actions\.ts Server Action `saveItem` does not reach authorize/)
     })
 })
+
+describe("a framework calls gate holds only for the kit's own function (safeinsights/sssb#1001, #1013)", () => {
+    /** A POST that opens with the guard and then calls `call`, after `imports`. */
+    const calling = (imports: string, call: string) =>
+        `${imports}${GUARD}export async function POST(request: Request) { ${GUARDED} await ${call}; return Response.json({}) }\n`
+    const KIT_TRADE = "export { cliLoginTokenPOST as POST } from '@sssb/kit/server-lib/cli-login-handlers'\n"
+    /** The app's own redeeming function, under the kit's name, in a module of its own (`src/lib/cli-login.ts`). */
+    const OWN_TRADE = {
+        '../lib/cli-login.ts': 'export async function redeemCliLoginCode(..._a: unknown[]) { return null }\n',
+        'api/cli-login/token/route.ts': calling(
+            "import { redeemCliLoginCode } from '../../../../lib/cli-login'\n",
+            "redeemCliLoginCode({ code: 'fixture-code' })",
+        ),
+    }
+
+    it("passes the command-line login's trade that re-exports the kit's handler", async () => {
+        const scan = await scanApp(app({ 'api/cli-login/token/route.ts': KIT_TRADE }))
+        expect(scan.failures).toEqual([])
+    })
+
+    it("fails a trade at that path that calls the app's own function of the redeeming one's name", async () => {
+        const scan = await scanApp(app(OWN_TRADE))
+        expect(scan.failures).toEqual([
+            expect.stringMatching(
+                /^acme: cli-login\/token\/route\.ts POST sits under an exemption that holds only when the handler reaches a call to redeemCliLoginCode\(…\) from SSSB's src\/server-lib\/cli-login\.ts/,
+            ),
+        ])
+    })
+
+    it("passes a profile update through the kit's auth, and fails one through the app's own auth", async () => {
+        const kit = await scanApp(
+            app({
+                'api/profile/route.ts': calling(
+                    "import { auth } from '@sssb/kit/adapters/index'\n",
+                    "auth.updateProfile({ name: 'Ada Keeper' })",
+                ),
+            }),
+        )
+        expect(kit.failures).toEqual([])
+        const own = await scanApp(
+            app({
+                '../lib/ports.ts': 'export const auth = { updateProfile: async (..._a: unknown[]) => null }\n',
+                'api/profile/route.ts': calling(
+                    "import { auth } from '../../../lib/ports'\n",
+                    "auth.updateProfile({ name: 'Ada Keeper' })",
+                ),
+            }),
+        )
+        expect(own.failures).toEqual([
+            expect.stringMatching(/^acme: profile\/route\.ts POST sits under an exemption .*src\/adapters\/index\.ts/),
+        ])
+    })
+
+    it("fails an app entry whose calls gate pins a callee: an app's gate names its calls", () => {
+        const { exemptions, problems } = appExemptionsFrom(
+            {
+                files: {
+                    'partner/ping/route.ts': {
+                        reason: 'a liveness ping to the partner',
+                        mustMatch: {
+                            kind: 'calls',
+                            callees: [{ kitFile: 'src/server-lib/cli-login.ts', name: 'redeemCliLoginCode' }],
+                        },
+                    },
+                },
+            },
+            'acme/authz-exemptions.mjs',
+        )
+        expect(exemptions).toEqual({ files: {}, prefixes: {} })
+        expect(problems).toEqual([
+            expect.stringMatching(
+                /^acme\/authz-exemptions\.mjs: files `partner\/ping\/route\.ts` has a calls gate whose callees are not all names/,
+            ),
+        ])
+    })
+})

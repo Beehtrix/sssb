@@ -385,7 +385,8 @@ by a non-superuser owner as Aurora's master user is (twice: on a fresh server, a
 by a superuser, and over the RDS Data API transport through its emulator: the anti-drift gate CI depends on; a check is
 left out only by a named `optOut`, as in the conformance suite) and **`apps/<app>/config/params.ts`**. Run locally, the
 suite starts its own Postgres with `embedded-postgres`, which the starter carries as a devDependency (an optional peer
-of `@sssb/kit`); with `CONTRACT_DATABASE_URL` set it uses that server instead. So leaving the showcase behind loses no gate:
+of `@sssb/kit`); with `CONTRACT_DATABASE_URL` set it uses that server instead. That server's own log stays out of the
+output (a server that fails to start, or dies before the suite stops it, reports its last 200 lines), and `SSSB_CONTRACT_PG_LOG=1` prints all of it. So leaving the showcase behind loses no gate:
 `pnpm test:contract` runs your app's suite, and `tests/tooling/app-scaffold.test.ts` fails if an app registers
 migrations without one, or the apps' params carry different keys (each `apps/<app>/infra/` hands its own to the same
 `SssbApp` construct, which reads the same keys from every app).
@@ -417,8 +418,8 @@ files, and the declared `exports` surface goes back to being what it is without 
 declaration. The generated `knip.json` carries a few narrow entries beside the app's entry files: at the root,
 `vitest.contract.config.ts` as an entry (knip's Vitest plugin reads only `vitest.config.ts`) and `esbuild` as an
 ignored dependency (`@sssb/cdk` bundles the migrator with the root's esbuild at synth); in the app,
-`@sssb/app-config`, `@vitejs/plugin-react` and `vite-plugin-singlefile` as ignored dependencies (the seam the
-framework resolves, and two tools SSSB's presets load from the app's directory); and the seam, a workspace of its own
+`@vitejs/plugin-react` and `vite-plugin-singlefile` as ignored dependencies (two tools SSSB's presets load from the
+app's directory); and the seam, a workspace of its own
 to knip, with every `.ts` file an entry, since what reads most of it is the framework, from `node_modules`, which knip does not follow. Their reasons are in
 `packages/create/src/files.js`, since JSON holds no comments.
 
@@ -1086,6 +1087,17 @@ the conformance suite's `job-schedules` check fails an app kind the seed alone s
   `runScheduledTick` itself throws in those cases (`DatabaseUnavailableError`, `ScheduledTickIncompleteError`), so a
   route that still calls it directly answers 500, not 200 (which `SssbApp`'s function tries again too). The Data API
   runbook (`docs/runbooks/data-api.md` in SSSB's repository, "A paused cluster") has the numbers.
+- **The command-line logins' leftovers** go on the same tick (safeinsights/sssb#1003), after the personal-data work
+  and before the audit purge, starting no tenant after 24 seconds (and, where the audit purge runs after it, none more
+  than 2 seconds after the sweep began): a command-line login code nobody traded, or a device login request nobody
+  collected, fifteen minutes after it expired, decided or not, and a device login rate window fifteen minutes after it
+  began. In each tenant, in a fresh random order, at most 1,000 rows of each table per tick, through
+  `sssb_sweep_logins` (framework migration 0045), a function only the server's own database connection may call and
+  `app_user` never can. It skips a row another transaction holds, such as an erasure deleting its person's codes, so it
+  never waits on one, and a later tick takes what it skipped. The grace is for what is in flight: neither the trade
+  nor the poll can use a row past its expiry, but a CLI polling at its slowest still hears `expired_token` rather than
+  `invalid_grant`. The route's JSON says what it deleted (`loginSweep`); a tenant whose sweep failed is a warning in
+  the log, and none fails the tick.
 - **In `pnpm dev`** nothing ticks it unless you ask. The dev server runs no scheduler. Its Simulator panel's Jobs tab
   advances the world clock and runs what is then due, or runs what is due without moving it, once per click. To run
   the route itself, three ways to ask:
@@ -1176,6 +1188,11 @@ the team they were acting in when they minted it. To offer them, mount the kit's
 takes a token passes SSSB's verifier, `personalTokens` from `@sssb/kit/server-lib/personal-tokens`, to
 `requirePersonCaller`, below. A person's tokens are erased with them and listed, without their hashes, in their copy of
 their data; a token stops when it is revoked, when it expires, and when its person is no longer a member of its team.
+SSSB also revokes a token minted before its person's current membership of its team began (`standing`), one minted
+without a second factor once the deployment requires one of its person (`second-factor`), and, after a database
+restore that undid a revocation, every live token of the tenant (`restore`): it keeps a counter of revocations beside
+the erasure log in storage, which a restore does not touch, so with storage `none` a restore brings revoked tokens back
+(safeinsights/sssb#991). Only a session lists and revokes a person's tokens.
 A stopped token that is sent again is a 401 like any other, and SSSB's verifier writes `sign-in.failed` on its team's
 audit trail, as its owner, with the token as the credential and the reason (`revoked`, `expired` or `standing`), at
 most once per token, about 20 rows per person per team and about 500 per team, in 15 minutes (counted without a lock,
@@ -1188,9 +1205,11 @@ A command-line tool on the person's own machine gets its token through SSSB's lo
 approval page with a PKCE challenge and its `127.0.0.1` redirect, the person approves from their session, and the CLI
 trades the one-time code it is sent back for a token. Mount the kit's two handlers
 (`@sssb/kit/server-lib/cli-login-handlers`) and the approval screen as the guide's `callers-and-tokens` topic says, and
-copy SSSB's reference client into your CLI (SSSB's recipe `docs/recipes/cli-login.md`). A login your app approves
-itself (a device login for a machine with no browser: SSSB's is a later phase of #108) issues its token with
-`issuePersonalToken` after its own `authorize` and step-up.
+copy SSSB's reference client into your CLI (SSSB's recipe `docs/recipes/cli-login.md`). A CLI on a machine with no
+browser the person can reach (over SSH, in a sandbox) uses SSSB's device login instead: it asks for a short user code,
+the person types it on your `/<locale>/device` page from their session and approves, and the CLI, polling, collects
+its token; mount its four handlers (`@sssb/kit/server-lib/device-login-handlers`) and its screen the same way. A login
+your app approves itself issues its token with `issuePersonalToken` after its own `authorize` and step-up.
 
 A route a person may call from a command-line tool, with a personal API token, as well as from the browser with their
 session, resolves its caller with `requirePersonCaller` (`@sssb/kit/server-lib/person-caller`) and authorizes the actor
@@ -1228,8 +1247,10 @@ export async function POST(request: Request): Promise<Response> {
   Without the header, the session is read, as `auth.requireUser()` would.
 - **The person's standing is read on every call**, through `abilityActorFromCredential`: a token caller removed or
   demoted is judged as they are now. Their actor never wields `manageAll`, and reaches a session-only subject only where
-  your `nonSessionAdministration` names the token's kind. Which tenant the person's account names is not re-read (no
-  port call reads another account's tenant): revoke a person's tokens when they leave a tenant.
+  your `nonSessionAdministration` names the token's kind. SSSB's auth port also holds the account to the tenant of the
+  token's org: a person whose account names another tenant now has no standing in this one's orgs. A verifier that
+  returns `issuedAt`, when its token was issued, has a token issued before the person's current membership of the org
+  began refused too (someone removed and added again since); SSSB's does.
 - **The cross-site guard still runs first** (`withPortErrors`), for both callers. A command-line tool sends no
   `Sec-Fetch-Site`, and sends a JSON body on a POST, PUT or PATCH; a file goes through a storage upload target, as a
   browser's does.
@@ -1399,7 +1420,7 @@ first value, which is what real mode required before the switches existed.
   transport or the CodeBuild runner needs it, `AWS_REGION`, and `SssbApp` builds no storage bucket and grants the server
   no S3 access. SSSB itself stores nothing but what personal data needs: with storage `none` there is no copy of a
   person's data for them (export is unavailable) and no erasure log, so a database restore brings erased people back
-  for good. Your app's uploads, attachments and job artifacts store the rest, and each call
+  for good, and the personal API tokens revoked since the backup with them. Your app's uploads, attachments and job artifacts store the rest, and each call
   through the absent port throws, a job handler's too (on `jobs: 'in-process'` the job is recorded `failed` with that
   message). Switching
   a deployed stack from `s3` to `none` takes the bucket out of the stack: a `production: true` deployment retains it,

@@ -1,4 +1,6 @@
+import type { PersonalTokenRow } from '../db/personal-tokens'
 import type { DemoSighting } from './directory-twin'
+import type { DemoToken } from './token-twin'
 import type { SeedOrg, SeedPerson, SeedTenant, PersonRole } from '@sssb/app-config/seed'
 import type { Dispatch, SetStateAction } from 'react'
 import type { ActorLog, BuilderDriver, ServiceDriver } from '../components/simulator/actor-runtime'
@@ -195,6 +197,26 @@ export interface DemoWorldOptions {
      * reason `inboundHandlers` are: the world cannot see the composition root's rows. Absent, the app's rows are left.
      */
     onPersonErased?: (erased: { personId: string; emails: string[]; pseudonym: string; unlinked: string }) => void
+}
+
+/**
+ * The signed-in person's personal API tokens in the simulated world (./token-twin.ts): what the profile's section is
+ * driven by. The calls are synchronous: a refused move THROWS an Error whose message says why. A mint's is the server's
+ * code (`invalid-label`, `invalid-expiry`, `too-many`), each of which the section words, or `failed` for a person in
+ * no team, for which it shows its generic error; a revoke's is `not-found`.
+ */
+export interface DemoPersonalTokens {
+    /** Every team's tokens of the person, as the server's list orders them: live first, newest first. */
+    list: () => PersonalTokenRow[]
+    /** Makes a token in the person's active team and returns its text, which is shown once and kept nowhere. */
+    mint: (input: { label: string; expiresInDays: number | null }) => string
+    /** Revokes one of their own tokens (reason `owner`); any other id throws `not-found`, as the server's one 404. */
+    revoke: (id: string) => void
+    /**
+     * The instant the twin judges a token's status by (real time plus the demo's offset), the one `list` sorts live from
+     * ended by: the section is handed it so the two never disagree.
+     */
+    nowMs: () => number
 }
 
 /**
@@ -404,6 +426,8 @@ export interface DemoWorld {
     auditEntries: AuditEntry[]
     /** Where the demo's people directory has seen people: the twin of the table's rows. */
     directory: readonly DemoSighting[]
+    /** Every person's personal API tokens: the twin of the table's rows (never a token's text, which no row holds). */
+    tokens: readonly DemoToken[]
     schedules: ScheduleRowLike[]
     jobsHeld: boolean
     runPendingJobs: () => void
@@ -433,4 +457,7 @@ export interface DemoWorld {
 
     // Personal data: erasure and a copy of a person's data.
     personalData: DemoPersonalData
+
+    // The signed-in person's own personal API tokens (./token-twin.ts), minted in the team they act in.
+    personalTokens: DemoPersonalTokens
 }

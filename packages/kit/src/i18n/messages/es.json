@@ -711,7 +711,9 @@
         "revokedReason": {
             "owner": "Revocado por usted",
             "standing": "Revocado: ya no tiene acceso",
-            "member-removed": "Revocado: dejó el equipo"
+            "member-removed": "Revocado: dejó el equipo",
+            "restore": "Revocado: los datos de la aplicación se restauraron desde una copia de seguridad",
+            "second-factor": "Revocado: se creó sin un segundo factor, que ahora es obligatorio"
         },
         "revoke": "Revocar",
         "revokeAria": "Revocar el token {label}",
@@ -751,6 +753,32 @@
             "erasing": "Sus datos se están borrando, por lo que no se puede crear un token.",
             "too-many": "Demasiados inicios de sesión aprobados hoy. Vuelve a intentarlo mañana.",
             "late": "Tardó demasiado. Vuelve a aprobar."
+        }
+    },
+    "deviceLogin": {
+        "title": "Iniciar sesión en un dispositivo",
+        "intro": "Escriba el código que muestra su terminal. Hágalo solo para un inicio de sesión que usted mismo inició.",
+        "codeLabel": "Código",
+        "continue": "Continuar",
+        "confirmAsked": "Una herramienta lo pidió {when}. Se llama a sí misma:",
+        "confirmIntro": "Al aprobar, recibe un token de API personal que actúa como tú en el equipo {team}. Aprueba solo si iniciaste este inicio de sesión tú mismo.",
+        "labelLabel": "Nombre del token",
+        "expiryLabel": "Caduca",
+        "expiryDays": "{days} días",
+        "expiryNever": "Nunca",
+        "approve": "Aprobar",
+        "deny": "Denegar",
+        "another": "Usar otro código",
+        "done": "Aprobado. Su terminal terminará de iniciar sesión.",
+        "denied": "Denegado. Su terminal no iniciará sesión.",
+        "errors": {
+            "unknown": "Ese código no es válido o ha caducado.",
+            "expired": "Ese código ha caducado. Empiece de nuevo en su terminal.",
+            "failed": "Algo salió mal. Inténtelo de nuevo.",
+            "too-many": "Demasiados intentos. Inténtelo más tarde.",
+            "invalid-label": "Escriba un nombre de token de hasta 100 caracteres.",
+            "invalid-expiry": "Ese vencimiento no está permitido.",
+            "team-changed": "Tu equipo cambió desde que se abrió esta página. Recárgala y vuelve a escribir el código."
         }
     },
     "personalDataRequests": {
@@ -901,6 +929,10 @@
             },
             "cli-login": {
                 "approved": "aprobó un inicio de sesión desde la línea de comandos"
+            },
+            "device-login": {
+                "approved": "aprobó un inicio de sesión en un dispositivo",
+                "denied": "rechazó un inicio de sesión en un dispositivo"
             },
             "personal-data": {
                 "erasure-requested": "pidió borrar los datos de una persona",

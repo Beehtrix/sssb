@@ -56,7 +56,12 @@ Read this before touching team management, member roles, or anything that shows 
   staff org, and nobody else. Its route calls
   `authorize(user, user.orgSlug, 'read', await auditListSubjectFor(user))` (`@sssb/kit/server-lib/audit-list`; both
   helpers are async) on its own path before it reads anything; its page sends a person `await canReadAuditList(user)`
-  refuses elsewhere, then authorizes the same. Under a fixed org source `AuditEvent` admits no one: export
+  refuses elsewhere, then authorizes the same. Never leave it un-awaited: a promise is always truthy, so
+  `if (!canReadAuditList(user)) redirect(…)` never redirects, and the compiler does not say so (`sssb/await-audit-list-check`
+  does, in the app; it does not check a workspace package of yours, so await the call there by hand). The rule also
+  passes React's `use(canReadAuditList(user))`, and the promise started early in a `const` when every read of the
+  `const` awaits it (`await p`, `Promise.all([p, …])`); a read that tests it as a value fails. Under a fixed org source
+  `AuditEvent` admits no one: export
   `auditListSubject`, returning a subject of your own that your rules grant to your admins (the fixed-org-source rule in
   the authorization topic), never one of SSSB's, from ONE seam: `src/app-config/audit.ts` (`AuditListSubjectOf`), or the
   server-only `src/app-config/server.ts` (`ServerAuditListSubjectOf`, which may answer with a promise, so it can name
@@ -68,6 +73,11 @@ Read this before touching team management, member roles, or anything that shows 
   the list names people only from your `appPeople` reader (passed to `loadAuditPage`) or a `peopleDirectoryRecords`
   rule: with neither, every actor is "Someone" and the actor filter is hidden. The list passes `authorizedByApp`
   itself.
+- A row of the list and a row your detail hook is handed (`AuditListItem`, `AuditHookRow`, `@sssb/kit/core/audit-list`)
+  always carry `credentialKind`: how the actor proved who they were (`session`, `api-token`, `service-key`,
+  `inbound-email`, or a kind of your own), or `null` where the writer recorded none, as every row written before the
+  column existed. It is required, never absent: a row you seed or hand-build (a story, a test's rows for
+  `expectAuditHooksScoped`) says `credentialKind: null` when it has none, and a hook never has to tell `undefined` from `null`.
 - An audit row is shown through `describeAuditEvent` (`@sssb/kit/core/audit`): label each of your audit verbs in your
   catalog's `auditActions` namespace (`auditActions.<verb>`), as plain text, in every locale, nested by its dots as
   next-intl reads a key: `visit.created` is `{ "auditActions": { "visit": { "created": "logged a visit" } } }`, and a
