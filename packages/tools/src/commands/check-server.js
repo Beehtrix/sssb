@@ -164,8 +164,8 @@ export async function checkBundle({ dir, urlPath, env: overrides, timeoutMs, onS
             // 127.0.0.1 Next names itself `localhost` and fetches every request Clerk's middleware rewrites over the
             // network, which hangs (ADR-0001, addendum 2026-11-19; measured on the starter's real-mode build,
             // 2026-12-18 and again 2026-12-19, with and without `--dns-result-order=ipv4first`). Under `localhost` the
-            // two names agree, the request is answered, and the socket is on loopback only (`::1` where the machine
-            // resolves `localhost` to it first, `127.0.0.1` otherwise).
+            // two names agree, the request is answered, and the socket is on loopback only (`::1` on the machine measured,
+            // where `localhost` resolves to it first; on one that resolves it to `127.0.0.1` first, there: not measured).
             PORT: String(port),
             HOSTNAME: LOOPBACK,
         })
