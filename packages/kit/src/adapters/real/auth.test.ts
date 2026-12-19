@@ -269,6 +269,92 @@ describe('the Clerk adapter, inviting', () => {
     })
 })
 
+describe("the Clerk adapter, an invitee's tenant claim (safeinsights/sssb#1064)", () => {
+    const invitedMembership = (metadata: Record<string, unknown>) => ({
+        organization: { id: 'org_depot', slug: 'depot', name: 'Depot' },
+        publicMetadata: metadata,
+    })
+    const invitee = (publicMetadata: Record<string, unknown> = {}) => ({
+        fullName: 'Ada Keeper',
+        primaryEmailAddress: null,
+        publicMetadata,
+        unsafeMetadata: {},
+    })
+    const claimOf = () => (h.user?.['publicMetadata'] as Record<string, unknown> | undefined)?.['tenantSlug']
+
+    it("carries the team's tenant on the invitation, beside the role, when the port names it by slug", async () => {
+        const { realAuth } = await import('./auth')
+        await realAuth.createInvite({ ...INVITE, tenant: { tenantSlug: 'harbor' } })
+        await realAuth.createInvite({ ...INVITE, tenant: { tenantId: 'tenant-1' } })
+        expect(h.created.map((params) => params['publicMetadata'])).toEqual([
+            { tenantSlug: 'harbor', role: 'member' },
+            { role: 'member' },
+        ])
+    })
+
+    it("carries it under the deployment's key", async () => {
+        vi.stubEnv('AUTH_TENANT_METADATA_KEY', 'siteSlug')
+        const { realAuth } = await import('./auth')
+        await realAuth.createInvite({ ...INVITE, tenant: { tenantSlug: 'harbor' } })
+        expect(h.created[0]?.['publicMetadata']).toEqual({ siteSlug: 'harbor', role: 'member' })
+    })
+
+    it('writes the claim the membership carries for an account that holds none, and acts in that tenant', async () => {
+        h.user = invitee()
+        h.myMemberships = [invitedMembership({ role: 'member', tenantSlug: 'harbor' })]
+        const { realAuth } = await import('./auth')
+        expect(await realAuth.getCurrentUser()).toMatchObject({
+            tenantSlug: 'harbor',
+            orgSlug: 'depot',
+            role: 'member',
+        })
+        expect(claimOf()).toBe('harbor')
+        expect(h.writes).toEqual(['metadata'])
+        // Written once: the next request reads it from the account.
+        expect(await realAuth.getCurrentUser()).toMatchObject({ tenantSlug: 'harbor' })
+        expect(h.writes).toEqual(['metadata'])
+    })
+
+    it('never moves a claim: an account of another tenant keeps its own, and one holding something else is left', async () => {
+        h.myMemberships = [invitedMembership({ role: 'member', tenantSlug: 'harbor' })]
+        const { realAuth } = await import('./auth')
+        h.user = invitee({ tenantSlug: 'lakeside' })
+        expect((await realAuth.getCurrentUser())?.tenantSlug).toBe('lakeside')
+        h.user = invitee({ tenantSlug: 7 })
+        expect((await realAuth.getCurrentUser())?.tenantSlug).toBe('')
+        expect(h.writes).toEqual([])
+    })
+
+    it('writes nothing when the memberships name several tenants, or none', async () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+        const { realAuth } = await import('./auth')
+        h.user = invitee()
+        h.myMemberships = [
+            invitedMembership({ role: 'member', tenantSlug: 'harbor' }),
+            {
+                ...invitedMembership({ role: 'member', tenantSlug: 'lakeside' }),
+                organization: { id: 'org_wharf', slug: 'wharf', name: 'Wharf' },
+            },
+        ]
+        expect((await realAuth.getCurrentUser())?.tenantSlug).toBe('')
+        expect(error).toHaveBeenCalledWith(expect.stringMatching(/name 2 tenants/))
+        h.myMemberships = [invitedMembership({ role: 'member' })]
+        expect((await realAuth.getCurrentUser())?.tenantSlug).toBe('')
+        expect(h.writes).toEqual([])
+        error.mockRestore()
+    })
+
+    it('writes nothing under a single tenancy, whose tenant is configured', async () => {
+        vi.stubEnv('AUTH_TENANCY', 'single')
+        vi.stubEnv('AUTH_TENANT_SLUG', 'harbor')
+        h.user = invitee()
+        h.myMemberships = [invitedMembership({ role: 'member', tenantSlug: 'harbor' })]
+        const { realAuth } = await import('./auth')
+        await realAuth.getCurrentUser()
+        expect(h.writes).toEqual([])
+    })
+})
+
 describe('the Clerk adapter, reading lists longer than one page', () => {
     it("lists every member and every pending invitation of a team, past Clerk's page size", async () => {
         h.orgMembers = range(250).map((n) => member(n, 'member'))

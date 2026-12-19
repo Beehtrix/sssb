@@ -1112,6 +1112,7 @@ describe('the synth assertions fail', () => {
         )
         expect(withAuth({ tennancy: 'single' })).toThrow(/params\.auth has no tennancy/)
         expect(withAuth({ tenantMetadataKey: 'a.b' })).toThrow(/plain identifier/)
+        expect(withAuth({ tenantMetadataKey: 'role' })).toThrow(/must not be "role"/)
         expect(withAuth({ secondFactor: 'always' })).toThrow(/secondFactor must be 'off', 'all' or \{ some/)
         expect(withAuth({ secondFactor: { some: {} } })).toThrow(/secondFactor\.some needs a scope/)
         expect(withAuth({ secondFactor: { some: { teams: ['ops'] } } })).toThrow(/secondFactor\.some has no teams/)

@@ -902,12 +902,16 @@ export function configuredAuth(
             // binding, for every tenancy: the invitation is to the provider organization holding the slug, so it must be
             // the one the org's row is bound to.
             if (tenancy.kind === 'single') await port.requireUser()
-            if (!(await boundBySlug(invite.orgSlug, scopeOf(invite.tenant)))) {
+            const row = await rowOf(invite.orgSlug, scopeOf(invite.tenant))
+            if (!row?.providerOrgId || !bindingHolds(row.providerOrgId, await source.orgId(invite.orgSlug))) {
                 throw new ForbiddenError(`no organization of the identity provider is bound to org: ${invite.orgSlug}`)
             }
             // `none` is a fixed org source's placement, never a membership: no invitation offers it.
             if (!hasStanding(invite.role)) throw new ForbiddenError('not a role a membership can hold')
-            return base.createInvite(invite)
+            // The adapter is told the tenant by the slug of the row the invitation is to, whatever the caller named it
+            // by: Clerk's carries it on the invitation, so the invitee's tenant claim can be written once they join
+            // (./real/auth.ts, safeinsights/sssb#1064).
+            return base.createInvite(row.tenantSlug ? { ...invite, tenant: { tenantSlug: row.tenantSlug } } : invite)
         },
 
         async updateMemberRole(change): Promise<Membership | null> {

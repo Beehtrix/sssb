@@ -206,6 +206,12 @@ export function authEnvironment(auth) {
                 `SssbApp: params.auth.tenantMetadataKey must be a plain identifier (got ${JSON.stringify(key)})`,
             )
         }
+        // The framework refuses it at boot too: an invitation carries the tenant to the membership beside its role.
+        if (key === 'role') {
+            throw new Error(
+                'SssbApp: params.auth.tenantMetadataKey must not be "role", which a membership holds beside it',
+            )
+        }
         env['AUTH_TENANT_METADATA_KEY'] = key
     }
 

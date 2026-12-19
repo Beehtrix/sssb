@@ -414,8 +414,7 @@ export type AcceptInviteResult =
  *   (safeinsights/sssb#194): an account with a second factor gets `needs-second-factor` without a `proof`, and is
  *   signed in, and joined, only once the store takes one. The account keeps its own tenant: an account of another
  *   tenant joins a team its tenant claim does not name, and so, under a multi tenancy, acts in no team of the
- *   invitation's tenant, as a Clerk account that claims another tenant does (SSSB's decision record
- *   `2026-12-19-invitee-tenant-claim`).
+ *   invitation's tenant, as a Clerk account that claims another tenant does (safeinsights/sssb#1064).
  *
  * Either way the invitation is used up only on `complete`, and the Simulator viewpoint cookie follows the person.
  */

@@ -191,6 +191,12 @@ export function authSettings(env: Env = process.env): AuthSettings {
     if (!METADATA_KEY.test(tenantMetadataKey)) {
         throw new Error(`AUTH_TENANT_METADATA_KEY must be a plain identifier (got "${tenantMetadataKey}")`)
     }
+    // An invitation carries the tenant to the membership beside the role (./real/auth.ts `createInvite`), under this key.
+    if (tenantMetadataKey === 'role') {
+        throw new Error(
+            'AUTH_TENANT_METADATA_KEY must not be "role", which an invitation and a membership hold beside it',
+        )
+    }
 
     let tenancy: AuthTenancy
     if (tenancyKind === 'multi') {

@@ -564,6 +564,15 @@ describe('an org slug two tenants hold, read in the tenant the caller names (saf
         expect(base.createInvite).toHaveBeenCalled()
     })
 
+    it.each(HARBOR)(
+        "tells the adapter the invitation's tenant by the slug of the team's row, named by %o (safeinsights/sssb#1064)",
+        async (tenant) => {
+            const { auth, base } = twin()
+            await auth.createInvite({ ...INVITE, tenant })
+            expect(base.createInvite).toHaveBeenCalledWith({ ...INVITE, tenant: { tenantSlug: 'harbor' } })
+        },
+    )
+
     it('still names no team by the slug alone, and nothing in a tenant that holds no such row', async () => {
         const { auth } = twin()
         expect(await auth.listMembers('depot')).toEqual([])
@@ -627,7 +636,7 @@ describe('a single tenancy over the provider organizations: only the tenant chan
         const { auth, base } = setup(settings)
         expect(await auth.listMembers('depot')).toEqual(await base.listMembers('depot'))
         await auth.createInvite(INVITE)
-        expect(base.createInvite).toHaveBeenCalledWith(INVITE)
+        expect(base.createInvite).toHaveBeenCalledWith({ ...INVITE, tenant: { tenantSlug: 'harbor' } })
         expect(await auth.listMyOrgs()).toEqual(await base.listMyOrgs())
         await auth.setActiveOrg('annex')
         expect(base.setActiveOrg).toHaveBeenCalledWith('annex')
@@ -1067,7 +1076,7 @@ describe.each([
         it('reads no session to invite when none is required, as a demo preset replays an invitation with none', async () => {
             const { auth, base, source } = setup({ tenancy, orgSource: PROVIDER })
             await auth.createInvite(INVITE)
-            expect(base.createInvite).toHaveBeenCalledWith(INVITE)
+            expect(base.createInvite).toHaveBeenCalledWith({ ...INVITE, tenant: { tenantSlug: 'harbor' } })
             if (tenancy.kind === 'multi') {
                 expect(base.getCurrentUser).not.toHaveBeenCalled()
                 expect(source.current).not.toHaveBeenCalled()
