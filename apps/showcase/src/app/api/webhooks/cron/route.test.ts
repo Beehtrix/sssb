@@ -113,6 +113,17 @@ describe('POST /api/webhooks/cron', () => {
             exportsLeftForTime: expect.any(Number),
             personalDataShiftMs: expect.any(Number),
             wakeMs: expect.any(Number),
+            loginSweep: {
+                deleted: {
+                    cliLoginCodes: expect.any(Number),
+                    deviceLogins: expect.any(Number),
+                    deviceLoginRates: expect.any(Number),
+                },
+                tenantsRead: expect.any(Number),
+                tenantsFailed: 0,
+                more: expect.any(Boolean),
+                stoppedBy: null,
+            },
         })
     })
 
