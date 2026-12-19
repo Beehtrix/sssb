@@ -629,7 +629,7 @@ describe('sssb package-server and the links in public/ and .next/static', () => 
             expect(readFileSync(zip).equals(before), label).toBe(true)
             rmSync(file, { recursive: true })
         }
-        for (const name of ['.env', '.env.local', '.env.production', '.env.']) {
+        for (const name of ['.env', '.env.local', '.env.production', '.env.', '.ENV', '.Env.Local']) {
             const file = path.join(app, 'public', 'nested', name)
             write(file, 'SECRET=1')
             refused(file, name, `public/nested/${name} is named as a dotenv file`)
@@ -652,10 +652,21 @@ describe('sssb package-server and the links in public/ and .next/static', () => 
         write(path.join(app, 'shared-env', '.env.staging'), 'SECRET=1')
         refused(path.join(app, 'public', 'via'), 'directory link', 'public/via/.env.staging is named as a dotenv file')
 
-        // A dotenv file in the app that nothing links to stays out of every tree, as before.
+        // A link in .next/static, a chain of two, and a root that is itself a link to one.
+        const staticLink = path.join(app, '.next', 'static', 'chunks', 'cfg.js')
+        link(staticLink, path.join(app, '.env.local'))
+        refused(staticLink, '.next/static link', '.next/static/chunks/cfg.js links to')
+        link(path.join(app, 'shared', 'hop'), path.join(app, '.env.local'))
+        const chain = path.join(app, 'public', 'chain')
+        link(chain, path.join(app, 'shared', 'hop'))
+        refused(chain, 'chain', 'public/chain links to')
+        rmSync(path.join(app, 'shared'), { recursive: true })
+
+        // A dotenv file in the app that nothing in public/ or .next/static reaches stays out of every tree.
         expect(sssb(app, 'package-server').status).toBe(0)
-        expect(existsSync(path.join(out, 'static', '.env.local'))).toBe(false)
-        expect(existsSync(path.join(out, 'static', 'shared-env'))).toBe(false)
+        const published = readdirSync(out, { recursive: true }).map(String)
+        expect(published.filter((file) => /^\.env(\..*)?$/is.test(path.basename(file)))).toEqual([])
+        expect(published).toContain(path.join('static', 'assets', 'logo.txt'))
     })
 
     it('refuses a link to nothing and a link that loops, and keeps the last good output when it refuses', () => {

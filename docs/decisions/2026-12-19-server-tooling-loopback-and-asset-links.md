@@ -31,11 +31,19 @@ Two findings of the whole-branch review of the int-p2-wave2 branch, fixed togeth
 - **Dotenv files in the asset trees are refused too** (safeinsights/sssb#1024, `fix/package-server-dotenv`). The server
   tree's materialization leaves `.env` and `.env.*` out silently wherever they are; the two asset trees published
   them, as they published a link to one. The rule is the same pattern (`DOTENV` in `materialize.js`, exported for the
-  purpose), applied to a file's own name and, for a link, to the name of what it stands for, so a link called anything
-  to `.env.local` is caught, and so is a link called `.env` to an ordinary file. **Refuse, not skip**, unlike the server
-  tree: there the files are copies Next made from the app, which nobody put in the zip on purpose; here the adopter put
-  the file in `public/`, a directory that is served to anyone, and what they need is to be told, not to have it
-  quietly absent from a deploy they believe contains it. The refusal is whole and before `out` is emptied, like the
-  links'. A name the pattern does not match (`.envrc`, `dev.env`, `.environment`) is published. `.env.example` and the
-  like are refused as well: the pattern is the server tree's, and a file the adopter wants served under such a name
-  renames it. A dotenv file in the app that nothing in `public/` or `.next/static` reaches stays where it was.
+  purpose), applied to a file's own name and, for a link, to the name of the file it finally stands for (the server
+  tree tests the entry's name alone), so a link called anything to `.env.local` is caught, and so is a link called
+  `.env` to an ordinary file. **The pattern ignores letter case** (changed here, for the server tree too): both reviews of this change found a
+  `.ENV` or `.Env.local` published, and reasoned that on a file system that ignores case (macOS's, Windows's) such a
+  file is the one a loader opening `.env.local` reads (not run here). **Refuse, not skip**, unlike the server tree: there the files are copies Next made from the app,
+  which nobody put in the zip on purpose; here the adopter put the file in `public/`, a directory that is served to
+  anyone, and what they need is to be told, not to have it quietly absent from a deploy they believe contains it. The
+  refusal is whole and before `out` is emptied, like the links'. A name the pattern does not match (`.envrc`,
+  `dev.env`, `.environment`) is published. `.env.example` and the like are refused as well: a file the adopter wants
+  served under such a name renames it. A dotenv file in the app that nothing in `public/` or `.next/static` reaches
+  stays where it was.
+- **What the name rule does not see**, known and accepted: a hop of a link chain named like a dotenv file (only the
+  first name and the final file's are tested), a hard link, a directory named `.env` (a Python virtual environment, say:
+  Next does not read one), and a secret under another name, `.env-production` and `.env~` included. A link from
+  `public/` to another secret-bearing part of the app (`.git`, `.next/standalone`, a key file) is published too, since
+  the boundary is the app's directory; safeinsights/sssb#1031 files the follow-up.

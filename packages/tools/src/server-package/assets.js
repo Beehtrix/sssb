@@ -76,9 +76,11 @@ export function resolveAssets(dir, name, appRoot, forbidden) {
                 visit(path.join(real, entry), path.join(rel, entry), `${label}/${entry}`, [...above, canonical])
             }
         } else if (stat.isFile()) {
-            // By the entry's own name and, for a link, by the name of what it stands for: both are the server tree's
-            // rule (./materialize.js), which leaves such a file out. Here it is refused, not left out: these files
-            // are published to anyone, and a file of secrets in them is a mistake the adopter should be told of.
+            // The server tree's name rule (./materialize.js, which leaves such a file out), applied to the entry's own
+            // name and, for a link, to the name of the file it finally stands for (the server tree tests the entry's
+            // name alone). Here it is refused, not left out: these files are published to anyone, and a file of
+            // secrets in them is a mistake the adopter should be told of. What it does not see: a hop of a link chain
+            // named like one, a hard link, a directory so named, and a secret under another name.
             const named = DOTENV.test(path.basename(rel))
             if (named || DOTENV.test(path.basename(real))) {
                 throw new AssetLinkError(
