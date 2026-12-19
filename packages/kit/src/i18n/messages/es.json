@@ -819,7 +819,7 @@
             "someone": "Alguien",
             "erased": "Una persona borrada",
             "machine": "Una credencial de servicio ({id})",
-            "system": "La aplicación"
+            "system": "Sistema"
         },
         "systemActors": {
             "scheduler": "El programador de tareas",
@@ -924,7 +924,7 @@
         "loadMore": "Mostrar más",
         "loading": "Cargando la actividad…",
         "failed": "No se pudo cargar la actividad. Cambia o quita los filtros y vuelve a intentarlo.",
-        "actorLabel": "Persona",
+        "actorLabel": "Quién",
         "shown": "{count, plural, one {# entrada} other {# entradas}} en pantalla",
         "searchTooShort": "Escribe al menos dos caracteres.",
         "selectedGroup": "Tipo seleccionado"

@@ -819,7 +819,7 @@
             "someone": "Someone",
             "erased": "An erased person",
             "machine": "A service credential ({id})",
-            "system": "The app"
+            "system": "System"
         },
         "systemActors": {
             "scheduler": "The scheduler",
@@ -924,7 +924,7 @@
         "loadMore": "Show more",
         "loading": "Loading activity…",
         "failed": "The activity could not be loaded. Change or clear the filters and try again.",
-        "actorLabel": "Person",
+        "actorLabel": "Who",
         "shown": "{count, plural, one {# entry} other {# entries}} shown",
         "searchTooShort": "Type at least two characters.",
         "selectedGroup": "Selected type"

@@ -108,7 +108,7 @@ describe('what: auditActionLabel', () => {
         // Names every object inherits.
         expect(auditActionLabel(strict, { action: 'constructor' })).toBe('constructor')
         expect(auditActionLabel(strict, { action: 'ticket.toString' })).toBe('ticket.toString')
-        expect(auditActorLabel(strict, { kind: 'system', name: 'toString' })).toBe('The app')
+        expect(auditActorLabel(strict, { kind: 'system', name: 'toString' })).toBe('System')
         expect(errors).toEqual([])
     })
 
@@ -226,8 +226,8 @@ describe('who: resolveAuditActor', () => {
             name: 'scheduler',
         })
         expect(auditActorLabel(t, { kind: 'system', name: 'scheduler' })).toBe('The scheduler')
-        expect(auditActorLabel(t, { kind: 'system', name: 'not-a-writer' })).toBe('The app')
-        expect(auditActorLabel(t, { kind: 'system', name: 'actor.system' })).toBe('The app')
+        expect(auditActorLabel(t, { kind: 'system', name: 'not-a-writer' })).toBe('System')
+        expect(auditActorLabel(t, { kind: 'system', name: 'actor.system' })).toBe('System')
         const machine = resolveAuditActor({ orgId: ORG, actorUserId: 'service-key:k1' }, actors)
         expect(machine).toEqual({ kind: 'machine', id: 'service-key:k1' })
         expect(auditActorLabel(t, machine)).toBe('A service credential (service-key:k1)')

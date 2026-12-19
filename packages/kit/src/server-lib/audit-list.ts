@@ -5,13 +5,7 @@ import { authSettings } from '../adapters/auth-tenancy'
 import { abilityActorFromUser, authorize } from '../authz/authorize'
 import { serverSeam } from '../adapters/server-seam'
 import { type AbilityAction, type AbilitySubject, defineAbilitiesFor } from '../core/abilities'
-import {
-    type AuditActors,
-    type AuditTranslator,
-    auditActorsOf,
-    isFrameworkAuditAction,
-    resolveAuditActor,
-} from '../core/audit'
+import { type AuditActors, type AuditTranslator, auditActorsOf, isFrameworkAuditAction } from '../core/audit'
 import {
     type AuditGroup,
     type AuditHookRow,
@@ -22,9 +16,12 @@ import {
     type AuditRowFilter,
     type AuditRowSearch,
     type AuditSubjectRef,
+    auditActorOptions,
     auditGroupsOf,
     auditHookRows,
     auditRowExtra,
+    auditSystemWriterName,
+    auditSystemWriters,
     resolveAuditSearch,
     seamAuditVerbGroups,
     toAuditListItems,
@@ -191,7 +188,8 @@ export interface AuditListPage {
     groups: Array<Pick<AuditGroup, 'id' | 'owner'>>
     /**
      * The actors the filter offers, by id with the label the list shows: the org's people who acted, whom the reader's
-     * people source names. Only on a walk's first page (`after` null); an empty list hides the actor filter.
+     * people source names, then SSSB's writers who acted (`system:scheduler`, "The scheduler"). Only on a walk's first
+     * page (`after` null); an empty list hides the actor filter.
      */
     actors?: Array<{ id: string; label: string }>
 }
@@ -260,8 +258,8 @@ function plainIds(ids: readonly string[]): string[] {
  * One page of a team's audit trail, for the session's own org, after authorizing the read (`authorizeAuditList`).
  *
  * - **Filters.** A group is the verbs the list offers under it; an actor must be a person the reader's people source
- *   names who acted in the org (`auditActorActsIn`), on every page, so no pseudonym, machine or unnamed id is a
- *   filter; a day range is turned into instants in `request.timeZone` here, never in SQL.
+ *   names, or one of SSSB's writers the catalog names, who acted in the org (`auditActorActsIn`), on every page, so no
+ *   pseudonym, machine or unnamed id is a filter; a day range is turned into instants in `request.timeZone` here, never in SQL.
  * - **Search** resolves the term to lists of values first, then filters the log by them: the verbs whose label (in
  *   the reader's language) or name holds it, the offered people whose shown label holds it, SSSB's writers whose label
  *   holds it, and the subjects the app's `subjectSearch` finds. It never reads a row's `detail` or a hook's line, and
@@ -305,27 +303,28 @@ export async function loadAuditPage<Verb extends string = string>(
         filter.to = to
     }
 
-    // The actor filter takes a person the reader's source names, who acted in the org: the same answer on every page of
-    // a walk, whoever has acted since. An unnamed id, a `:` id and an id that never acted here are refused alike.
+    // The actor filter takes a person the reader's source names, or one of SSSB's writers the catalog names, who acted
+    // in the org: the same answer on every page of a walk, whoever has acted since. An unnamed id, any other `:` id and
+    // an id that never acted here are refused alike.
     if (query.actor !== undefined) {
         const actor = query.actor
+        const writer = auditSystemWriterName(actor)
         // Both asked, always, and refused alike: the answer never tells "the source names this id" from "this id acted
         // here". How long it takes may tell whether the id acted here (with no index on the actor, the read may scan the
         // team's whole trail for an id with none, safeinsights/sssb#507), which the reader may read anyway.
         const [names, acted] = await Promise.all([people([actor]), auditActorActsIn(deps.db, scope, actor)])
-        if (!names.names.has(actor) || !acted) throw new AuditListQueryError('actor')
+        const known = writer === null ? names.names.has(actor) : auditSystemWriters(translator).includes(writer)
+        if (!known || !acted) throw new AuditListQueryError('actor')
         filter.actorIds = [actor]
     }
 
-    // The people the filter offers, and search matches: the org's most recent actors, named by the reader's source. Read
-    // on a walk's first page, and on each page of a search, where a person who acts mid-walk may join them.
+    // The actors the filter offers, and search matches: the org's most recent actors, people named by the reader's
+    // source and SSSB's writers the catalog names. Read on a walk's first page, and on each page of a search, where a
+    // person who acts mid-walk may join them.
     const needOffered = request.after === null || query.q !== undefined
     const candidates = needOffered ? await listAuditActorIds(deps.db, scope) : []
-    const candidateNames = await people(candidates)
-    const offered = candidates.flatMap((id) => {
-        const view = resolveAuditActor({ orgId: candidateNames.orgId, actorUserId: id }, candidateNames)
-        return view.kind === 'person' && view.label !== null ? [{ id, label: view.label }] : []
-    })
+    const offered = auditActorOptions(candidates, await people(candidates), translator)
+    // Search matches people among those offered, and SSSB's writers by their labels (`resolveAuditSearch`).
     if (query.q !== undefined)
         filter.search = await resolveSearch(query.q, translator, locale, groups, offered, parts, context)
 

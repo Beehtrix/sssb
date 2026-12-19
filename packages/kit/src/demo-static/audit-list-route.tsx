@@ -6,6 +6,7 @@ import { type AuditActorMember, auditActorsOf, type AuditTranslator } from '../c
 import {
     type AuditListRow,
     type AuditRowFilter,
+    auditActorOptions,
     auditGroupsOf,
     auditListQueryString,
     filterAuditRowsInMemory,
@@ -68,10 +69,8 @@ export function AuditListRoute({
             : [],
     )
     const listed = filterAuditRowsInMemory(rows, { orgId: orgSlug }, {})
-    const offered = [...new Set(listed.map((row) => row.actorUserId))].flatMap((id) => {
-        const label = actors.names.get(id)
-        return label === undefined ? [] : [{ id, label }]
-    })
+    // The team's actors, most recent first: its members by name, then SSSB's writers, as the server offers them.
+    const offered = auditActorOptions([...new Set(listed.map((row) => row.actorUserId))], actors, translator)
 
     const filter: AuditRowFilter = {}
     // A query the server would answer with a 400 shows as refused, and lists nothing.

@@ -209,15 +209,17 @@ describe('loadAuditPage', () => {
         expect(await context.personLabels(['fixture-hand'])).toEqual(new Map([['fixture-hand', 'Bo Deckhand']]))
     })
 
-    it('offers the app’s groups first, and the people who acted, on a walk’s first page only', async () => {
+    it('offers the app’s groups first, and the people and writers who acted, on a walk’s first page only', async () => {
         const first = await page(ADA)
         expect(first.groups[0]).toEqual({ id: 'dockets', owner: 'app' })
         // The group is the seam's: filtering by it lists its verbs only.
         const grouped = await page(ADA, { group: 'dockets' })
         expect(grouped.items.every((item) => auditVerbGroups.dockets.includes(item.action as never))).toBe(true)
+        // People first, then SSSB's writers who acted here, labelled as their rows read; never a machine or a pseudonym.
         expect(first.actors).toEqual([
             { id: 'fixture-lead', label: 'Ada Keeper' },
             { id: 'fixture-hand', label: 'Bo Deckhand' },
+            { id: 'system:scheduler', label: 'The scheduler' },
         ])
         const later = await page(
             ADA,
@@ -279,6 +281,16 @@ describe('the filters', () => {
         for (const actor of [PSEUDONYM.replace(':', ''), 'fixture-crew', 'someone-else', 'left-the-team']) {
             await expect(page(ADA, { actor })).rejects.toBeInstanceOf(AuditListQueryError)
         }
+    })
+
+    it("filters by one of SSSB's writers who acted here, and refuses one who did not, or whom the catalog does not name", async () => {
+        const { AuditListQueryError } = await import('./audit-list')
+        const scheduler = await page(ADA, { actor: 'system:scheduler' })
+        expect(scheduler.items.map((item) => item.action)).toEqual(['schedule.fired'])
+        expect(scheduler.items.every((item) => item.actor.kind === 'system')).toBe(true)
+        // A writer SSSB names who never acted here, and a writer's shape the catalog does not name.
+        for (const actor of ['system:webhooks', 'system:no-such-writer'])
+            await expect(page(ADA, { actor })).rejects.toBeInstanceOf(AuditListQueryError)
     })
 
     it('refuses a group it does not offer, a zone that is no IANA name, and a day the zone skipped', async () => {

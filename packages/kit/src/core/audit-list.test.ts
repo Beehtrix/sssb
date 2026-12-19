@@ -109,12 +109,21 @@ describe('the query a page holds in its URL', () => {
         expect(auditListQueryString({})).toBe('')
     })
 
+    it("takes one of SSSB's writers as an actor, by its system: id", () => {
+        expect(parseAuditListQuery(new URLSearchParams('actor=system%3Ascheduler'))).toEqual({
+            kind: 'query',
+            query: { actor: 'system:scheduler' },
+        })
+    })
+
     it.each([
         ['group', 'group=Team'],
         ['group', 'group=a/b'],
         ['group', 'group=team&group=jobs'],
         ['actor', `actor=${encodeURIComponent(PSEUDONYM)}`],
-        ['actor', 'actor=system%3Ascheduler'],
+        ['actor', 'actor=service-key%3Akey-9'],
+        ['actor', 'actor=system%3Aa%20writer'],
+        ['actor', 'actor=system%3A'],
         ['actor', `actor=${'x'.repeat(257)}`],
         ['from', 'from=2026-02-30'],
         ['from', 'from=1969-12-31'],

@@ -206,7 +206,7 @@ const CONTROL = /\p{Cc}/u
 /**
  * The list's query from a page's `searchParams` or a route's `URLSearchParams`, total: an empty value is an absent
  * one, other parameters are ignored, and anything else malformed (a field given twice, a group that is not a group's
- * shape, an actor holding a `:`, a day that is no calendar day in 1970..9998, `from` after `to`, a search term too
+ * shape, an actor holding a `:` but one of SSSB's writers' `system:<name>`, a day that is no calendar day in 1970..9998, `from` after `to`, a search term too
  * short or too long) is `invalid`. Whether a group or an actor is one the reader is OFFERED is the server's to check:
  * this reads shapes only.
  */
@@ -223,7 +223,7 @@ export function parseAuditListQuery(params: ParamSource): AuditListQueryParse {
             field === 'group'
                 ? GROUP_ID.test(value)
                 : field === 'actor'
-                  ? value.length <= ACTOR_MAX && !value.includes(':')
+                  ? value.length <= ACTOR_MAX && (!value.includes(':') || auditSystemWriterName(value) !== null)
                   : field === 'q'
                     ? Array.from(value).length >= AUDIT_SEARCH_MIN && Array.from(value).length <= AUDIT_SEARCH_MAX
                     : isFilterDay(value)
@@ -609,13 +609,49 @@ function labelledAppVerbs(translator: AuditTranslator): string[] {
     return verbs.filter(isAuditVerb)
 }
 
-/** SSSB's own writers the catalog names (`auditTrail.systemActors.<name>`). */
-function systemWriters(translator: AuditTranslator): string[] {
+/**
+ * SSSB's own writers the catalog names (`auditTrail.systemActors.<name>`), by name: the writers the list offers as
+ * actors and search matches by label. A `system:` writer the catalog does not name reads as "System" and is neither.
+ */
+export function auditSystemWriters(translator: AuditTranslator): string[] {
     const t = rawCatalog(translator)
     const node = t.has('auditTrail.systemActors') ? t.raw('auditTrail.systemActors') : undefined
     return typeof node === 'object' && node !== null
         ? Object.keys(node).filter((name) => /^[a-z0-9][a-z0-9-]*$/i.test(name))
         : []
+}
+
+/** A writer's name as an actor id holds it: `system:` and one catalog segment. */
+const SYSTEM_WRITER_ID = /^system:([a-z0-9][a-z0-9-]*)$/i
+
+/** The writer's name when `actorId` is one of SSSB's writers' shape (`system:scheduler`), else null. */
+export function auditSystemWriterName(actorId: string): string | null {
+    return SYSTEM_WRITER_ID.exec(actorId)?.[1] ?? null
+}
+
+/**
+ * The actors the list's "Who" filter offers, from the team's recent actor ids (`listAuditActorIds`, most recent
+ * first): the people `actors` names, as the list shows them, then SSSB's writers among the ids that the catalog names
+ * (`auditSystemWriters`), labelled as their rows read ("The scheduler"). Never an unnamed person, an erased person's
+ * pseudonym, a machine, or a `system:` id the catalog does not name. The same for the server and the static demo.
+ */
+export function auditActorOptions(
+    ids: readonly string[],
+    actors: AuditActors,
+    translator: AuditTranslator,
+): Array<{ id: string; label: string }> {
+    const people = ids.flatMap((id) => {
+        const view = resolveAuditActor({ orgId: actors.orgId, actorUserId: id }, actors)
+        return view.kind === 'person' && view.label !== null ? [{ id, label: view.label }] : []
+    })
+    const named: ReadonlySet<string> = new Set(auditSystemWriters(translator))
+    const writers = [...new Set(ids)].flatMap((id) => {
+        const name = auditSystemWriterName(id)
+        return name !== null && named.has(name)
+            ? [{ id, label: auditActorLabel(translator, { kind: 'system', name }) }]
+            : []
+    })
+    return [...people, ...writers]
 }
 
 /** The fewest characters a search term holds once folded. */
@@ -651,7 +687,7 @@ export function resolveAuditSearch(
     const people = offered
         .filter((person) => !person.id.includes(':') && holds(person.label, term, locale))
         .map((person) => person.id)
-    const writers = systemWriters(translator)
+    const writers = auditSystemWriters(translator)
         .filter((name) => holds(auditActorLabel(translator, { kind: 'system', name }), term, locale))
         .map((name) => `system:${name}`)
     return { verbs, actorIds: [...new Set([...people, ...writers])].slice(0, AUDIT_LIST_MAX_IDS) }
