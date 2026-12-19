@@ -375,6 +375,38 @@ interface CliLoginCodesTable {
     expires_at: ColumnType<Date | string, Date | string, never>
 }
 
+/** A device login's request (migration 0042, safeinsights/sssb#108): hashes of its codes, never the codes. */
+interface DeviceLoginsTable {
+    id: Generated<string>
+    tenant_id: string
+    device_code_hash: string
+    user_code_hash: string
+    /** What the CLI calls itself, shown on the approval page. */
+    label: string
+    /** SHA-256 of the network the CLI asked from, or null when the server could not know its address. */
+    network_key: string | null
+    interval_seconds: ColumnType<number, number, number>
+    created_at: ColumnType<Date | string, Date | string, never>
+    expires_at: ColumnType<Date | string, Date | string, never>
+    last_polled_at: ColumnType<Date | string | null, Date | string | null | undefined, Date | string | null>
+    /** The decision, written once (a trigger refuses a second). */
+    org_id: ColumnType<string | null, string | null | undefined, string | null>
+    user_id: ColumnType<string | null, string | null | undefined, string | null>
+    token_label: ColumnType<string | null, string | null | undefined, string | null>
+    expires_in_days: ColumnType<number | null, number | null | undefined, number | null>
+    approved_at: ColumnType<Date | string | null, Date | string | null | undefined, Date | string | null>
+    denied_at: ColumnType<Date | string | null, Date | string | null | undefined, Date | string | null>
+}
+
+/** Fixed-window counters for the device login's caps (migration 0042). */
+interface DeviceLoginRatesTable {
+    tenant_id: string
+    /** `poll:<network key>` or `lookup:<hash of a person's id>`. */
+    bucket: string
+    window_start: Date | string
+    hits: number
+}
+
 interface ServiceKeysTable {
     id: Generated<string>
     tenant_id: string
@@ -408,6 +440,8 @@ export interface DB extends AppTables {
     people_directory: PeopleDirectoryTable
     personal_tokens: PersonalTokensTable
     cli_login_codes: CliLoginCodesTable
+    device_logins: DeviceLoginsTable
+    device_login_rates: DeviceLoginRatesTable
     personal_data_replay_scans: PersonalDataReplayScansTable
     personal_data_replay_targets: PersonalDataReplayTargetsTable
     webhook_replay_claims: WebhookReplayClaimsTable

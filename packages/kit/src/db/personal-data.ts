@@ -52,6 +52,7 @@ export const FRAMEWORK_ERASURE_COUNTS = [
     'people_directory',
     'personal_tokens',
     'cli_login_codes',
+    'device_logins',
     'agreement_acceptances',
     'audit_events',
     'jobs',
@@ -77,7 +78,7 @@ export function newErasureToken(): string {
 
 /**
  * Cuts the person out of the FRAMEWORK's tables in `tenantId`, through `sssb_erase_person` (migration 0023, replaced
- * by 0024, 0028, 0039 and 0040; 0023 lists what it does per table), and returns how many rows each table had changed.
+ * by 0024, 0028, 0039, 0040 and 0042; 0023 lists what it does per table), and returns how many rows each table had changed.
  * Idempotent: a second call with the same input changes nothing and returns zeros.
  *
  * It runs only for an erase request of the tenant in `running` or `settling` whose subject, addresses (a superset of

@@ -753,6 +753,30 @@
             "late": "That took too long. Approve again."
         }
     },
+    "deviceLogin": {
+        "title": "Sign in a device",
+        "intro": "Type the code your terminal shows. Do this only for a sign-in you started yourself.",
+        "codeLabel": "Code",
+        "continue": "Continue",
+        "confirmIntro": "{label} asked {when}. Approving gives it a personal API token that acts as you in the team {team}.",
+        "labelLabel": "Token name",
+        "expiryLabel": "Expires",
+        "expiryDays": "{days} days",
+        "expiryNever": "Never",
+        "approve": "Approve",
+        "deny": "Deny",
+        "another": "Use another code",
+        "done": "Approved. Your terminal will finish signing in.",
+        "denied": "Denied. Your terminal will not be signed in.",
+        "errors": {
+            "unknown": "That code is not valid or has expired.",
+            "expired": "That code has expired. Start again in your terminal.",
+            "failed": "Something went wrong. Try again.",
+            "too-many": "Too many attempts. Try again later.",
+            "invalid-label": "Enter a token name of up to 100 characters.",
+            "invalid-expiry": "That expiry is not allowed."
+        }
+    },
     "personalDataRequests": {
         "title": "Personal data requests",
         "error": "That did not work, and nothing changed. Check the details and try again.",
@@ -901,6 +925,10 @@
             },
             "cli-login": {
                 "approved": "approved a command-line sign-in"
+            },
+            "device-login": {
+                "approved": "approved a device sign-in",
+                "denied": "denied a device sign-in"
             },
             "personal-data": {
                 "erasure-requested": "asked for a person's data to be erased",

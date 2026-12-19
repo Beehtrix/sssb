@@ -9,6 +9,7 @@ import { keysetPage, parseDbKeysetCursor } from './keyset'
 import { peopleDirectoryProofs } from './people-directory-proofs'
 import { personalTokensProofs } from './personal-tokens-proofs'
 import { cliLoginCodesProofs } from './cli-login-codes-proofs'
+import { deviceLoginsProofs } from './device-logins-proofs'
 import { personalDataReplayProofs } from './personal-data-replay-proofs'
 import { personalDataProofs } from './personal-data-proofs'
 import { auditRetentionProofs } from './audit-retention-proofs'
@@ -1653,6 +1654,12 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
     // Tenant isolation, DELETE but no UPDATE, the CHECKs, and the store's approval and once-only take as app_user. In
     // its own module (./cli-login-codes-proofs.ts); its erasure is proved with the eraser's.
     await cliLoginCodesProofs(context)
+
+    // ---- the device login: `device_logins`, `device_login_rates` (0042, safeinsights/sssb#108) ----
+    //
+    // Tenant isolation, the column grants and the decide-once trigger, the CHECKs, and the store's cap, lookup, decision
+    // and poll states as app_user. In its own module (./device-logins-proofs.ts); its erasure is proved with the eraser's.
+    await deviceLoginsProofs(context)
 
     // ---- the replay's progress: `personal_data_replay_scans`, `personal_data_replay_targets` (0034, #401) ----
     //

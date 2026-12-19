@@ -673,7 +673,26 @@ async function proveErasePerson(context: RlsProofContext) {
             .execute()
         const [ownCode] = await db.insertInto('cli_login_codes').values(codeRow(person.id)).returning('id').execute()
         const [otherCode] = await db.insertInto('cli_login_codes').values(codeRow(other.id)).returning('id').execute()
+        // Their device login, approved and not yet collected (0042): deleted. The other person's: kept.
+        const deviceRow = (userId: string) => ({
+            tenant_id: tenantId,
+            device_code_hash: createHash('sha256').update(`device-${tag}-${tenantId}-${userId}`).digest('hex'),
+            user_code_hash: createHash('sha256').update(`user-${tag}-${tenantId}-${userId}`).digest('hex'),
+            label: 'cli',
+            network_key: null,
+            interval_seconds: 5,
+            created_at: new Date(),
+            expires_at: new Date(Date.now() + 10 * 60 * 1_000),
+            approved_at: new Date(),
+            org_id: orgId,
+            user_id: userId,
+            token_label: 'cli',
+        })
+        const [ownDevice] = await db.insertInto('device_logins').values(deviceRow(person.id)).returning('id').execute()
+        const [otherDevice] = await db.insertInto('device_logins').values(deviceRow(other.id)).returning('id').execute()
         return {
+            ownDevice: ownDevice!.id,
+            otherDevice: otherDevice!.id,
             signedIn: signedIn!.id,
             signInRefused: signInRefused!.id,
             ownCode: ownCode!.id,
@@ -723,6 +742,7 @@ async function proveErasePerson(context: RlsProofContext) {
         'people_directory',
         'personal_tokens',
         'cli_login_codes',
+        'device_logins',
         'agreement_acceptances',
         'audit_events',
         'jobs',
@@ -803,6 +823,7 @@ async function proveErasePerson(context: RlsProofContext) {
             people_directory: 3,
             personal_tokens: 2,
             cli_login_codes: 1,
+            device_logins: 1,
             agreement_acceptances: 3,
             audit_events: 8,
             jobs: 2,
@@ -841,6 +862,12 @@ async function proveErasePerson(context: RlsProofContext) {
         .where('id', 'in', [alpha.ownToken, alpha.revokedToken])
         .execute()
     expect(`their tokens deleted: ${tokensLeft.length === 0}`).toBe('their tokens deleted: true')
+    const devicesLeft = await db
+        .selectFrom('device_logins')
+        .select('user_id')
+        .where('id', 'in', [alpha.ownDevice, alpha.otherDevice])
+        .execute()
+    expect(JSON.stringify(devicesLeft.map((r) => r.user_id))).toBe(JSON.stringify([other.id]))
     const codesLeft = await db
         .selectFrom('cli_login_codes')
         .select('user_id')
@@ -1014,6 +1041,7 @@ async function proveErasePerson(context: RlsProofContext) {
         `personal_tokens:${alpha.ownToken}`,
         `personal_tokens:${alpha.revokedToken}`,
         `cli_login_codes:${alpha.ownCode}`,
+        `device_logins:${alpha.ownDevice}`,
         `notifications:${alpha.naming}`,
         `agreement_acceptances:${alpha.acceptance}`,
         `audit_events:${alpha.byThem}`,

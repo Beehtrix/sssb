@@ -107,6 +107,20 @@ export const EXEMPT_FILES: Readonly<Record<string, Exemption>> = {
             'approval is where authorize(...) and the step-up ran',
         mustMatch: { kind: 'calls', callees: ['redeemCliLoginCode'] },
     },
+    'cli-login/device/route.ts': {
+        reason:
+            "a device login's request (safeinsights/sssb#108, RFC 8628): a CLI that is nobody yet asks for a device code " +
+            'and a user code, which grant nothing until a person types the user code in from their own session and ' +
+            'approves, where authorize(...) and the step-up run; capped per network',
+        mustMatch: { kind: 'calls', callees: ['startDeviceLogin'] },
+    },
+    'cli-login/device/token/route.ts': {
+        reason:
+            "a device login's poll (safeinsights/sssb#108, RFC 8628): a CLI that is nobody yet collects the token a " +
+            'person approved from their own session; possession of the device code authorizes it, as a command-line ' +
+            "login's code and verifier do",
+        mustMatch: { kind: 'calls', callees: ['pollDeviceLogin'] },
+    },
     'storage-upload/route.ts': {
         reason:
             'simulated-mode-only (404 in real) upload endpoint — the local twin of an S3 presigned POST (multipart) and of a presigned PUT, ' +

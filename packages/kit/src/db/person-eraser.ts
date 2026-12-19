@@ -103,7 +103,7 @@ const MAX_TABLE = 63 - PREFIX.length
 
 /**
  * The framework's own tables: an app generates no eraser over one. `sssb_erase_person` covers those that name a person
- * (migration 0023 lists them; 0028 adds `people_directory`, 0039 `personal_tokens`, 0040 `cli_login_codes`); the rest name nobody. `person-eraser.test.ts` holds this
+ * (migration 0023 lists them; 0028 adds `people_directory`, 0039 `personal_tokens`, 0040 `cli_login_codes`, 0042 `device_logins`); the rest name nobody. `person-eraser.test.ts` holds this
  * list to the tables the framework's migrations create.
  */
 export const FRAMEWORK_PERSON_TABLES: readonly string[] = [
@@ -120,6 +120,7 @@ export const FRAMEWORK_PERSON_TABLES: readonly string[] = [
     'people_directory',
     'personal_tokens',
     'cli_login_codes',
+    'device_logins',
     'personal_data_replay_scans',
     'personal_data_replay_targets',
     'personal_data_requests',
