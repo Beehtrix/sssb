@@ -4,9 +4,11 @@
  * username, and every query string and fragment anywhere in the event. `scrubSpan` runs as `beforeSendSpan` on every
  * span, which `beforeSend` never sees: it drops the same headers from the span's `http.request.header.*` and
  * `http.response.header.*` attributes, every query string and fragment from its name, attributes and links, and the
- * user's email, IP and name. Three client hooks reach what neither sees (`adapters/sentry/hooks.ts`): `scrubSession`
- * drops a session's IP and the distinct id the SDK takes from the user's id, email or username; `scrubDsc` cuts the
- * query off the trace context's `transaction`; and a root span's live name is cut as it ends.
+ * user's email, IP and name. `scrubTelemetry` does the same to a log or a metric (`beforeSendLog`, `beforeSendMetric`).
+ * Client hooks reach what none of those callbacks sees (`adapters/sentry/hooks.ts`): `scrubEvent` again for an event
+ * of another type than an error (feedback); `scrubSession` drops a session's IP and the distinct id the SDK takes from
+ * the user's id, email or username; `scrubDsc` cuts the query off the trace context's `transaction`; and a root span's
+ * live name is cut as it ends.
  *
  * Query strings and fragments are dropped WHOLE, never filtered by parameter name, for the reason headers are
  * allowlisted: a credential's parameter is not always one SSSB names. SSSB's own are the invite link's

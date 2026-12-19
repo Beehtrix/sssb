@@ -24,9 +24,20 @@ it never filters `http.target`. `scrubEvent` already cut the query off `request.
   anywhere else the query is cut off every path or URL in the text, to the next whitespace (a query can hold a raw
   `"` or backtick, so stopping there would leave the rest); the query keys (`url.query`, `http.query`, `query.<key>`
   and their fragments) are dropped. What is lost is the rest of a JSON or markup word that holds a URL, and the query
-  of a URL with no `/` before it (`host?q`), which no SDK producer writes.
-- **Three client hooks, for what neither callback reaches** (`packages/kit/src/adapters/sentry/hooks.ts`, registered
-  after `init`). `createDsc`: the trace context's `transaction`, the root span's name, goes in every envelope's header
+  of a URL with no `/` before it (`host?q`), or with whitespace in its last segment (`/a b?q`), which no SDK producer
+  writes. The cut is one pass over each word, so a long string costs time in its length: a regex that rescanned from
+  each `/` took a second of a browser's main thread on 400 KB of base64, and ten seconds in Node on 1 MB, on every
+  string of every event. What the walk cannot read
+  (deeper than it goes, or not plain data, which the SDK's normalizing leaves none of) is replaced, never passed.
+- **Every channel, not only `beforeSend` and `beforeSendSpan`.** An independent review found three more that one public
+  call reaches: a feedback event (`Sentry.captureFeedback`), which `beforeSend` never sees though it carries the
+  request, the breadcrumbs and the user; and logs and metrics (`Sentry.logger.*`, `Sentry.metrics.*`), which 11.20 sends
+  with no switch to turn them on and with the user's id, email and name copied on whatever `dataCollection` says. So
+  both inits set `beforeSendLog` and `beforeSendMetric` (`scrubTelemetry`), and a `beforeSendEvent` hook runs
+  `scrubEvent` on every event that is not an error. `url-credentials.test.ts` fails on an item type it does not know,
+  so a new channel is seen before it ships.
+- **Client hooks, for what no callback reaches** (`packages/kit/src/adapters/sentry/hooks.ts`, registered after
+  `init`). `createDsc`: the trace context's `transaction`, the root span's name, goes in every envelope's header
   and in the `baggage` of every request the app makes. `spanEnd`: the span buffer writes a segment's live name into its
   children's `sentry.segment.name` after `beforeSendSpan` (`refreshSegmentName`), and `@sentry/nextjs` renames a root
   it rendered `/_error` for to the raw request target, so a root's name is cut as it ends, after the SDK's own hooks.
@@ -41,6 +52,8 @@ it never filters `http.target`. `scrubEvent` already cut the query off `request.
   the SDK may send its first session during `init`, before the hooks are registered (`BrowserSession`'s `setupOnce`
   calls back at once when hidden: `whenIdleOrHidden`, `@sentry/browser-utils`); it carries no identity while nothing
   sets a user.
-- **Proof.** `url-credentials.test.ts` runs the real server init against a local ingest server and finds no secret in
-  any span, event, session, envelope header or outgoing `baggage` it sends; removing the URL scrubbing, the walk, or
-  any of the three hooks turns it red. `scrub.test.ts` covers the browser's shapes as seen on the wire.
+- **Proof.** `url-credentials.test.ts` runs the real server init (Node) against a local ingest server and finds no
+  secret in any span, event, feedback, log, metric, session, envelope header or outgoing `baggage` it sends; removing
+  the URL scrubbing, the walk, a hook or a log callback turns it red. The edge build and the browser (Chromium) were run
+  the same way by hand during review, with nothing found; in CI, `scrub.test.ts` covers the browser's shapes as seen on
+  the wire.
