@@ -121,6 +121,13 @@ describe("the demo's audit trail", () => {
         act(() => world.current.clock.advance(61 * 60_000))
         act(() => world.current.toggleEndpoint(world.current.endpoints[0]!.id, false))
         const fired = rows('schedule.fired').find((entry) => entry.orgSlug === 'depot')
+        // Dated on the world clock the advance moved, as the server's rows take the database's (world) now: never the
+        // time before it.
+        const spawned = world.current.jobs.find(
+            (j) => j.id === (fired?.detail as { jobId?: string } | undefined)?.jobId,
+        )
+        expect(fired?.at).toBe(spawned?.createdAt)
+        expect(Date.parse(fired!.at)).toBeGreaterThan(Date.now() + 60 * 60_000)
         expect(fired).toMatchObject({
             actorUserId: SCHEDULER_AUDIT_ACTOR,
             subjectType: 'JobSchedule',
@@ -128,6 +135,7 @@ describe("the demo's audit trail", () => {
             detail: { jobKind: 'quiet-dockets', jobId: expect.any(String) },
         })
         act(() => world.current.runDueDeliveriesNow())
+        expect(Date.parse(rows('webhook.dead')[0]!.at)).toBeGreaterThan(Date.now() + 60 * 60_000)
         expect(rows('webhook.dead')[0]).toMatchObject({
             actorUserId: WEBHOOKS_AUDIT_ACTOR,
             subjectType: 'WebhookDelivery',

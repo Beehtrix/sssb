@@ -897,12 +897,19 @@ export interface PersonalDataSources {
     tokens: readonly DemoToken[]
 }
 
+/** Oldest first, as the server's copy orders each section by its time; the world keeps its rows newest first. */
+const byTime =
+    <T>(time: (row: T) => string) =>
+    (a: T, b: T): number =>
+        time(a).localeCompare(time(b))
+
 function rowsOf(sources: PersonalDataSources): Record<(typeof SECTIONS)[number], Row[]> {
     const { person } = sources
     const email = person.email.toLowerCase()
     return {
         notifications: sources.notifications
             .filter((n) => n.recipientPersonId === person.id)
+            .sort(byTime((n) => n.createdAt))
             .map((n) =>
                 exportRow('notifications', {
                     org_id: n.orgSlug,
@@ -938,6 +945,7 @@ function rowsOf(sources: PersonalDataSources): Record<(typeof SECTIONS)[number],
             }),
         activity: sources.audit
             .filter((e) => e.actorUserId === person.id)
+            .sort(byTime((e) => e.at))
             .map((e) =>
                 exportRow('activity', {
                     org_id: e.orgSlug ?? null,
@@ -949,6 +957,7 @@ function rowsOf(sources: PersonalDataSources): Record<(typeof SECTIONS)[number],
             ),
         jobs: sources.jobs
             .filter((j) => j.requestedBy === person.id)
+            .sort(byTime((j) => j.createdAt))
             .map((j) =>
                 exportRow('jobs', {
                     id: j.id,
@@ -964,6 +973,7 @@ function rowsOf(sources: PersonalDataSources): Record<(typeof SECTIONS)[number],
         webhookEndpoints: [],
         inboundMail: sources.inbound
             .filter((m) => m.fromEmail.toLowerCase() === email)
+            .sort(byTime((m) => m.createdAt))
             .map((m) =>
                 exportRow('inboundMail', {
                     id: m.id,
