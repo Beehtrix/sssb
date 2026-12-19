@@ -36,7 +36,7 @@ function nonceOf(policy: string): string {
     return found[1]
 }
 
-test('a page carries a strict policy with a fresh nonce, and every script of it carries the nonce', async ({
+test('a page carries a strict policy with a fresh nonce on every request, and the policy refuses nothing', async ({
     page,
 }) => {
     const violations = await watchViolations(page)
@@ -48,6 +48,22 @@ test('a page carries a strict policy with a fresh nonce, and every script of it 
     // React's development build needs eval; a production build is never given it.
     expect(policy.includes("'unsafe-eval'")).toBe(!production)
     const nonce = nonceOf(policy)
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(welcome('en').title)
+
+    // A second request gets another nonce.
+    const second = await page.reload()
+    expect(nonceOf(second?.headers()['content-security-policy'] ?? '')).not.toBe(nonce)
+
+    expect(await violations()).toEqual([])
+})
+
+test('every script the server rendered carries the nonce', async ({ page }) => {
+    // Under `next dev` the dev server adds scripts of its own without the nonce (Turbopack's HMR client, an empty inline
+    // script), which a production build never sends and which `'strict-dynamic'` lets the nonced scripts load. The proof
+    // is the production build's, which CI runs (safeinsights/sssb#997); the policy itself is checked under both, above.
+    test.skip(!production, 'next dev adds scripts without the nonce; this proof runs against the production build')
+    const response = await page.goto('/en')
+    const nonce = nonceOf(response?.headers()['content-security-policy'] ?? '')
 
     // Every script the server rendered, Next's own and the color-scheme script included, carries the nonce. The
     // browser hides the attribute once the policy has read it, so the property is what tells.
@@ -61,12 +77,6 @@ test('a page carries a strict policy with a fresh nonce, and every script of it 
     )
     expect(scripts.length).toBeGreaterThan(0)
     expect(scripts.filter((script) => script.nonce !== nonce)).toEqual([])
-
-    // A second request gets another nonce.
-    const second = await page.reload()
-    expect(nonceOf(second?.headers()['content-security-policy'] ?? '')).not.toBe(nonce)
-
-    expect(await violations()).toEqual([])
 })
 
 test('the page hydrates under the policy: a form round-trips through React', async ({ page }) => {
