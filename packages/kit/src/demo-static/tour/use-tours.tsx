@@ -3141,8 +3141,8 @@ export function useTours(
                 narration={introUp && tour ? t(tour.titleKey) : step ? rich(step.textKey) : null}
                 advancing={advancing}
                 driving={touring && (advancing || replayTo !== null || entering !== null)}
-                // At rest on the step, with its verdict in: no Next under way, no replay, the entry over (its press's
-                // document has not left), the light judged and a scene up.
+                // At rest on the step, with its verdict in: no Next under way, no replay, the entry over (not waiting on
+                // a press's page to unload), the light judged and a scene up.
                 settled={
                     touring && !introUp && settledStep === idx && !advancing && replayTo === null && entering === null
                 }

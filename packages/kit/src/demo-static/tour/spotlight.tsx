@@ -94,7 +94,8 @@ function settle(asked: LightRequest) {
 
 /**
  * The light has given up on `selector`: nothing it matches came within its wait, which is the step's miss. Whoever waits
- * for the light to settle on it goes on now, with that verdict, rather than at their cap (safeinsights/sssb#920).
+ * for the light to settle on it goes on now, with that verdict, rather than at their cap (safeinsights/sssb#920). A
+ * target found and then lost is not given up on (the light waits for its new node), so a wait on it still ends at the cap.
  */
 function giveUp(selector: string) {
     for (const waiter of [...settleWaiters]) if (waiter.selector === selector) waiter.resolve()

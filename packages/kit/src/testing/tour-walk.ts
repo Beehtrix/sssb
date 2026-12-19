@@ -18,8 +18,10 @@
  * - `ringContrast`: the click ring, as drawn (its colour and its two edges), has less than 3:1 against the fill of the
  *   control it lands on;
  * - `typingOutsideLight`: the ghost typed into a field outside the lit target while a light was up.
- * Only the ghost's own acts are judged: a press or an input the browser marks untrusted while the bar is driving, never a
- * viewer's, and never a press the app itself makes inside the ghost's (a hidden file input a button opens).
+ * Only the ghost's acts are meant to be judged: a press or an input the browser marks untrusted while the bar is driving
+ * and no replay's veil is up, never a viewer's. A press the app makes synchronously inside the ghost's (a hidden file
+ * input a button's handler clicks) is skipped; one the app makes later (from a timer, after an `await`) while the bar
+ * is driving is judged as if it were the ghost's.
  */
 
 /** A tour as the walk needs it: its id, its steps (only counted) and whether it opens on a page of its own. */
@@ -167,7 +169,8 @@ export async function onStep(
 
 /**
  * The bar is on `step` (1-based), no replay's veil is up, and the step has SETTLED; nothing is read. For a spec that
- * knows a step misses (an issue it names) and checks something else there: `onStep` is the check.
+ * knows a step misses (an issue it names) and checks something else there: `onStep` is the check. Fails at once when
+ * the bar says the viewer wandered off before the step settled, since a derailed tour runs nothing more.
  */
 export async function waitForStep(
     page: TourPage,
@@ -190,7 +193,7 @@ export async function waitForStep(
     )
     const bar = await readBar(page)
     if (bar.step !== String(step) || bar.settled !== String(step))
-        throw new Error(`${label}: the tour derailed before step ${step} settled (${await barState(page)})`)
+        throw new Error(`${label}: the tour derailed before the bar settled on step ${step} (${await barState(page)})`)
 }
 
 /** The step the bar is on, 1-based; fails while the tour's opening page is up, or with no bar. */
@@ -283,7 +286,8 @@ export interface WalkTourOptions {
 }
 
 /**
- * Walk `tour` to its end as a viewer does, on a page already open on the app: install the watchers, start it, and on
+ * Walk `tour` to its end as a viewer does, on a page already open on the app: install the watchers (unless `watchTour`
+ * has), start it, and on
  * every step wait for it to settle, fail it on a miss or a watcher's fault, run the spec's own check, and press Next;
  * then read the run report. Answers how many steps it walked.
  */
