@@ -8,7 +8,7 @@ import { runWithTenant } from './with-tenant'
  * writers' own statements (./sign-ins.ts) as `app_user`:
  * - a session's `sign-in.succeeded` is written once per tenant, team and session: a second write of the same session
  *   writes nothing; the same session hash in another team of the tenant, or in another tenant, is a row of its own;
- *   and none is written past its deadline, or while an erasure of the person runs;
+ *   and none is written past its deadline, or while an erasure of the person runs or settles;
  * - a token's `sign-in.failed` is written once in its window: a second refusal inside it writes nothing, another token's
  *   writes its own, and one whose last row is older than the window writes again; and none is written past its
  *   deadline, or while an erasure of its owner runs or settles;
@@ -76,6 +76,13 @@ export const signInsProofs: RlsProofSuite = async (context) => {
                 requested_by: person,
             })
             .returning('id')
+            .execute()
+        expect(await recordSessionSignIn(dbPort, { ...sighting, orgId: late.id }, deadline())).toBe('erasing')
+        // Nor while it settles (its last pass over what landed meanwhile).
+        await db
+            .updateTable('personal_data_requests')
+            .set({ state: 'settling' })
+            .where('id', '=', erasure!.id)
             .execute()
         expect(await recordSessionSignIn(dbPort, { ...sighting, orgId: late.id }, deadline())).toBe('erasing')
         await db

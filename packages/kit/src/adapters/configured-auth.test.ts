@@ -1259,15 +1259,17 @@ describe('the people directory (safeinsights/sssb#474) and the sign-in rows (#95
 
     it('never a session still owing the second factor the deployment requires', async () => {
         const { seen, people } = sightings()
+        // With a session id, which the sign-in recorder would write a row for were it handed the session.
         const { auth } = run(
             { tenancy: MULTI, orgSource: PROVIDER, secondFactor: { kind: 'all' } },
-            HARBOR_PERSON,
+            { ...HARBOR_PERSON, session: { id: 'sess_fixture_pending' } },
             people,
         )
         expect(await auth.getCurrentUser()).toBe(null)
         await expect(auth.requireUser()).rejects.toBeInstanceOf(SecondFactorRequiredError)
         expect(await auth.pendingSecondFactor?.()).not.toBe(null)
         expect(seen).not.toHaveBeenCalled()
+        expect(signedIn).not.toHaveBeenCalled()
     })
 
     it('never a refused person, nor one in no org, nor one whose org is not bound', async () => {
@@ -1275,15 +1277,21 @@ describe('the people directory (safeinsights/sssb#474) and the sign-in rows (#95
         // Another tenant's claim under a single tenancy: refused.
         const other = run(
             { tenancy: SINGLE, orgSource: PROVIDER },
-            { ...NOBODY_SPECIAL, tenantClaim: 'lakeside' },
+            { ...NOBODY_SPECIAL, tenantClaim: 'lakeside', session: { id: 'sess_fixture_refused' } },
             people,
         )
         expect(await other.auth.getCurrentUser()).toBe(null)
         // A look-alike provider organization holding the slug of a row bound to another: placed in no org.
         const unbound = BOUND_ROWS.map((row) => (row.slug === 'depot' ? { ...row, providerOrgId: 'org_other' } : row))
-        const lookAlike = run({ tenancy: MULTI, orgSource: PROVIDER }, HARBOR_PERSON, people, unbound)
+        const lookAlike = run(
+            { tenancy: MULTI, orgSource: PROVIDER },
+            { ...HARBOR_PERSON, session: { id: 'sess_fixture_unbound' } },
+            people,
+            unbound,
+        )
         expect(await lookAlike.auth.getCurrentUser()).toMatchObject({ orgSlug: '', role: 'none' })
         expect(seen).not.toHaveBeenCalled()
+        expect(signedIn).not.toHaveBeenCalled()
     })
 
     it('answers as ever when the directory fails', async () => {
