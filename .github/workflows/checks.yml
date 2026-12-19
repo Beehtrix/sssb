@@ -120,6 +120,7 @@ jobs:
     # makes it doc-load-bearing with no other guard.
     repo-checks:
         runs-on: ubuntu-latest
+        timeout-minutes: 10
         permissions:
             contents: read
         steps:
@@ -159,6 +160,7 @@ jobs:
     # anything.
     release-plan:
         runs-on: ubuntu-latest
+        timeout-minutes: 10
         permissions:
             contents: read
         steps:
@@ -460,6 +462,7 @@ jobs:
     changeset-required:
         if: github.event_name == 'pull_request'
         runs-on: ubuntu-latest
+        timeout-minutes: 10
         permissions:
             contents: read
         steps:
@@ -492,6 +495,7 @@ jobs:
     # missing what it installs.
     adoption-probe:
         runs-on: ubuntu-latest
+        timeout-minutes: 30
         permissions:
             contents: read
         steps:
@@ -565,6 +569,7 @@ jobs:
     # every other job to restore.
     pack-and-consume:
         runs-on: ubuntu-latest
+        timeout-minutes: 20
         permissions:
             contents: read
         steps:
@@ -653,6 +658,7 @@ jobs:
     # node_modules, so the install comes first; --ignore-scripts, because licences need no install script.
     licence-scan:
         runs-on: ubuntu-latest
+        timeout-minutes: 10
         permissions:
             contents: read
         steps:

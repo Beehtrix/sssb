@@ -148,6 +148,7 @@ jobs:
         needs: plan
         if: needs.plan.outputs.release == 'true'
         runs-on: ubuntu-latest
+        timeout-minutes: 10
         # Holds the release app's key. Its deployment rule (JP's setting, at the top) allows `main` only, so a
         # workflow on any other branch cannot mint the app's token.
         environment: release
@@ -446,6 +447,7 @@ jobs:
         name: attest
         needs: candidate
         runs-on: ubuntu-latest
+        timeout-minutes: 20
         permissions:
             contents: read
             id-token: write
@@ -472,6 +474,7 @@ jobs:
         name: prerelease
         needs: [candidate, attest]
         runs-on: ubuntu-latest
+        timeout-minutes: 20
         permissions:
             contents: write
         steps:
@@ -644,6 +647,7 @@ jobs:
         name: github-release
         needs: [pack, demo]
         runs-on: ubuntu-latest
+        timeout-minutes: 10
         permissions:
             contents: write
         steps:
