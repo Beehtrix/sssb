@@ -30,6 +30,7 @@ const { fakeDb } = await import('../adapters/fake/db')
 const { tenantIdForSlug } = await import('../db/tenant-lookup')
 const { orgIdForSlug } = await import('../db/org-lookup')
 const { issuePersonalToken, personalTokens, PersonalTokenRefusedError } = tokens
+const { forgetRefusedTokens } = await import('./failed-sign-ins')
 
 let harbor = ''
 let depot = ''
@@ -249,6 +250,115 @@ describe('a token at a route (requirePersonCaller with personalTokens)', () => {
         }
         const request = new Request('http://localhost/api/dockets', { headers: { 'x-fixture-badge': 'anything' } })
         await expect(requirePersonCaller(request, impostor)).rejects.toThrow(/may not claim/)
+    })
+})
+
+describe('a refused token on the audit trail (sign-in.failed, safeinsights/sssb#108)', () => {
+    beforeEach(() => forgetRefusedTokens())
+
+    async function failedRows(tokenId: string) {
+        return fakeDb
+            .getDb()
+            .selectFrom('audit_events')
+            .select([
+                'tenant_id',
+                'org_id',
+                'actor_user_id',
+                'subject_type',
+                'subject_id',
+                'credential_kind',
+                'credential_id',
+                'detail',
+            ])
+            .where('action', '=', 'sign-in.failed')
+            .where('credential_id', '=', tokenId)
+            .execute()
+    }
+
+    /** The answer a route gives the caller: its status and its body. */
+    async function answer(token: string): Promise<string> {
+        const { withPortErrors } = await import('./route-respond')
+        const response = await withPortErrors(call(token), async () => {
+            await requirePersonCaller(call(token), personalTokens)
+            return new Response('acted')
+        })
+        return `${response.status} ${await response.text()}`
+    }
+
+    test('records a revoked token once, in its own tenant and team, as its owner, by the token, never its text', async () => {
+        const { token, row } = await issue()
+        expect(await tokens.revokeOwnPersonalToken({ tenantId: harbor, userId: who, id: row.id })).toBe(true)
+        for (let i = 0; i < 3; i++)
+            await expect(requirePersonCaller(call(token), personalTokens)).rejects.toBeInstanceOf(AuthRequiredError)
+        // The process forgets (another server, a restart): the database's own window still holds it to one row.
+        forgetRefusedTokens()
+        await expect(requirePersonCaller(call(token), personalTokens)).rejects.toBeInstanceOf(AuthRequiredError)
+        const rows = await failedRows(row.id)
+        expect(rows).toEqual([
+            {
+                tenant_id: harbor,
+                org_id: depot,
+                actor_user_id: who,
+                subject_type: 'PersonalToken',
+                subject_id: row.id,
+                credential_kind: 'api-token',
+                credential_id: row.id,
+                detail: { reason: 'revoked' },
+            },
+        ])
+        expect(JSON.stringify(rows)).not.toContain(token.slice(42))
+    })
+
+    test('records an expired token as expired', async () => {
+        const { token, row } = await issue({ expiresAt: new Date(Date.now() + DAY) })
+        await fakeDb
+            .getDb()
+            .updateTable('personal_tokens')
+            .set({
+                expires_at: new Date(Date.now() - 1_000).toISOString() as never,
+                created_at: new Date(Date.now() - DAY).toISOString() as never,
+            })
+            .where('id', '=', row.id)
+            .execute()
+        await expect(requirePersonCaller(call(token), personalTokens)).rejects.toBeInstanceOf(AuthRequiredError)
+        expect((await failedRows(row.id)).map((r) => r.detail)).toEqual([{ reason: 'expired' }])
+    })
+
+    test('records a token whose owner left its team as standing, and nothing more for it in the window', async () => {
+        const { token, row } = await issue()
+        standing.member = null
+        await expect(requirePersonCaller(call(token), personalTokens)).rejects.toBeInstanceOf(AuthRequiredError)
+        // Now revoked for it (`standing`): refused again in the window, and not written again.
+        await expect(requirePersonCaller(call(token), personalTokens)).rejects.toBeInstanceOf(AuthRequiredError)
+        const rows = await failedRows(row.id)
+        expect(rows.map((r) => [r.actor_user_id, r.org_id, r.detail])).toEqual([[who, depot, { reason: 'standing' }]])
+    })
+
+    test('writes nothing for a token that matches no row, and answers every refusal alike', async () => {
+        const { token, row } = await issue()
+        const forged = `${token.slice(0, -1)}${token.endsWith('0') ? '1' : '0'}`
+        const before = await fakeDb
+            .getDb()
+            .selectFrom('audit_events')
+            .select('id')
+            .where('action', '=', 'sign-in.failed')
+            .execute()
+        const unmatched = await answer(forged)
+        const garbage = await answer('nope')
+        const after = await fakeDb
+            .getDb()
+            .selectFrom('audit_events')
+            .select('id')
+            .where('action', '=', 'sign-in.failed')
+            .execute()
+        expect(after).toHaveLength(before.length)
+        expect(await tokens.revokeOwnPersonalToken({ tenantId: harbor, userId: who, id: row.id })).toBe(true)
+        const recorded = await answer(token)
+        expect(await failedRows(row.id)).toHaveLength(1)
+        // The same 401, status and body, whether a row was written or not.
+        expect(recorded).toMatch(/^401 /)
+        expect(recorded).toBe(unmatched)
+        expect(recorded).toBe(garbage)
     })
 })
 

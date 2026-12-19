@@ -310,6 +310,46 @@ export async function findAndTouchLivePersonalToken(
     })
 }
 
+/** A token whose hash matched a row that is no longer live: whose it is, where it acted, and why it stopped. */
+export interface DeadPersonalToken extends LivePersonalToken {
+    /** `revoked` when it was revoked (whether or not it has also expired), else `expired`. */
+    reason: 'revoked' | 'expired'
+}
+
+/**
+ * The token whose hash is `hash` in the tenant when it is NOT live (revoked, or expired by the database's clock), or
+ * null: for a token {@link findAndTouchLivePersonalToken} did not find, so a refusal can be recorded against the row it
+ * matched (safeinsights/sssb#108). It writes nothing. The same equality on the hash's unique index as the live lookup.
+ */
+export async function findDeadPersonalToken(
+    db: DbPort,
+    tenantId: string,
+    hash: string,
+): Promise<DeadPersonalToken | null> {
+    return db.withTenant(tenantId, async (trx) => {
+        const found = await trx
+            .selectFrom('personal_tokens')
+            .select(['id', 'tenant_id', 'org_id', 'user_id', 'revoked_at'])
+            .where('tenant_id', '=', tenantId)
+            .where('token_hash', '=', hash)
+            .where((eb) =>
+                eb.or([
+                    eb('revoked_at', 'is not', null),
+                    eb.and([eb('expires_at', 'is not', null), eb('expires_at', '<=', family.currentTime())]),
+                ]),
+            )
+            .executeTakeFirst()
+        if (!found) return null
+        return {
+            id: found.id,
+            tenantId: found.tenant_id,
+            orgId: found.org_id,
+            userId: found.user_id,
+            reason: found.revoked_at !== null ? 'revoked' : 'expired',
+        }
+    })
+}
+
 /**
  * Every token of `userId` in the tenant, every team's, each with its team's name: every live one (at most
  * {@link PERSONAL_TOKENS_MAX_LIVE} a team), then the newest {@link PERSONAL_TOKENS_LISTED} revoked or expired ones, so a

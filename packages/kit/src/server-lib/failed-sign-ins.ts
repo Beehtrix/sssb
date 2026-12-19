@@ -1,0 +1,113 @@
+import { describeFailure } from '../adapters/people-directory'
+import { FAILED_SIGN_IN_WINDOW_MS, type FailedSignIn, recordFailedSignIn } from '../db/sign-ins'
+import type { DbPort } from '../ports/db'
+
+/**
+ * `sign-in.failed` for a refused personal API token (safeinsights/sssb#108): recorded by SSSB's own verifier
+ * (./personal-tokens.ts) when a token matches its row but is refused (revoked, expired, or its owner no longer a member
+ * of its team), in the tenant and team that ROW names, as its owner, with the token as the credential. Nothing the
+ * caller sends picks them: the token's text only finds the row, by its hash. Internal.
+ *
+ * - **At most one row per token in 15 minutes** (`FAILED_SIGN_IN_WINDOW_MS`), held twice: in this process, by the token
+ *   ({@link REMEMBERED} at most, then forgotten all at once), and in the database, whose write checks for a row of the
+ *   token's in the window in the same transaction, so a script retrying a dead token against many servers writes a row
+ *   or two, never one per request.
+ * - **Never the request's cost.** The caller is refused with the same 401 whether or not a row was written, and the
+ *   write holds the refusal at most {@link WRITE_BUDGET_MS}; one that fails or runs over is logged by its SQLSTATE
+ *   alone, never with the token, its hash, the person or the team. It never throws.
+ * - A token that matches no row names no tenant: no row, and a line in the server's log, at most one a minute, saying
+ *   how many were refused ({@link noteUnmatchedToken}).
+ */
+
+/** How long recording a refusal may hold the 401. */
+const WRITE_BUDGET_MS = 1_000
+/** How many tokens a process remembers having recorded in their window. */
+const REMEMBERED = 10_000
+/** How often, at most, a line says how many tokens matching no row were refused. */
+const UNMATCHED_LOG_MS = 60 * 1_000
+
+/** Token row id (within its tenant) → until when this process records nothing more for it. */
+const recordedUntil = new Map<string, number>()
+let unmatched = { count: 0, loggedAt: Number.NEGATIVE_INFINITY }
+
+/** What {@link recordRefusedToken} is told: the matched row's tenant, team, owner and id, and why it was refused. */
+export type RefusedToken = FailedSignIn
+
+/**
+ * Records `sign-in.failed` for a token refused against its own row, within {@link WRITE_BUDGET_MS}; see the module's
+ * header. Resolves once the row is written, skipped, or the budget is spent, and never rejects.
+ */
+export async function recordRefusedToken(
+    db: DbPort,
+    refused: RefusedToken,
+    options: { now?: () => number; log?: (message: string) => void } = {},
+): Promise<void> {
+    const now = options.now ?? Date.now
+    const log = options.log ?? ((message: string) => console.error(message))
+    const key = `${refused.tenantId} ${refused.credentialId}`
+    const at = now()
+    if ((recordedUntil.get(key) ?? 0) > at) return
+    if (recordedUntil.size >= REMEMBERED) recordedUntil.clear()
+    // Held before the write lands, so the requests that follow at once do not each ask the database.
+    recordedUntil.set(key, at + FAILED_SIGN_IN_WINDOW_MS)
+    const write = recordFailedSignIn(db, refused).then(
+        () => 'done' as const,
+        (error: unknown) => {
+            // Not recorded: the token's next refusal may try again.
+            if (recordedUntil.get(key) === at + FAILED_SIGN_IN_WINDOW_MS) recordedUntil.delete(key)
+            log(`[personal-tokens] a refused token's sign-in.failed was not recorded: ${describeFailure(error)}`)
+            return 'failed' as const
+        },
+    )
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const overran = new Promise<'overran'>((resolve) => {
+        timer = setTimeout(() => resolve('overran'), WRITE_BUDGET_MS)
+    })
+    try {
+        if ((await Promise.race([write, overran])) === 'overran')
+            log(`[personal-tokens] a refused token's sign-in.failed was not recorded in ${WRITE_BUDGET_MS} ms`)
+    } finally {
+        clearTimeout(timer)
+    }
+}
+
+/**
+ * Waits for `work` at most {@link WRITE_BUDGET_MS}, and then lets the caller go on (the work goes on too): for the whole
+ * of a refusal's recording, the lookup of the row it matched included. Never rejects.
+ */
+export async function withinRefusalBudget(work: Promise<unknown>): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const overran = new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, WRITE_BUDGET_MS)
+    })
+    try {
+        await Promise.race([
+            work.then(
+                () => undefined,
+                () => undefined,
+            ),
+            overran,
+        ])
+    } finally {
+        clearTimeout(timer)
+    }
+}
+
+/**
+ * Notes a refused token that matched no row (unknown, malformed, or of a person erased since): no tenant to record it
+ * in, so a line in the server's log, at most one a minute, with how many since the last. Never the token.
+ */
+export function noteUnmatchedToken(options: { now?: () => number; log?: (message: string) => void } = {}): void {
+    const now = (options.now ?? Date.now)()
+    const log = options.log ?? ((message: string) => console.warn(message))
+    unmatched.count += 1
+    if (now - unmatched.loggedAt < UNMATCHED_LOG_MS) return
+    log(`[personal-tokens] refused ${unmatched.count} personal API token(s) that match no token of any tenant`)
+    unmatched = { count: 0, loggedAt: now }
+}
+
+/** Forgets what this process remembers (tests). */
+export function forgetRefusedTokens(): void {
+    recordedUntil.clear()
+    unmatched = { count: 0, loggedAt: Number.NEGATIVE_INFINITY }
+}

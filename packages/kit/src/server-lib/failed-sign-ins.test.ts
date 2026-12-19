@@ -1,0 +1,99 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import type { DbPort } from '../ports/db'
+import { forgetRefusedTokens, noteUnmatchedToken, recordRefusedToken, withinRefusalBudget } from './failed-sign-ins'
+
+// Recording a refused personal API token (safeinsights/sssb#108), over a stand-in database: how often it asks the
+// database, and that it never holds the refusal past its budget nor fails it. The rows themselves, and the database's
+// own window, are ./personal-tokens.test.ts's and the proofs' (../db/sign-ins-proofs.ts).
+
+const REFUSED = {
+    tenantId: '00000000-0000-4000-8000-00000000000a',
+    orgId: '00000000-0000-4000-8000-00000000000b',
+    userId: 'fixture-crew',
+    credentialId: '00000000-0000-4000-8000-00000000000c',
+    reason: 'revoked' as const,
+}
+
+let asked = 0
+/** A database that answers every write with `answer`, counting them. */
+function stand(answer: () => Promise<never> | Promise<boolean>): DbPort {
+    return {
+        withTenant: () => {
+            asked += 1
+            return answer()
+        },
+    } as unknown as DbPort
+}
+
+beforeEach(() => {
+    asked = 0
+    forgetRefusedTokens()
+})
+
+describe('recording a refused token', () => {
+    it('asks the database once per token in its window, and again after it', async () => {
+        let clock = 0
+        const db = stand(() => Promise.resolve(true))
+        for (let i = 0; i < 5; i++) await recordRefusedToken(db, REFUSED, { now: () => clock })
+        expect(asked).toBe(1)
+        await recordRefusedToken(db, { ...REFUSED, credentialId: 'another' }, { now: () => clock })
+        expect(asked).toBe(2)
+        clock += 15 * 60 * 1_000
+        await recordRefusedToken(db, REFUSED, { now: () => clock })
+        expect(asked).toBe(3)
+    })
+
+    it('never holds the refusal past its second, nor throws, and logs no token, person or team', async () => {
+        const logged: string[] = []
+        const started = Date.now()
+        await recordRefusedToken(
+            stand(() => new Promise<never>(() => undefined)),
+            REFUSED,
+            { log: (line) => logged.push(line) },
+        )
+        expect(Date.now() - started).toBeLessThan(2_500)
+        await recordRefusedToken(
+            stand(() => Promise.reject(Object.assign(new Error(`about ${REFUSED.userId}`), { code: '08006' }))),
+            { ...REFUSED, credentialId: 'failing' },
+            { log: (line) => logged.push(line) },
+        )
+        expect(logged).toEqual([
+            "[personal-tokens] a refused token's sign-in.failed was not recorded in 1000 ms",
+            "[personal-tokens] a refused token's sign-in.failed was not recorded: SQLSTATE 08006",
+        ])
+        for (const value of Object.values(REFUSED)) for (const line of logged) expect(line).not.toContain(value)
+    })
+
+    it('tries a token again after a write that failed', async () => {
+        let fail = true
+        const db = stand(() => (fail ? Promise.reject(new Error('down')) : Promise.resolve(true)))
+        await recordRefusedToken(db, REFUSED, { log: () => undefined })
+        fail = false
+        await recordRefusedToken(db, REFUSED, { log: () => undefined })
+        expect(asked).toBe(2)
+    })
+
+    it('waits for the whole of a refusal at most a second', async () => {
+        const started = Date.now()
+        await withinRefusalBudget(new Promise(() => undefined))
+        await withinRefusalBudget(Promise.reject(new Error('swallowed')))
+        expect(Date.now() - started).toBeLessThan(2_500)
+    })
+})
+
+describe('a token that matches no row', () => {
+    it('is a line in the log at most once a minute, saying how many', () => {
+        const logged: string[] = []
+        let clock = 1_000_000
+        const note = () => noteUnmatchedToken({ now: () => clock, log: (line) => logged.push(line) })
+        note()
+        note()
+        note()
+        clock += 60_000
+        note()
+        expect(logged).toEqual([
+            '[personal-tokens] refused 1 personal API token(s) that match no token of any tenant',
+            '[personal-tokens] refused 3 personal API token(s) that match no token of any tenant',
+        ])
+    })
+})
