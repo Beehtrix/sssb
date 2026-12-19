@@ -358,10 +358,10 @@ interface PersonalTokensTable {
     token_hash: string
     created_at: ColumnType<Date | string, Date | string | undefined, never>
     expires_at: ColumnType<Date | string | null, Date | string | null | undefined, never>
-    last_used_at: ColumnType<Date | string | null, never, Date | string | null>
-    revoked_at: ColumnType<Date | string | null, never, Date | string | null>
+    last_used_at: ColumnType<Date | string | null, Date | string | null | undefined, Date | string | null>
+    revoked_at: ColumnType<Date | string | null, Date | string | null | undefined, Date | string | null>
     /** `owner`, `standing` or `member-removed`, set with `revoked_at` (CHECK). */
-    revoked_reason: ColumnType<string | null, never, string | null>
+    revoked_reason: ColumnType<string | null, string | null | undefined, string | null>
 }
 
 interface ServiceKeysTable {

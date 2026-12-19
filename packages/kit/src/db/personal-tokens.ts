@@ -273,7 +273,7 @@ export async function revokePersonalToken(
 
 /**
  * Revokes every live token of `userId` in the team `orgId` (a person who left it, or lost their standing there), each
- * with its audit row, in one transaction, and returns how many.
+ * with its audit row, in one transaction, and returns how many. An expired token is left as it is: it acts as nobody.
  */
 export async function revokePersonalTokensInTeam(
     db: DbPort,
@@ -294,6 +294,7 @@ export async function revokePersonalTokensInTeam(
             .where('org_id', '=', orgId)
             .where('user_id', '=', userId)
             .where('revoked_at', 'is', null)
+            .where((eb) => eb.or([eb('expires_at', 'is', null), eb('expires_at', '>', sql<Date>`now()`)]))
             .returning(['id', 'org_id'])
             .execute()
         for (const row of revoked) await recordRevocation(db, trx, row, input.reason, input.by, userId)
