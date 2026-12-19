@@ -10,8 +10,9 @@ export type { DemoFillProps, DemoSecret, DemoSecretKind } from './context'
  * one button beside the field that types what the simulated person would type there (their authenticator's current
  * code, a backup code they wrote down, the code their app shows while they set it up), labelled as the demo's. It
  * renders NOTHING anywhere else: in a real build nothing provides it, and this module holds no control, no copy and no
- * source, only the slot. The control and its sources are loaded with `import()` behind `isSimulated`, beside the
- * Simulator (SSSB's `SimulatorHost` on a server, `DemoShell` in the static demo), so a real build ships none of them.
+ * source, only the slot. The control and its sources are loaded only beside the Simulator: by SSSB's `SimulatorHost`,
+ * which an app's layout loads with `import()` behind `isSimulated`, and by the static demo's `DemoShell`. A real build
+ * ships none of them.
  *
  * SSSB's own secret fields render it (the sign-in's code step, the confirm-identity step, the security screen's set-up).
  * An app's own secret field renders it beside its input the same way:

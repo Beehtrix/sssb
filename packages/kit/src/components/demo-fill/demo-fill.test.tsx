@@ -90,10 +90,13 @@ describe('the control', () => {
         expect(fillButton(en, 'authenticator-code')!.textContent).toBe(copy.demoFillAuthenticatorCode)
         const es = await render(<DemoFill secret={{ kind: 'backup-code' }} onFill={vi.fn()} />, sources, 'es')
         expect(fillButton(es, 'backup-code')!.textContent).toBe(esFramework.shell.demoFillBackupCode)
-        for (const key of Object.keys(copy).filter((name) => name.startsWith('demoFill'))) {
-            const text = `${copy[key as keyof typeof copy]} ${esFramework.shell[key as keyof typeof copy]}`
-            if (key !== 'demoFillNoCodeYet') expect(text).toMatch(/^Demo|La demo/)
-            expect(text).not.toMatch(/simulator|simulador|panel/i)
+        const keys = Object.keys(copy).filter((name) => name.startsWith('demoFill')) as (keyof typeof copy)[]
+        for (const catalog of [copy, esFramework.shell]) {
+            for (const key of keys) {
+                // Every button's label starts with the demo's name; no line of it names the panel.
+                if (!['demoFillNothing', 'demoFillNoCodeYet'].includes(key)) expect(catalog[key]).toMatch(/^Demo: /)
+                expect(catalog[key]).not.toMatch(/simulat|panel/i)
+            }
         }
     })
 

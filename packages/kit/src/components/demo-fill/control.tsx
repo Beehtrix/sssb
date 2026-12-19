@@ -13,8 +13,8 @@ import { DemoFillContext, type DemoFillHost, type DemoFillProps, type DemoSecret
  *
  * It is the one place outside the Simulator panel where the simulated world speaks in the product's pane: a fill
  * control on a secret field, labelled as the demo's and naming no panel (`docs/decisions/2026-12-19-demo-fill.md`). It
- * learns nothing the world does not already hand over: the People tab shows the same code, and becoming a person there
- * needs none.
+ * learns nothing the world does not already hand over: becoming a person in the People tab signs them in with no code
+ * at all, and the tab already shows their app's current code.
  */
 
 /** Where a value comes from: what the simulated person would type for `secret`, or `null` when they have none. */

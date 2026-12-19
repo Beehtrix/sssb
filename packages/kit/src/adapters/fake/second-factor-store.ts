@@ -512,7 +512,8 @@ export function pendingAuthenticatorCode(personId: string, now: number = Date.no
  * keeps only salted hashes, as a provider does, and nothing reads this file to check a code. The demo fill reads it
  * (`writtenBackupCode`) to type one, as the person would from their notes. A code spent or replaced stays written, and
  * is never offered, since only a code whose hash the store still holds is. A snapshot restore keeps it as the store is
- * kept (./simulator-admin.ts), a reset wipes it, and an erasure that forgets the person's factor drops their page.
+ * kept (./simulator-admin.ts), a reset wipes it, and removing the authenticator or an erasure that forgets the person's
+ * factor drops their page.
  */
 function notebookFile(): string {
     return path.join(dataDir('auth'), 'backup-code-notebook.json')
