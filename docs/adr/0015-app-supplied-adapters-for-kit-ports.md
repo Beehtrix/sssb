@@ -762,3 +762,11 @@ Built when an adopter needs them:
 - `db-libsql-family.md`
 
 All seven are under `.claude/future-tasks/`.
+
+## Addendum (2026-12-19): the optional-port declaration moved to `config/ports.ts`
+
+An app's optional-port declaration now lives in `apps/<app>/config/ports.ts`, which `config/params.ts` holds as
+`ports` and the identity seam exports as `ports`, so the simulated world reads it without loading `params.ts` and
+leaves out a port declared `none` as the deployment does
+(`docs/decisions/2026-12-19-simulated-world-reads-declared-ports.md`). `sssb doctor`'s reader for the storage
+declaration reads that file, and `config/params.ts` where an app has none. The rest of this decision stands.

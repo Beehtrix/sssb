@@ -78,8 +78,13 @@ Read this before adding a vendor SDK, reading configuration or the environment, 
   the object. A route that skips it serves any stored key to anyone who has its path, on a hosted demo too. Store the
   key, never a link, and mint a link when someone asks: a stored link fails after its lifetime in dev now, as it does in
   production.
-- Declare which of SSSB's optional ports the app uses in `config/params.ts`'s `ports` (`llm`, `email`, `inboundEmail`,
-  `jobs`, `storage`). A port the app does not use is `none`, never configured with placeholder values.
+- Declare which of SSSB's optional ports the app uses (`llm`, `email`, `inboundEmail`, `jobs`, `storage`) in
+  `config/ports.ts`, which `config/params.ts` holds as `ports` and the identity seam exports as `ports`: the deployment
+  reads the first, the simulated world (`pnpm dev`, the e2e builds, the static demo) the second, and the conformance
+  suite's `simulated-ports` check holds them equal. A port the app does not use is `none`, never configured with
+  placeholder values, and is absent in the simulated world too: with storage `none` no copy of a person's data is
+  offered (the static demo included) and no erasure is logged, and in `pnpm dev` and the e2e builds mail, a model call
+  or a job through a `none` port throws, as it will deployed.
 - `pnpm dev` stays hermetic: no docker, no credentials, no network. Never add `next/font/google`, telemetry, or
   anything that phones home.
 - Anything that needs real credentials, accounts or money is a row in the workspace's cutover checklist, never a

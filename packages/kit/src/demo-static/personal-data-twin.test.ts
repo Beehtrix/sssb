@@ -6,6 +6,7 @@ import type { PersonalDataPolicy } from '../core/personal-data'
 import {
     approveErasure,
     buildDemoArchive,
+    buildSelfView,
     type DemoErasedPerson,
     type DemoPersonalDataRequest,
     downloadExport,
@@ -529,6 +530,7 @@ describe('a copy', () => {
             nowMs: NOW,
             policy,
             makeArchive: () => new Uint8Array([1, 2, 3]),
+            hasStorage: true,
         })
         expect(made.request).toMatchObject({ state: 'done', expiresAt: new Date(NOW + 7 * DAY_MS).toISOString() })
         expect(made.events.map((event) => event.type)).toEqual(['audit', 'audit', 'export-ready'])
@@ -552,5 +554,28 @@ describe('a copy', () => {
                 }),
             ),
         ).toBe('conflict')
+    })
+
+    it('is refused where the app keeps no storage, as the server answers 501, and never offered (storage `none`)', () => {
+        let made = 0
+        const makeArchive = () => {
+            made += 1
+            return new Uint8Array([1])
+        }
+        for (const [actor, by, subject] of [
+            [actorIn(member, 'depot'), 'self', member],
+            [actorIn(opOne, 'steward'), 'operator', member],
+        ] as const) {
+            expect(
+                codeOf(() =>
+                    requestExport([], { actor, subject, by, nowMs: NOW, policy, makeArchive, hasStorage: false }),
+                ),
+            ).toBe('unavailable')
+        }
+        expect(made, 'nothing is made').toBe(0)
+        const offers = (hasStorage: boolean) =>
+            buildSelfView({ actor: actorIn(member, 'depot'), policy, requests: [], nowMs: NOW, hasStorage }).offers
+        expect(offers(false).export).toBe(false)
+        expect(offers(true).export).toBe(policy.selfExport)
     })
 })

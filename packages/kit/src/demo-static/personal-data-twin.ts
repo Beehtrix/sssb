@@ -79,8 +79,9 @@ export interface DemoPersonalDataRequest {
 
 /** Why a move was refused: `forbidden` (the ability model), `not-found`, or `conflict` (the request is not in a state it applies to). */
 export class PersonalDataRefused extends Error {
-    readonly code: 'forbidden' | 'not-found' | 'conflict'
-    constructor(code: 'forbidden' | 'not-found' | 'conflict', message: string) {
+    /** `unavailable`: the app declared no storage, so no copy can be made (the server's 501 `export-unavailable`). */
+    readonly code: 'forbidden' | 'not-found' | 'conflict' | 'unavailable'
+    constructor(code: 'forbidden' | 'not-found' | 'conflict' | 'unavailable', message: string) {
         super(message)
         this.name = 'PersonalDataRefused'
         this.code = code
@@ -418,6 +419,8 @@ export function requestExport(
         nowMs: number
         policy: PersonalDataPolicy
         makeArchive: () => Uint8Array
+        /** Whether the app keeps storage (`@sssb/kit/core/app-ports`): a copy is made nowhere else. */
+        hasStorage: boolean
     },
 ): PersonalDataMove {
     const { actor, subject, by, nowMs, policy } = input
@@ -427,6 +430,10 @@ export function requestExport(
     if (!self && !isOperator(actor)) throw new PersonalDataRefused('forbidden', 'only an operator may')
     if (!abilityOf(actor).can('export', { type: 'User', ownerId: subject.id })) {
         throw new PersonalDataRefused('forbidden', 'may not ask for this copy')
+    }
+    // Where the server's service refuses it: once the caller may ask, before the person is looked up or anything written.
+    if (!input.hasStorage) {
+        throw new PersonalDataRefused('unavailable', 'the app stores no files (storage `none`), so no copy can be made')
     }
     if (subject.tenantSlug !== actor.person.tenantSlug) throw new PersonalDataRefused('not-found', 'no such person')
     if (requests.some((r) => r.kind === 'erase' && r.subjectPersonId === subject.id && isOpen(r))) {
@@ -690,6 +697,8 @@ export function buildSelfView(input: {
     policy: PersonalDataPolicy
     requests: readonly DemoPersonalDataRequest[]
     nowMs: number
+    /** Whether the app keeps storage (`@sssb/kit/core/app-ports`): a copy is offered only where one can be made. */
+    hasStorage: boolean
 }): PersonalDataSelfView {
     const { actor, policy, requests, nowMs } = input
     const mine = requests.filter((r) => r.subjectPersonId === actor.person.id)
@@ -717,7 +726,7 @@ export function buildSelfView(input: {
     }
     return {
         email: actor.person.email,
-        offers: { export: policy.selfExport, erase: policy.selfErase, holdDays: policy.holdDays },
+        offers: { export: policy.selfExport && input.hasStorage, erase: policy.selfErase, holdDays: policy.holdDays },
         erase,
         export: copy,
     }

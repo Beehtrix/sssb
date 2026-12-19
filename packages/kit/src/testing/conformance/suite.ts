@@ -20,6 +20,7 @@ import { checkOptOut, registerChecks } from './register'
 import { seamMap } from './seam-map'
 import { themeContrast } from './theme-contrast'
 import { themeProvider } from './theme-provider'
+import { simulatedPorts } from './simulated-ports'
 import { themeTokens } from './theme-tokens'
 import type { CheckContext, CheckImpl } from './types'
 import { registerTestTmpDirCleanup } from '../tmp-dir'
@@ -47,6 +48,7 @@ const IMPLEMENTATIONS: Readonly<Record<string, CheckImpl>> = {
     'real-auth-provider': realAuthProvider,
     'second-factor-page': secondFactorPage,
     'theme-tokens': themeTokens,
+    'simulated-ports': simulatedPorts,
     'theme-contrast': themeContrast,
     'theme-provider': themeProvider,
     'i18n-partition': i18nPartition,

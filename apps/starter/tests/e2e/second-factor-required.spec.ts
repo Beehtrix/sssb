@@ -78,14 +78,22 @@ test('a person with no second factor sets one up, gives a code and gets in', asy
     await page.waitForURL('**/en/dashboard')
     await expect(page.getByTestId('signed-in-as')).toBeVisible()
 
-    // Later: the second factor is no longer recent, so asking for a copy of their data asks for one first (a backup
-    // code, since the app's next code was just used), then asks for the copy.
+    // Later: the second factor is no longer recent, so asking to be erased asks for one first (a backup code, since the
+    // app's next code was just used), then asks for the erasure, which the person then cancels during its hold. (Asking
+    // for a copy of their data is stepped up the same way, but an app that keeps no storage offers no copy.)
     await ageSecondFactor(page, 30)
     await page.goto('/en/profile')
-    await page.getByTestId('your-data-export-request').click()
+    await page.getByTestId('your-data-erase-open').click()
+    await expect(async () => {
+        await page.getByTestId('your-data-erase-confirm-input').fill(seedPeople.teamAdmin.email)
+        await expect(page.getByTestId('your-data-erase-submit')).toBeEnabled({ timeout: 1_000 })
+    }).toPass()
+    await page.getByTestId('your-data-erase-submit').click()
     await page.getByTestId('confirm-identity-switch').click()
     await page.getByTestId('confirm-identity-code').fill(backupCode)
     await page.getByTestId('confirm-identity-submit').click()
     await expect(page.getByTestId('confirm-identity')).toBeHidden()
-    await expect(page.getByTestId('your-data-export-status')).toBeVisible()
+    await expect(page.getByTestId('your-data-erase-status')).toHaveAttribute('data-state', 'held')
+    await page.getByTestId('your-data-erase-cancel').click()
+    await expect(page.getByTestId('your-data-erase-open')).toBeVisible()
 })

@@ -48,6 +48,7 @@ import {
     normalizeInboundBody,
     parseInboundRecipient,
 } from '../core/inbound-email'
+import { declaredPorts } from '../core/app-ports'
 import { DEFAULT_LOCALE, isLocale } from '../core/locale'
 import {
     type NotificationKind,
@@ -1486,10 +1487,19 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         },
     }
 
+    // Whether the app keeps storage, as it declares (`params.ports.storage`, through the identity seam's `ports`): the
+    // demo offers and makes a copy of a person's data only where the deployment can, as the server's simulated world does.
+    const appKeepsStorage = declaredPorts().storage !== 'none'
     const personalDataTwin: DemoPersonalData = {
         isOperator: pdActor ? isOperator(pdActor) : false,
         selfView: pdActor
-            ? buildSelfView({ actor: pdActor, policy: personalData.policy, requests: pdRequests, nowMs: worldNowMs() })
+            ? buildSelfView({
+                  actor: pdActor,
+                  policy: personalData.policy,
+                  requests: pdRequests,
+                  nowMs: worldNowMs(),
+                  hasStorage: appKeepsStorage,
+              })
             : null,
         requestExport: async () => {
             const actor = requireActor()
@@ -1501,6 +1511,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                     nowMs: worldNowMs(),
                     policy: personalData.policy,
                     makeArchive: () => makeCopy(actor.person),
+                    hasStorage: appKeepsStorage,
                 }),
             )
         },
@@ -1589,6 +1600,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                     nowMs: worldNowMs(),
                     policy: personalData.policy,
                     makeArchive: () => makeCopy(subject),
+                    hasStorage: appKeepsStorage,
                 }),
             )
         },

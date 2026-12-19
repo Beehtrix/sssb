@@ -1,9 +1,11 @@
 import { expect, test, type Page } from '@playwright/test'
+import { ports } from '../../config/ports'
 import { seedPeople } from '../people'
 
 /**
- * The page every app that keeps personal data owes: a person asks for a copy of their data and downloads it, and
- * asks to be erased and changes their mind. The other tenant's admin is the person, and nobody is erased: the
+ * The page every app that keeps personal data owes: a person asks for a copy of their data and downloads it (where the
+ * app keeps storage: with `ports.storage` `none`, `config/ports.ts`, no copy is offered, as the deployment makes none),
+ * and asks to be erased and changes their mind. The other tenant's admin is the person, and nobody is erased: the
  * erasure is cancelled during its hold, so the world is left as it was found and no other spec's data is touched.
  *
  * Scheduled work only runs when something ticks it; here the Simulator's run-due does.
@@ -15,7 +17,22 @@ async function signInAs(page: Page, personId: string) {
     await page.waitForURL('**/dashboard')
 }
 
+test('a person is offered no copy of their data where the app keeps no storage', async ({ page }) => {
+    test.skip(ports.storage !== 'none', 'the app keeps storage: the next test downloads the copy')
+    await signInAs(page, seedPeople.otherTenantAdmin.id)
+    await page.goto('/en/profile')
+    await expect(page.getByTestId('your-data')).toBeVisible()
+    // Loaded: the erasure is offered (or one an earlier run left is open), and the copy is not.
+    await expect(page.getByTestId('your-data-erase-open').or(page.getByTestId('your-data-erase-cancel'))).toBeVisible()
+    await expect(page.getByTestId('your-data-export-request')).toHaveCount(0)
+    // Asking anyway is answered as the deployment answers it: the feature is unavailable, never the person's fault.
+    const asked = await page.request.post('/api/personal-data/export', { data: {} })
+    expect(asked.status()).toBe(501)
+    expect(await asked.json()).toEqual({ error: 'export-unavailable' })
+})
+
 test('a person asks for a copy of their data and downloads it', async ({ page }) => {
+    test.skip(ports.storage === 'none', 'the app keeps no storage, so no copy is made: the test before says so')
     await signInAs(page, seedPeople.otherTenantAdmin.id)
     await page.goto('/en/profile')
     await expect(page.getByTestId('your-data')).toBeVisible()

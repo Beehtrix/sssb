@@ -34,6 +34,9 @@ function instance() {
         const ready = pgliteReady(client, directory)
             // A fresh world must always open: a hosted demo's size bound (./world-budget.ts) never refuses these.
             .then(() => exemptFromDemoWorldBound(() => migrateToLatest(db)))
+            // The fakes whatever the app declares (./declared.ts): a seed is the simulated world's own fixture, which a
+            // deployment never runs, and a world that failed to boot over it would serve nothing at all. What it
+            // stores under storage `none` is out of the app's reach, since the registry hands out the absent port.
             .then(() => exemptFromDemoWorldBound(() => seedDb(db, { storage: fakeStorage, email: fakeEmail })))
         globalStore.__appFakeDb = { db, ready, client, dialect }
     }
