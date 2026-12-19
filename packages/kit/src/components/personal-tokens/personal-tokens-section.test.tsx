@@ -122,7 +122,7 @@ describe('PersonalTokensSection', () => {
     it('says the specific reason when a mint is refused with a known code', async () => {
         const screen = await mount([], { onMint: vi.fn(() => Promise.reject(new Error('too-many'))) })
         await screen.fillAndCreate('x')
-        expect(screen.get('personal-tokens-error')!.textContent).toContain('too many active tokens')
+        expect(screen.get('personal-tokens-error')!.textContent).toContain('too many tokens')
         expect(screen.get('personal-tokens-secret')).toBeNull()
     })
 
