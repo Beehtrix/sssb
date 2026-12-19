@@ -166,3 +166,9 @@ Read this before accepting a personal API token, a service key, a machine upload
   its fragment, never in a path segment: SSSB's error tracking drops every query string and fragment from what it sends
   to Sentry, on spans, breadcrumbs and errors alike, and keeps the path. So a route that takes a code from its address
   reads it from `searchParams`, never from a `[code]` segment.
+- Under `pnpm dev` the fakes differ from a deployment in four places that touch a caller. The auth port's `getMember`
+  never gives `memberSince`, so a token issued before its person's current membership is never refused there. A device
+  login's per-network rates do not apply, since the server cannot know the visitor's address off `SssbApp`'s
+  distribution: requests share one ceiling of 1,000 waiting per tenant. A message composed in the Simulator passes sender
+  authentication unless the compose says it does not, and replay claims are held in memory, not in the database. There
+  is no banned account to simulate.
