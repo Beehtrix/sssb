@@ -1,6 +1,7 @@
 import { makeTestTmpDir } from '../testing/tmp-dir'
-import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 import {
@@ -6881,5 +6882,72 @@ describe("a framework calls gate is the kit's function, by the file its import l
             'const later = () => auth.updateProfile({})\n    void later',
         )
         expect(verdictAt('profile/route.ts', { 'route.ts': never })).toMatch(GATE_FAILS)
+    })
+
+    /**
+     * The same gates against the REAL kit, installed as an adopter's app installs it rather than as this workspace's
+     * package (safeinsights/sssb#1029): what `@sssb/kit` ships (its `files`: `package.json` and `src`, less tests and
+     * stories) copied into a scratch `node_modules/@sssb/kit`, or into a pnpm store behind a symbolic link. The kit's own
+     * handlers, its relative imports and its `exports` map are the real ones, so a pin that held only for the workspace's
+     * kit (or only for the scratch kit above) fails here.
+     */
+    describe('against the real kit, installed', () => {
+        const KIT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
+        const SHIPPED = ['src', '!src/**/*.test.*', '!src/**/*.stories.*', 'dist']
+
+        it("copies what the kit ships, as its package.json's files list says", () => {
+            // The copy below filters by that list; a change to it should change the copy too.
+            const manifest = JSON.parse(readFileSync(path.join(KIT_DIR, 'package.json'), 'utf8')) as { files: string[] }
+            expect(manifest.files).toEqual(SHIPPED)
+        })
+
+        /** A scratch directory whose `node_modules/@sssb/kit` is the real kit's shipped files, in `shape`. */
+        function installedKit(shape: 'copy' | 'pnpm-store'): string {
+            const base = makeTestTmpDir(`installed-kit-${shape}-`)
+            const kit =
+                shape === 'copy'
+                    ? path.join(base, 'node_modules/@sssb/kit')
+                    : path.join(base, 'node_modules/.pnpm/@sssb+kit@0.0.0/node_modules/@sssb/kit')
+            cpSync(path.join(KIT_DIR, 'package.json'), path.join(kit, 'package.json'))
+            // `dist` is built only when the kit is packed, and no pinned file is in it.
+            cpSync(path.join(KIT_DIR, 'src'), path.join(kit, 'src'), {
+                recursive: true,
+                filter: (file) => !/\.(?:test|stories)\./.test(path.basename(file)),
+            })
+            if (shape === 'pnpm-store') {
+                const link = path.join(base, 'node_modules/@sssb/kit')
+                mkdirSync(path.dirname(link), { recursive: true })
+                symlinkSync(path.relative(path.dirname(link), kit), link)
+            }
+            return base
+        }
+
+        describe.each(['copy', 'pnpm-store'] as const)('%s', (shape) => {
+            const base = installedKit(shape)
+            let caseIn = 0
+            /** The framework's verdict on the POST of `files`' `route.ts`, written in an app beside the installed kit. */
+            function verdictIn(rel: string, files: Record<string, string>): string | undefined {
+                const dir = path.join(base, `app-${++caseIn}`)
+                for (const [file, src] of Object.entries(files)) {
+                    mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
+                    writeFileSync(path.join(dir, file), src)
+                }
+                const route = scanRoutes([{ label: 'case', dir, exemptDir: dir }]).find((r) => r.rel === 'route.ts')
+                const handler = route?.handlers.find((h) => h.verb === 'POST')
+                if (!route || !handler) throw new Error('no POST in the case')
+                return judge({ ...route, rel }, handler, FRAMEWORK_POLICY)
+            }
+
+            it.each(pinned.map(({ rel, callee }) => [rel, callee] as const))(
+                "%s passes for the kit's own callee, and fails a function of the app's own under its name",
+                (rel, callee) => {
+                    const files = reaching[rel]
+                    if (!files) throw new Error(`no case reaches the gate of ${rel}: add one`)
+                    expect(verdictIn(rel, files)).toBeUndefined()
+                    expect(verdictIn(rel, lookAlike(callee as KitCallee))).toMatch(GATE_FAILS)
+                    expect(verdictIn(rel, lookAlike(callee as KitCallee, true))).toMatch(GATE_FAILS)
+                },
+            )
+        })
     })
 })
