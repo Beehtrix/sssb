@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { RlsProofSuite } from './rls-proofs'
-import { FAILED_SIGN_IN_WINDOW_MS, recordFailedSignIn, recordSessionSignIn } from './sign-ins'
+import { FAILED_SIGN_IN_TEAM_CAP, FAILED_SIGN_IN_WINDOW_MS, recordFailedSignIn, recordSessionSignIn } from './sign-ins'
 import { runWithTenant } from './with-tenant'
 
 /**
@@ -11,7 +11,8 @@ import { runWithTenant } from './with-tenant'
  *   and none is written past its deadline, or while an erasure of the person runs or settles;
  * - a token's `sign-in.failed` is written once in its window: a second refusal inside it writes nothing, another token's
  *   writes its own, and one whose last row is older than the window writes again; and none is written past its
- *   deadline, or while an erasure of its owner runs or settles;
+ *   deadline, or while an erasure of its owner runs or settles; and none once the team holds `FAILED_SIGN_IN_TEAM_CAP`
+ *   such rows in the window (`capped`), until they are older than it, while another team's is written;
  * - `app_user` still may not UPDATE or DELETE a row of the trail, these rows included: the insert's `ON CONFLICT DO
  *   NOTHING` asks no more than the INSERT it holds.
  *
@@ -165,8 +166,35 @@ export const signInsProofs: RlsProofSuite = async (context) => {
             expect(/permission denied/i.test(refusal)).toBe(true)
         }
         expect((await rows()).length).toBe(7)
+
+        // ---- sign-in.failed: at most the cap's rows per team in the window ----
+        const filler = `${person}-filler`
+        await db
+            .insertInto('audit_events')
+            .values(
+                Array.from({ length: FAILED_SIGN_IN_TEAM_CAP }, () => ({
+                    tenant_id: alphaTenantId,
+                    org_id: otherOrg!.id,
+                    actor_user_id: filler,
+                    action: 'sign-in.failed',
+                    subject_type: 'PersonalToken',
+                    credential_kind: 'api-token',
+                    credential_id: randomUUID(),
+                })),
+            )
+            .execute()
+        const inFullTeam = { ...refused, orgId: otherOrg!.id, credentialId: randomUUID() }
+        expect(await recordFailedSignIn(dbPort, inFullTeam, deadline())).toBe('capped')
+        expect(await recordFailedSignIn(dbPort, { ...refused, credentialId: randomUUID() }, deadline())).toBe('written')
+        await db
+            .updateTable('audit_events')
+            .set({ at: new Date(Date.now() - FAILED_SIGN_IN_WINDOW_MS - 60_000).toISOString() })
+            .where('actor_user_id', '=', filler)
+            .execute()
+        expect(await recordFailedSignIn(dbPort, inFullTeam, deadline())).toBe('written')
     } finally {
         await db.deleteFrom('audit_events').where('actor_user_id', '=', person).execute()
+        await db.deleteFrom('audit_events').where('actor_user_id', '=', `${person}-filler`).execute()
     }
 }
 
