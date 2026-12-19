@@ -104,6 +104,15 @@ ruleTester.run('sssb/await-audit-list-check', rule, {
         },
         { code: `${IMPORT}async function f(u) { const p = canReadAuditList(u) }`, errors: unawaited() },
         { code: `${IMPORT}async function f(u) { let p = canReadAuditList(u); return await p }`, errors: unawaited() },
+        // a const read in its own initializer (a TDZ error when it runs) is judged, not followed for ever
+        {
+            code: `${IMPORT}async function f(a, u) { const p = a ? canReadAuditList(u) : p; return p ? 1 : 2 }`,
+            errors: unawaited(),
+        },
+        {
+            code: `${IMPORT}async function f(a, u) { const p = a ? canReadAuditList(u) : p; return await p }`,
+            errors: unawaited(),
+        },
         // a `use` that is not React's
         {
             code: `${IMPORT}const use = (x) => x\nexport const g = (u) => !use(canReadAuditList(u))`,

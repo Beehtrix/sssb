@@ -307,7 +307,7 @@ function isReactUse(sourceCode, callee, call) {
  * a conditional, a logical operator's right side or a sequence's last expression, or an optional call, is judged where
  * it ends up; one stored in a `const`, at each read of the `const` (every one consumed, and at least one).
  */
-function isConsumedAsPromise(node, sourceCode) {
+function isConsumedAsPromise(node, sourceCode, followed = new Set()) {
     let child = node
     for (;;) {
         const parent = child.parent
@@ -333,11 +333,17 @@ function isConsumedAsPromise(node, sourceCode) {
         case 'VariableDeclarator': {
             if (parent.init !== child || parent.id.type !== 'Identifier' || parent.parent?.kind !== 'const')
                 return false
+            // A `const` read in its own initializer leads back here: that read is no consumption, and is not followed.
+            if (followed.has(parent)) return false
+            followed.add(parent)
             const reads = sourceCode
                 .getDeclaredVariables(parent)
                 .flatMap((variable) => variable.references)
                 .filter((reference) => reference.isRead())
-            return reads.length > 0 && reads.every((reference) => isConsumedAsPromise(reference.identifier, sourceCode))
+            return (
+                reads.length > 0 &&
+                reads.every((reference) => isConsumedAsPromise(reference.identifier, sourceCode, followed))
+            )
         }
         case 'MemberExpression':
             return (
@@ -346,7 +352,7 @@ function isConsumedAsPromise(node, sourceCode) {
                 PROMISE_CHAIN.has(parent.property.name) &&
                 parent.parent?.type === 'CallExpression' &&
                 parent.parent.callee === parent &&
-                isConsumedAsPromise(parent.parent, sourceCode)
+                isConsumedAsPromise(parent.parent, sourceCode, followed)
             )
         case 'ArrayExpression': {
             const call = parent.parent
@@ -358,7 +364,7 @@ function isConsumedAsPromise(node, sourceCode) {
                 call.callee.object.type === 'Identifier' &&
                 call.callee.object.name === 'Promise' &&
                 PROMISE_COMBINATORS.has(call.callee.property.name) &&
-                isConsumedAsPromise(call, sourceCode)
+                isConsumedAsPromise(call, sourceCode, followed)
             )
         }
         default:
