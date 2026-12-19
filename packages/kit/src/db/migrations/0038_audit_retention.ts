@@ -17,8 +17,10 @@ import { type Kysely, sql } from 'kysely'
  *   still open, or finished with a run still due (an export's copy waiting to expire, an ended one's cleanup): the
  *   personal-data service reads a request's own events as its state (`../personal-data-lookups.ts`: whether its hold
  *   was announced, its start recorded, what a replay found), so deleting them under a long hold would restart the hold
- *   at every run. They go at their age once the request has nothing left to run;
- * - refuses with no tenant set, a null cut-off, and a limit outside 1 to 10,000, so one call is one bounded statement;
+ *   at every run. They go at their age once the request has nothing left to run (`done`, `cancelled` or `expired`, with
+ *   no run due);
+ * - refuses with no tenant set, a null cut-off, and a limit outside 1 to 10,000, so one call is one bounded statement,
+ *   and refuses a caller whose session has switched role (`role` is not `none`), as every request transaction has;
  * - skips a row another transaction holds (`FOR UPDATE SKIP LOCKED`: an erasure rewriting it, or a second tick purging
  *   the same tenant), which a later call takes, so two overlapping ticks never wait on each other nor count a row twice;
  * - names the tenant in its own WHERE as well as through the policy, since a definer that is a superuser or bypasses
@@ -27,9 +29,10 @@ import { type Kysely, sql } from 'kysely'
  * WHO MAY CALL IT: its owner, the role that ran this migration, which is the role the server connects as (the raw
  * handle the inbound webhooks' replay store writes through: `webhook_replay_claims`, 0035; under `SssbApp` the migrator
  * and the server use one secret). EXECUTE is revoked from PUBLIC and
- * granted to nobody, so `app_user`, and every request transaction, can never call it: a route cannot purge the trail
+ * `app_user` and granted to nobody, and the function refuses a session that has switched role besides, so `app_user`, and every request transaction, can never call it: a route cannot purge the trail
  * by any path, early or late. The coverage check (../rls-coverage.ts) sees no door, since `app_user` cannot execute it,
- * and fails the day anything grants it one (it is not among SSSB's own exposed definers). It is `SECURITY DEFINER` so
+ * and fails, on any database it runs against, the day anything grants it one (it is not among SSSB's own exposed
+ * definers). It is `SECURITY DEFINER` so
  * that what it does, and as whom, is fixed here whoever is later granted EXECUTE; its `search_path` is pinned. Its
  * cut-off is the caller's, not a floor of its own: the only caller is the owner, who could delete the rows directly,
  * so the floor (`AUDIT_RETENTION_MIN_DAYS`) is checked where the setting is read (../../adapters/audit-retention.ts).
@@ -62,6 +65,13 @@ export async function up(db: Kysely<unknown>): Promise<void> {
                 RAISE EXCEPTION 'sssb_purge_audit_events: no tenant is set (app.current_tenant)'
                     USING ERRCODE = 'insufficient_privilege';
             END IF;
+            -- Never from a request transaction, whatever a grant says: there the session has switched to app_user
+            -- (withTenant's role), which a definer's call leaves as it was. Only a caller that switched to no role,
+            -- the owner's own connection, gets past this.
+            IF pg_catalog.current_setting('role', true) IS DISTINCT FROM 'none' THEN
+                RAISE EXCEPTION 'sssb_purge_audit_events: only the database owner''s own connection may call it, never one that has switched role'
+                    USING ERRCODE = 'insufficient_privilege';
+            END IF;
             IF p_cutoff IS NULL OR p_limit IS NULL OR p_limit < 1 OR p_limit > 10000 THEN
                 RAISE EXCEPTION 'sssb_purge_audit_events: the cut-off must be set and the limit between 1 and 10000'
                     USING ERRCODE = 'invalid_parameter_value';
@@ -73,12 +83,12 @@ export async function up(db: Kysely<unknown>): Promise<void> {
                   -- A personal-data request reads its own events as state (its hold announced, its start recorded, a
                   -- replay's findings): they stay while the request is open or still has a run due.
                   -- Uncorrelated, so it is read once per call and hashed, on every Postgres version; COALESCE keeps a
-                  -- row with no subject id deletable.
+                  -- row with no subject id deletable. The finished states are named, not the open ones, so a state
+                  -- added later keeps its rows until this learns it.
                   AND NOT (e.subject_type = 'PersonalDataRequest' AND COALESCE(e.subject_id IN (
                       SELECT r.id::text FROM public.personal_data_requests r
                       WHERE r.tenant_id = v_tenant
-                        AND (r.state IN ('requested', 'held', 'paused', 'running', 'settling', 'blocked')
-                             OR r.next_run_at IS NOT NULL)), false))
+                        AND (r.state NOT IN ('done', 'cancelled', 'expired') OR r.next_run_at IS NOT NULL)), false))
                 ORDER BY e.at, e.id
                 LIMIT p_limit
                 FOR UPDATE SKIP LOCKED
@@ -99,7 +109,10 @@ export async function up(db: Kysely<unknown>): Promise<void> {
         $fn$
     `.execute(db)
 
-    await sql`REVOKE ALL ON FUNCTION public.sssb_purge_audit_events(timestamptz, integer) FROM PUBLIC`.execute(db)
+    // From app_user too: a default privilege set outside SSSB's migrations could have granted it one on creation.
+    await sql`REVOKE ALL ON FUNCTION public.sssb_purge_audit_events(timestamptz, integer) FROM PUBLIC, app_user`.execute(
+        db,
+    )
 }
 
 export async function down(db: Kysely<unknown>): Promise<void> {

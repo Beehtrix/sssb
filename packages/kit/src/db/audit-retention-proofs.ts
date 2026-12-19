@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { sql } from 'kysely'
 import { AUDIT_RETENTION_ACTOR, runAuditRetention } from '../server-lib/audit-retention'
 import { family } from './family'
+import { OPEN_PERSONAL_DATA_REQUEST_STATES } from './personal-data'
 import type { RlsProofContext, RlsProofSuite } from './rls-proofs'
 import { runWithTenant } from './with-tenant'
 
@@ -37,7 +38,8 @@ export const auditRetentionProofs: RlsProofSuite = async (context) => {
     `.execute(db)
     const fn = catalog.rows[0]
     expect(fn?.definer).toBe(true)
-    expect((fn?.config ?? []).some((setting) => setting.startsWith('search_path=pg_catalog'))).toBe(true)
+    // Exactly the pin, and no other setting: a `public` in it would let an object there shadow a name in a later body.
+    expect(JSON.stringify(fn?.config)).toBe(JSON.stringify(['search_path=pg_catalog, pg_temp']))
     expect(fn?.public_exec).toBe(false)
     expect(fn?.app_exec).toBe(false)
 
@@ -47,6 +49,28 @@ export const auditRetentionProofs: RlsProofSuite = async (context) => {
         return 'ran'
     }).catch((error: unknown) => (error instanceof Error ? error.message : String(error)))
     expect(/permission denied for function sssb_purge_audit_events/i.test(refused)).toBe(true)
+
+    // ---- and could not, were it granted one: the function refuses a session that has switched role ----
+    // Granted inside a transaction that always rolls back, so nothing of it stays.
+    const guarded = await db
+        .transaction()
+        .execute(async (trx) => {
+            await sql`GRANT EXECUTE ON FUNCTION public.sssb_purge_audit_events(timestamptz, integer) TO app_user`.execute(
+                trx,
+            )
+            await sql`SELECT set_config('role', 'app_user', true), set_config('app.current_tenant', ${alphaTenantId}, true)`.execute(
+                trx,
+            )
+            await sql`SELECT public.sssb_purge_audit_events(now(), 10)`.execute(trx)
+            // Rolled back either way, so a guard that let the call through leaves no grant behind.
+            throw new Error('the call ran')
+        })
+        .catch((error: unknown) => (error instanceof Error ? error.message : String(error)))
+    expect(/never one that has switched role/.test(guarded)).toBe(true)
+    const after = await sql<{ app_exec: boolean }>`
+        SELECT has_function_privilege('app_user', ${SIGNATURE}::regprocedure, 'EXECUTE') AS app_exec
+    `.execute(db)
+    expect(after.rows[0]?.app_exec).toBe(false)
 
     // Whatever fails, the rows and requests it wrote go, so a later run on the same database starts clean.
     const requestIds: string[] = []
@@ -123,29 +147,39 @@ async function purgeProofs(context: RlsProofContext, requestIds: string[]): Prom
     // The service reads them as its state (a hold announced, a start recorded): an open erasure, and an export whose
     // copy waits to expire, keep theirs; a finished erasure with nothing due loses its own. An old `audit.purged` row
     // goes too, counted apart from the others, so the purge records nothing for a batch that held only its own rows.
+    // One request in each open state (each its own person: the open index admits one per person and kind), an export
+    // finished but with its expiry due, and an erasure in each finished state.
     const subject = `proof-retention-${randomUUID()}`
+    const requests = [
+        ...OPEN_PERSONAL_DATA_REQUEST_STATES.map((state) => ({ state, kind: 'erase', due: null, kept: true })),
+        { state: 'done', kind: 'export', due: day(400), kept: true },
+        ...(['done', 'cancelled', 'expired'] as const).map((state) => ({
+            state,
+            kind: 'erase',
+            due: null,
+            kept: false,
+        })),
+    ] as const
     const opened = await db
         .insertInto('personal_data_requests')
-        .values([
-            { tenant_id: alphaTenantId, kind: 'erase', state: 'held', subject_user_id: subject, requested_by: subject },
-            { tenant_id: alphaTenantId, kind: 'erase', state: 'done', subject_user_id: subject, requested_by: subject },
-            {
+        .values(
+            requests.map((request, n) => ({
                 tenant_id: alphaTenantId,
-                kind: 'export',
-                state: 'done',
-                subject_user_id: subject,
-                requested_by: subject,
-                next_run_at: day(400),
-            },
-        ])
+                kind: request.kind,
+                state: request.state,
+                subject_user_id: `${subject}-${n}`,
+                requested_by: `${subject}-${n}`,
+                next_run_at: request.due,
+            })),
+        )
         .returning('id')
         .execute()
     requestIds.push(...opened.map((row) => row.id))
-    const [held, finished, waiting] = opened.map((row) => row.id)
+    const ids = opened.map((row) => row.id)
     await db
         .insertInto('audit_events')
         .values([
-            ...[held!, finished!, waiting!].map((id) => ({
+            ...ids.map((id) => ({
                 tenant_id: alphaTenantId,
                 org_id: alphaOrgId,
                 actor_user_id: PROOF_ACTOR,
@@ -164,21 +198,29 @@ async function purgeProofs(context: RlsProofContext, requestIds: string[]): Prom
             },
         ])
         .execute()
+    const finishedCount = requests.filter((request) => !request.kept).length
     const kept = await family.purgeAuditEvents(appDb, alphaTenantId, { cutoff, limit: 100 }, async () => {})
-    expect(JSON.stringify([...kept])).toBe(JSON.stringify([[alphaOrgId, { deleted: 2, others: 1 }]]))
+    expect(JSON.stringify([...kept])).toBe(
+        JSON.stringify([[alphaOrgId, { deleted: finishedCount + 1, others: finishedCount }]]),
+    )
     const requestRows = await db
         .selectFrom('audit_events')
         .select('subject_id')
         .where('tenant_id', '=', alphaTenantId)
         .where('subject_type', '=', 'PersonalDataRequest')
-        .where('subject_id', 'in', [held!, finished!, waiting!])
+        .where('subject_id', 'in', ids)
         .execute()
     expect(
         requestRows
             .map((row) => row.subject_id)
             .sort()
             .join(','),
-    ).toBe([held!, waiting!].sort().join(','))
+    ).toBe(
+        ids
+            .filter((_, n) => requests[n]!.kept)
+            .sort()
+            .join(','),
+    )
 
     // ---- its refusals: a bound per call, and a tenant ----
     for (const [statement, pattern] of [
@@ -210,7 +252,7 @@ async function purgeProofs(context: RlsProofContext, requestIds: string[]): Prom
     // "Now" is 20 days into 2000 and the period 15 days, so the cut-off is the 6th of January: the demo tenant's four
     // old rows go, its recent one stays. Any other tenant of a live database has no row from before it.
     const port = { ...dbPort, getDb: () => appDb }
-    const run = await runAuditRetention(port, { retentionDays: 15, now: new Date(day(20)), batch: 10 })
+    const run = await runAuditRetention(port, { retentionDays: 15, now: new Date(day(20)), batch: 10, minDays: 1 })
     expect(run?.deleted).toBe(4)
     expect(run?.tenantsPurged).toBe(1)
     expect(run?.tenantsFailed).toBe(0)

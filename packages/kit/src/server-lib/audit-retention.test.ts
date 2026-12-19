@@ -94,6 +94,12 @@ async function rowsOf(slug: keyof typeof tenants) {
 }
 
 describe('the audit purge', () => {
+    it('refuses a period below the floor whoever calls it, before touching the database', async () => {
+        await seed('harbor', [4000])
+        await expect(runAuditRetention(db, { retentionDays: 29, now: NOW })).rejects.toThrow(/at least 30/)
+        expect((await rowsOf('harbor')).length).toBe(1)
+    })
+
     it('does nothing where the deployment keeps its trail forever', async () => {
         await seed('harbor', [4000])
         expect(await runAuditRetention(db, { retentionDays: null, now: NOW })).toBe(null)

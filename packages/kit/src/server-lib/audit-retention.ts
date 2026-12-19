@@ -1,4 +1,5 @@
 import { recordLine } from '../core/log-terms'
+import { AUDIT_RETENTION_MIN_DAYS } from '../adapters/audit-retention'
 import { recordAuditEventsIn } from '../db/audit'
 import {
     AUDIT_RETENTION_BATCH,
@@ -71,6 +72,11 @@ export interface AuditRetentionOptions {
     budget?: DrainBudget
     /** The most rows a batch deletes, 1 to 10,000; `AUDIT_RETENTION_BATCH` unless a test passes its own. */
     batch?: number
+    /**
+     * The shortest period accepted: `AUDIT_RETENTION_MIN_DAYS`, as where the setting is read, so a caller other than the
+     * tick cannot pass a shorter one. A test of the bound's own behaviour passes a smaller one.
+     */
+    minDays?: number
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -84,11 +90,19 @@ function refusedTheFunction(error: unknown): boolean {
 /** Runs the purge, or returns null when the deployment keeps its trail forever. */
 export async function runAuditRetention(
     db: DbPort,
-    { retentionDays, now, budget: given, batch = AUDIT_RETENTION_BATCH }: AuditRetentionOptions,
+    {
+        retentionDays,
+        now,
+        budget: given,
+        batch = AUDIT_RETENTION_BATCH,
+        minDays = AUDIT_RETENTION_MIN_DAYS,
+    }: AuditRetentionOptions,
 ): Promise<AuditRetentionResult | null> {
     if (retentionDays === null) return null
-    if (!Number.isInteger(retentionDays) || retentionDays < 1) {
-        throw new RangeError(`the audit retention period must be a whole number of days (got ${retentionDays})`)
+    if (!Number.isInteger(retentionDays) || retentionDays < Math.max(1, minDays)) {
+        throw new RangeError(
+            `the audit retention period must be a whole number of days, at least ${Math.max(1, minDays)} (got ${retentionDays})`,
+        )
     }
     const budget = resolveDrainBudget(given)
     // The start of the UTC day the period reaches back to, so a whole day's rows reach it at once: the first tick after

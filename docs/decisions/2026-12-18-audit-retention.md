@@ -15,8 +15,13 @@ never through an app role with DELETE on `audit_events`. These are the details d
   anything grants `app_user` EXECUTE (seen failing: a GRANT added to the migration turned the kit's conformance run
   red). It stays `SECURITY DEFINER`, as decided, so what it does and as whom is fixed in the migration whoever is later
   granted it; its own WHERE names the tenant as well as the policy, since a superuser or pglite definer bypasses the
-  policy (seen failing: without it, the proofs on pglite deleted the other tenant's rows). A server role that is not
-  the function's owner stops the purge at the first tenant with one warning.
+  policy (seen failing: without it, the proofs on pglite deleted the other tenant's rows). EXECUTE is revoked from
+  `app_user` as well as PUBLIC (a default privilege set outside SSSB could have granted it one), and the function
+  refuses any session that has switched role (`role` is not `none`), which every request transaction has, so even a
+  grant made later leaves `app_user` outside (seen failing: with the check removed, the proof that grants it in a
+  rolled-back transaction went red). A server role that is not the function's owner stops the purge at the first
+  tenant with one warning. The run checks the 30-day floor itself as well, so a caller other than the tick cannot pass
+  a shorter period.
 - **The cut-off is the caller's.** The function takes `(p_cutoff, p_limit)` and enforces only the limit (1 to 10,000)
   and a tenant. A floor in the function would protect nothing, since its only caller could delete the rows directly,
   and it would refuse the simulated world, whose clock runs ahead of the database's. The floor, 30 days, and a ceiling
@@ -53,7 +58,11 @@ never through an app role with DELETE on `audit_events`. These are the details d
   request's own rows as its state (`auditedRequestOrg` and `auditDetails`, `packages/kit/src/db/personal-data-lookups.ts`):
   a `held` erasure with no `-held` row restarts its hold and notifies again, so purging them under a hold longer than the
   period would restart it at every run, and the erasure would never run (found in review). So the function spares the
-  rows about a request that is open or still has a run due (`next_run_at`), and they go at their age once it has
-  nothing left to run. What must outlive them is not an audit row and is untouched: the erasure log in storage, the
+  rows about a request that is not finished (any state but `done`, `cancelled` and `expired`, so a state added later is
+  kept until the function learns it) or still has a run due (`next_run_at`), and they go at their age once it has
+  nothing left to run; the proof seeds one request in each open state the service names. A finished erasure the replay
+  after a restore revives writes a fresh `-replayed` row as it does (`server-lib/personal-data-replay.ts`), which is
+  what its run reads; one whose `-requested` row had aged out gets it recorded again, in the org the service then
+  resolves. What must outlive them is not an audit row and is untouched: the erasure log in storage, the
   `personal_data_requests` rows and `agreement_acceptances`. There is no legal hold: a deployment under one leaves the
   period undefined until it ends (a per-tenant hold is a follow-up, safeinsights/sssb#984).
