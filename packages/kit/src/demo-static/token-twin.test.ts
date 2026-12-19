@@ -3,10 +3,11 @@ import { describe, expect, it, vi } from 'vitest'
 vi.mock('server-only', () => ({}))
 vi.mock('../adapters/index', () => ({ db: {}, auth: {} }))
 
-import { PERSONAL_TOKENS_MAX_DAILY, PERSONAL_TOKENS_MAX_LIVE } from '../db/personal-tokens'
+import { PERSONAL_TOKENS_LISTED, PERSONAL_TOKENS_MAX_DAILY, PERSONAL_TOKENS_MAX_LIVE } from '../db/personal-tokens'
 import { PERSONAL_TOKEN_MAX_DAYS, personalTokenLabel } from '../server-lib/personal-tokens'
 import {
     DEMO_TOKEN_MAX_DAYS,
+    DEMO_TOKENS_LISTED,
     DEMO_TOKENS_MAX_DAILY,
     DEMO_TOKENS_MAX_LIVE,
     DemoTokenRefusedError,
@@ -51,6 +52,7 @@ describe('the demo twin of personal API tokens', () => {
         expect(DEMO_TOKENS_MAX_LIVE).toBe(PERSONAL_TOKENS_MAX_LIVE)
         expect(DEMO_TOKENS_MAX_DAILY).toBe(PERSONAL_TOKENS_MAX_DAILY)
         expect(DEMO_TOKEN_MAX_DAYS).toBe(PERSONAL_TOKEN_MAX_DAYS)
+        expect(DEMO_TOKENS_LISTED).toBe(PERSONAL_TOKENS_LISTED)
     })
 
     it("judges a label as the server's does", () => {
@@ -158,15 +160,15 @@ describe('the demo twin of personal API tokens', () => {
         expect(listed[0]).not.toHaveProperty('personId')
     })
 
-    it('keeps at most 100 ended tokens in a list, and every live one', () => {
+    it("keeps at most the server's cap of ended tokens in a list, and every live one", () => {
         let rows: readonly DemoToken[] = []
-        for (let i = 0; i < 120; i++) {
+        for (let i = 0; i < PERSONAL_TOKENS_LISTED + 20; i++) {
             rows = mint(rows, { nowMs: NOW - (200 - i) * 60_000, orgSlug: `team-${i}` }).rows
             rows = revokeDemoToken(rows, 'p1', `token-${i + 1}`, NOW)!.rows
         }
         rows = mint(rows, { label: 'live' }).rows
         const listed = listDemoTokens(rows, 'p1', NOW, () => null)
-        expect(listed).toHaveLength(101)
+        expect(listed).toHaveLength(PERSONAL_TOKENS_LISTED + 1)
         expect(listed[0]!.label).toBe('live')
     })
 

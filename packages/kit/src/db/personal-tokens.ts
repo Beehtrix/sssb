@@ -87,7 +87,7 @@ function rowOf(row: {
 }
 
 /** The most revoked or expired tokens a person's list holds, newest first: their live ones are always listed. */
-const PERSONAL_TOKENS_LISTED = 100
+export const PERSONAL_TOKENS_LISTED = 100
 
 const LISTED = [
     'id',

@@ -20,8 +20,8 @@ export const DEMO_TOKENS_MAX_DAILY = 50
 /** The server's `PERSONAL_TOKEN_MAX_DAYS`, mirrored (a test holds the two equal): the longest expiry, in days. */
 export const DEMO_TOKEN_MAX_DAYS = 366
 
-/** The server's `PERSONAL_TOKENS_LISTED`, mirrored: the most revoked or expired tokens a list holds. */
-const DEMO_TOKENS_LISTED = 100
+/** The server's `PERSONAL_TOKENS_LISTED`, mirrored (a test holds the two equal): the most revoked or expired tokens a list holds. */
+export const DEMO_TOKENS_LISTED = 100
 
 /** The server's label limit (`PERSONAL_TOKEN_LABEL_MAX`), mirrored. */
 const LABEL_MAX = 100

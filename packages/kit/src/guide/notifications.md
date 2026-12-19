@@ -37,3 +37,9 @@ Read this before adding a notification kind, a channel, or changing notification
   Real mode sends through it, and the simulated world records every message to its catch-store instead. The conformance
   suite's `sms-channel` check fails an app that lists `'sms'` and exports no `smsChannel`; a deployment without one logs
   every SMS it could not send. SSSB's SMS recipe, in its repository, writes the channel for Twilio.
+- Under `pnpm dev` a notification's email and SMS are written in the recipient's own locale, and name their days in
+  their own display zone, because the fake auth port can read both for anyone. A deployment's port reads them only from
+  a person's own session, so there they are in the app's default locale and name days in the team's zone, else the
+  deployment's: check the copy in the default locale too. A digest for a team with nobody to send it to goes to
+  `<team>@digest.example` in dev and nowhere in a deployment, and `deferAfterResponse` runs its work inline in dev and
+  after the response in a deployment, so work that depends on the response having been sent is not shown by dev.
