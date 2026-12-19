@@ -6682,10 +6682,10 @@ describe("a framework calls gate is the kit's function, by the file its import l
         '    const refused = refuseCrossSite(request)\n    if (refused) return refused\n' +
         `    ${body}\n    return Response.json({})\n}\n`
     /** What the framework's policy says of the POST of `files`' `route.ts`, served at `rel`: undefined is a pass. */
-    function verdictAt(rel: string, files: Record<string, string>): string | undefined {
+    function verdictAt(rel: string, files: Record<string, string>, verb = 'POST'): string | undefined {
         const route = scanTree(files).find((r) => r.rel === 'route.ts')
-        const handler = route?.handlers.find((h) => h.verb === 'POST')
-        if (!route || !handler) throw new Error('no POST in the case')
+        const handler = route?.handlers.find((h) => h.verb === verb)
+        if (!route || !handler) throw new Error(`no ${verb} in the case`)
         return judge({ ...route, rel }, handler, FRAMEWORK_POLICY)
     }
 
@@ -6793,6 +6793,19 @@ describe("a framework calls gate is the kit's function, by the file its import l
             expect(verdictAt(rel, lookAlike(pin, true))).toMatch(GATE_FAILS)
         },
     )
+
+    it("fails an app's own simulated download route that serves an object without the kit's link check", () => {
+        // The simulated-mode 404 alone proved only that the route is dev-only; a copy that skipped the signed link
+        // served any stored key to anyone holding its path, on a hosted demo too.
+        const route =
+            "import { isSimulated, storage } from '@sssb/kit/adapters/index'\n" +
+            'export async function GET(request: Request) {\n' +
+            "    if (!isSimulated) return Response.json({ error: 'not found' }, { status: 404 })\n" +
+            '    const object = await storage.get(new URL(request.url).pathname)\n' +
+            '    return object ? new Response(null, { status: 200 }) : new Response(null, { status: 404 })\n' +
+            '}\n'
+        expect(verdictAt('storage/[...key]/route.ts', { 'route.ts': route }, 'GET')).toMatch(GATE_FAILS)
+    })
 
     it('names the pinned file in the failure, and how a route reaches it', () => {
         const callee = { kitFile: 'src/server-lib/cli-login.ts', name: 'redeemCliLoginCode' }
