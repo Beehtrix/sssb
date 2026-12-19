@@ -386,7 +386,7 @@ by a superuser, and over the RDS Data API transport through its emulator: the an
 left out only by a named `optOut`, as in the conformance suite) and **`apps/<app>/config/params.ts`**. Run locally, the
 suite starts its own Postgres with `embedded-postgres`, which the starter carries as a devDependency (an optional peer
 of `@sssb/kit`); with `CONTRACT_DATABASE_URL` set it uses that server instead. That server's own log stays out of the
-output (a start that fails reports its last 200 lines), and `SSSB_CONTRACT_PG_LOG=1` prints all of it. So leaving the showcase behind loses no gate:
+output (a server that fails to start, or dies before the suite stops it, reports its last 200 lines), and `SSSB_CONTRACT_PG_LOG=1` prints all of it. So leaving the showcase behind loses no gate:
 `pnpm test:contract` runs your app's suite, and `tests/tooling/app-scaffold.test.ts` fails if an app registers
 migrations without one, or the apps' params carry different keys (each `apps/<app>/infra/` hands its own to the same
 `SssbApp` construct, which reads the same keys from every app).
