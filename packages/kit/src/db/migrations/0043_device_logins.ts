@@ -5,7 +5,7 @@ import { Kysely, sql } from 'kysely'
  * this text back out of the stored function (Postgres keeps a function's body as written), which restores 0040's.
  */
 const DEVICE_STEP = `
-            -- Their device logins (0042): an approval a CLI has not yet collected names them, and would mint a token
+            -- Their device logins (0043): an approval a CLI has not yet collected names them, and would mint a token
             -- that acts as them, so their rows go.
             DELETE FROM public.device_logins
             WHERE tenant_id = v_tenant AND user_id = p_user_id;
@@ -408,7 +408,7 @@ export async function down(db: Kysely<any>): Promise<void> {
     `.execute(db)
     const definition = stored.rows[0]?.definition ?? ''
     if (!definition.includes(DEVICE_STEP)) {
-        throw new Error('0042 down: sssb_erase_person is not the body 0042 wrote; restore it by hand')
+        throw new Error('0043 down: sssb_erase_person is not the body 0043 wrote; restore it by hand')
     }
     await sql.raw(definition.replace(DEVICE_STEP, '')).execute(db)
     await db.schema.dropTable('device_login_rates').execute()

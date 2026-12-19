@@ -89,7 +89,7 @@ const REPLACEMENT = /^erased:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-
 const REPLACEMENT_LENGTH = 'erased:'.length + 36
 
 /**
- * What `sssb_erase_person` (migration 0023, replaced by 0024, 0028, 0039, 0040 and 0042) may do to a framework row that names the person,
+ * What `sssb_erase_person` (migration 0023, replaced by 0024, 0028, 0039, 0040 and 0043) may do to a framework row that names the person,
  * beyond replacing what named them: delete it (their own notifications, preferences, directory rows, personal tokens, command-line login codes and device logins), or blank more
  * of it (the words of mail they sent).
  */

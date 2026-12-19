@@ -1655,7 +1655,7 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
     // its own module (./cli-login-codes-proofs.ts); its erasure is proved with the eraser's.
     await cliLoginCodesProofs(context)
 
-    // ---- the device login: `device_logins`, `device_login_rates` (0042, safeinsights/sssb#108) ----
+    // ---- the device login: `device_logins`, `device_login_rates` (0043, safeinsights/sssb#108) ----
     //
     // Tenant isolation, the column grants and the decide-once trigger, the CHECKs, and the store's cap, lookup, decision
     // and poll states as app_user. In its own module (./device-logins-proofs.ts); its erasure is proved with the eraser's.

@@ -5,7 +5,7 @@ import { family } from './family'
 import type { DB } from './schema'
 
 /**
- * The device login's requests and rate windows (`device_logins`, `device_login_rates`, migration 0042,
+ * The device login's requests and rate windows (`device_logins`, `device_login_rates`, migration 0043,
  * safeinsights/sssb#108 phase 3), each statement inside `withTenant` and filtering `tenant_id` explicitly as well as
  * through the policy. Internal: the device-login service (../server-lib/device-login.ts) is the only caller, and it alone
  * sees a code's text; here there are only hashes.

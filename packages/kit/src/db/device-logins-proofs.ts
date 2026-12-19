@@ -11,7 +11,7 @@ import type { RlsProofContext, RlsProofSuite } from './rls-proofs'
 import { runWithTenant } from './with-tenant'
 
 /**
- * The device login's tables (migration 0042, safeinsights/sssb#108 phase 3), on both drivers and in the owner pass:
+ * The device login's tables (migration 0043, safeinsights/sssb#108 phase 3), on both drivers and in the owner pass:
  * - read isolation both ways for `device_logins` and `device_login_rates`, and none at all with no tenant set;
  * - a row carrying the other tenant's id is refused on INSERT, and an approval naming the other tenant's team is
  *   refused by the foreign key;

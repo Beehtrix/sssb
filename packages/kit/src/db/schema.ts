@@ -375,7 +375,7 @@ interface CliLoginCodesTable {
     expires_at: ColumnType<Date | string, Date | string, never>
 }
 
-/** A device login's request (migration 0042, safeinsights/sssb#108): hashes of its codes, never the codes. */
+/** A device login's request (migration 0043, safeinsights/sssb#108): hashes of its codes, never the codes. */
 interface DeviceLoginsTable {
     id: Generated<string>
     tenant_id: string
@@ -398,7 +398,7 @@ interface DeviceLoginsTable {
     denied_at: ColumnType<Date | string | null, Date | string | null | undefined, Date | string | null>
 }
 
-/** Fixed-window counters for the device login's caps (migration 0042). */
+/** Fixed-window counters for the device login's caps (migration 0043). */
 interface DeviceLoginRatesTable {
     tenant_id: string
     /** `poll:<network key>` or `lookup:<hash of a person's id>`. */

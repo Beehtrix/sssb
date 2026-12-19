@@ -673,7 +673,7 @@ async function proveErasePerson(context: RlsProofContext) {
             .execute()
         const [ownCode] = await db.insertInto('cli_login_codes').values(codeRow(person.id)).returning('id').execute()
         const [otherCode] = await db.insertInto('cli_login_codes').values(codeRow(other.id)).returning('id').execute()
-        // Their device login, approved and not yet collected (0042): deleted. The other person's: kept.
+        // Their device login, approved and not yet collected (0043): deleted. The other person's: kept.
         const deviceRow = (userId: string) => ({
             tenant_id: tenantId,
             device_code_hash: createHash('sha256').update(`device-${tag}-${tenantId}-${userId}`).digest('hex'),

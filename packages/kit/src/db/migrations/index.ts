@@ -37,7 +37,7 @@ import * as m0038 from './0038_audit_retention'
 import * as m0039 from './0039_personal_tokens'
 import * as m0040 from './0040_cli_login_codes'
 import * as m0041 from './0041_audit_sign_ins'
-import * as m0042 from './0042_device_logins'
+import * as m0043 from './0043_device_logins'
 
 /**
  * Static migration registry (no filesystem scanning — bundles cleanly into the Lambda migrator and
@@ -93,7 +93,7 @@ export const frameworkMigrations: Record<string, Migration> = {
     '0039_personal_tokens': m0039,
     '0040_cli_login_codes': m0040,
     '0041_audit_sign_ins': m0041,
-    '0042_device_logins': m0042,
+    '0043_device_logins': m0043,
 }
 
 export const migrations: Record<string, Migration> = { ...frameworkMigrations, ...appMigrations }
