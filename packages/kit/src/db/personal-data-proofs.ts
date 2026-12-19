@@ -690,6 +690,15 @@ async function proveErasePerson(context: RlsProofContext) {
         })
         const [ownDevice] = await db.insertInto('device_logins').values(deviceRow(person.id)).returning('id').execute()
         const [otherDevice] = await db.insertInto('device_logins').values(deviceRow(other.id)).returning('id').execute()
+        // Their device page's lookup window, keyed by a hash of their id as the service writes it: deleted with them.
+        const lookupBucket = (userId: string) => `lookup:${createHash('sha256').update(userId, 'utf8').digest('hex')}`
+        await db
+            .insertInto('device_login_rates')
+            .values([
+                { tenant_id: tenantId, bucket: lookupBucket(person.id), window_start: new Date(), hits: 3 },
+                { tenant_id: tenantId, bucket: lookupBucket(other.id), window_start: new Date(), hits: 1 },
+            ])
+            .execute()
         return {
             ownDevice: ownDevice!.id,
             otherDevice: otherDevice!.id,
@@ -868,6 +877,19 @@ async function proveErasePerson(context: RlsProofContext) {
         .where('id', 'in', [alpha.ownDevice, alpha.otherDevice])
         .execute()
     expect(JSON.stringify(devicesLeft.map((r) => r.user_id))).toBe(JSON.stringify([other.id]))
+    const lookupsLeft = await db
+        .selectFrom('device_login_rates')
+        .select('bucket')
+        .where('tenant_id', '=', alphaTenantId)
+        .where(
+            'bucket',
+            'in',
+            [person.id, other.id].map((id) => `lookup:${createHash('sha256').update(id, 'utf8').digest('hex')}`),
+        )
+        .execute()
+    expect(JSON.stringify(lookupsLeft.map((r) => r.bucket))).toBe(
+        JSON.stringify([`lookup:${createHash('sha256').update(other.id, 'utf8').digest('hex')}`]),
+    )
     const codesLeft = await db
         .selectFrom('cli_login_codes')
         .select('user_id')

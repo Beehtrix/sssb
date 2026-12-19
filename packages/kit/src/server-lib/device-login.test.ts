@@ -261,12 +261,12 @@ describe('the page', () => {
 })
 
 describe('the network key', () => {
-    test('an IPv4 address is its own network; an IPv6 address keys on its /48; an unknown one on nothing', () => {
+    test('an IPv4 address is its own network; an IPv6 address keys on its /64; an unknown one on nothing', () => {
         expect(deviceNetworkKey('198.51.100.7')).toBe(deviceNetworkKey('198.51.100.7'))
         expect(deviceNetworkKey('198.51.100.7')).not.toBe(deviceNetworkKey('198.51.100.8'))
-        expect(deviceNetworkKey('2001:db8:1:2::1')).toBe(deviceNetworkKey('2001:db8:1:ffff::9'))
-        expect(deviceNetworkKey('2001:db8:1::1')).toBe(deviceNetworkKey('2001:0db8:0001:0002:0:0:0:1'))
-        expect(deviceNetworkKey('2001:db8:1:2::1')).not.toBe(deviceNetworkKey('2001:db8:2:2::1'))
+        expect(deviceNetworkKey('2001:db8:1:2::1')).toBe(deviceNetworkKey('2001:db8:1:2:ffff::9'))
+        expect(deviceNetworkKey('2001:db8:1:2::1')).toBe(deviceNetworkKey('2001:0db8:0001:0002:0:0:0:1'))
+        expect(deviceNetworkKey('2001:db8:1:2::1')).not.toBe(deviceNetworkKey('2001:db8:1:3::1'))
         expect(deviceNetworkKey('::ffff:198.51.100.7')).toBe(deviceNetworkKey('198.51.100.7'))
         expect(deviceNetworkKey('::1')).not.toBe(null)
         expect(deviceNetworkKey(undefined)).toBe(null)
@@ -299,6 +299,13 @@ describe('behind the distribution, where each request has an address', () => {
         expect(sixth.status).toBe(429)
         expect(await sixth.json()).toEqual({ error: 'too-many' })
         expect((await startFrom(`2001:db8:${n}::1`)).status).toBe(200)
+    })
+
+    test('an IPv6 site (/48) asks for at most 50 a minute, however many /64s it spreads over', async () => {
+        let last = 0
+        for (let i = 0; i < 51; i++) last = (await startFrom(`2001:db8:${1000 + n}:${i.toString(16)}::1`)).status
+        expect(last).toBe(429)
+        expect((await startFrom(`2001:db8:${2000 + n}::1`)).status).toBe(200)
     })
 
     test("polls of codes that name nothing are capped per network; a real request's polls are not charged", async () => {

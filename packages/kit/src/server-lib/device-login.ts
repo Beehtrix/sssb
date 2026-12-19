@@ -40,12 +40,13 @@ import {
  * with several and none named the request is refused (`unknown-tenant`). The person's session must be in that tenant
  * for the page to find the code.
  *
- * RATE. By network: the CLI's IPv4 address, or its IPv6 /48, by `clientAddress`. A request's polls are held by its own
+ * RATE. By network: the CLI's IPv4 address, or its IPv6 /64, by `clientAddress`. A request's polls are held by its own
  * interval (`slow_down` past it); polls of codes that name no request, at 120 a minute per network in the tenant.
- * Requests: 10 asked for a minute and 5 waiting at once per network, 10,000 waiting per tenant. A request from an
- * address the server cannot know (`clientAddress` is `undefined` off `SssbApp`'s distribution) has no network bucket,
- * so no stranger exhausts a bucket it shares: its polls are held by its interval, and its requests only by the
- * tenant's ceiling, so run the device login behind `SssbApp`'s distribution.
+ * Requests: 10 asked for a minute and 5 waiting at once per network, and 50 asked for a minute per IPv6 /48. No ceiling
+ * is shared by known networks, so none can be filled for everyone. A request from an address the server cannot know
+ * (`clientAddress` is `undefined` off `SssbApp`'s distribution) has no network: its polls are held by its interval,
+ * and such requests share one ceiling, 1,000 waiting per tenant, which only they can fill, so run the device login
+ * behind `SssbApp`'s distribution.
  */
 
 /** How long a request waits for the person. */
@@ -54,8 +55,10 @@ const LIFETIME_MS = 10 * 60 * 1_000
 const INTERVAL_SECONDS = 5
 /** Polls of codes that name no request, per network per minute in a tenant. */
 const MISSES_PER_NETWORK_PER_MINUTE = 120
-/** Requests asked for per network per minute in a tenant. */
+/** Requests asked for per network (an IPv4 address, an IPv6 /64) per minute in a tenant. */
 const STARTS_PER_NETWORK_PER_MINUTE = 10
+/** Requests asked for per IPv6 /48 per minute in a tenant: looser, since one site holds many /64s. */
+const STARTS_PER_SITE_PER_MINUTE = 50
 /** The approval page's lookups and decisions per person per minute, right or wrong. */
 const LOOKUPS_PER_PERSON_PER_MINUTE = 20
 const MINUTE_MS = 60_000
@@ -89,14 +92,12 @@ function userHashOf(tenantId: string, code: string): string {
 }
 
 /**
- * The key of the network `address` is in, for the per-network caps: an IPv4 address itself, an IPv6 address's /48 (a
- * visitor holds a /64 at least, and often a whole /48 site), hashed; null for an address that is not one (or unknown).
- * An IPv4-mapped IPv6 address is its IPv4 address.
+ * An IPv6 address's first `groups` groups, written without leading zeros, or the IPv4 address an IPv4-mapped one maps
+ * (`{ v4 }`); null for an address that is not one.
  */
-export function deviceNetworkKey(address: string | undefined): string | null {
-    if (address === undefined) return null
+function addressParts(address: string, groups: number): { v4: string } | { v6: string } | null {
     const kind = isIP(address)
-    if (kind === 4) return sha256(`4:${address}`)
+    if (kind === 4) return { v4: address }
     if (kind !== 6) return null
     const lower = address.toLowerCase()
     const [head = '', tail = ''] = lower.split('::')
@@ -104,18 +105,42 @@ export function deviceNetworkKey(address: string | undefined): string | null {
     const right = lower.includes('::') ? (tail === '' ? [] : tail.split(':')) : []
     // An IPv4 tail (`::ffff:1.2.3.4`) takes two groups' room.
     const width = right.length > 0 && isIP(right[right.length - 1]!) === 4 ? 1 : 0
-    const groups = lower.includes('::')
+    const all = lower.includes('::')
         ? [...left, ...Array<string>(8 - width - left.length - right.length).fill('0'), ...right]
         : left
-    const last = groups[groups.length - 1] ?? ''
+    const last = all[all.length - 1] ?? ''
     if (isIP(last) === 4) {
-        const mapped = groups.slice(0, -1)
+        const mapped = all.slice(0, -1)
         if (mapped.length === 6 && mapped.slice(0, 5).every((g) => /^0+$/.test(g)) && mapped[5] === 'ffff') {
-            return sha256(`4:${last}`)
+            return { v4: last }
         }
     }
-    const prefix = groups.slice(0, 3).map((g) => g.replace(/^0+(?=.)/, ''))
-    return sha256(`6:${prefix.join(':')}`)
+    return {
+        v6: all
+            .slice(0, groups)
+            .map((g) => g.replace(/^0+(?=.)/, ''))
+            .join(':'),
+    }
+}
+
+/**
+ * The key of the network `address` is in, for the per-network caps: an IPv4 address itself, an IPv6 address's /64 (one
+ * visitor holds one at least), hashed; null for an address that is not one (or unknown). An IPv4-mapped IPv6 address is
+ * its IPv4 address.
+ */
+export function deviceNetworkKey(address: string | undefined): string | null {
+    const parts = address === undefined ? null : addressParts(address, 4)
+    if (parts === null) return null
+    return 'v4' in parts ? sha256(`4:${parts.v4}`) : sha256(`6:${parts.v6}`)
+}
+
+/**
+ * The key of the wider IPv6 network `address` is in, its /48 (a site, which one holder may split into many /64s), for
+ * the looser cap on starts; null for an IPv4 address, which has no wider network here, and for an unknown one.
+ */
+function deviceSiteKey(address: string | undefined): string | null {
+    const parts = address === undefined ? null : addressParts(address, 3)
+    return parts === null || 'v4' in parts ? null : sha256(`48:${parts.v6}`)
 }
 
 /** The tenant a request names, or the deployment's own when it names none and there is one. */
@@ -182,6 +207,11 @@ export async function startDeviceLogin(input: {
             MINUTE_MS,
             STARTS_PER_NETWORK_PER_MINUTE,
         )
+        if (!within) throw new DeviceLoginRefusedError('too-many')
+    }
+    const siteKey = deviceSiteKey(input.address)
+    if (siteKey !== null) {
+        const within = await hitDeviceLoginRate(db, tenantId, `start:${siteKey}`, MINUTE_MS, STARTS_PER_SITE_PER_MINUTE)
         if (!within) throw new DeviceLoginRefusedError('too-many')
     }
     // A clash of codes (a user code another waiting request holds) makes new ones; three in a row is no clash.

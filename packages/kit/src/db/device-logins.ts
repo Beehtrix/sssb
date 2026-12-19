@@ -11,14 +11,13 @@ import type { DB } from './schema'
  * sees a code's text; here there are only hashes.
  */
 
-/** How many requests may wait at once from one network in a tenant. */
+/** How many requests may wait at once from one network (an IPv4 address, an IPv6 /64) in a tenant. */
 const LIVE_PER_NETWORK = 5
 /**
- * How many requests may wait at once in a tenant, whatever their network: the backstop for requests from an address
- * the server cannot know, which have no network bucket. High, since filling it denies the tenant's device logins to
- * everyone for ten minutes: with five per network, that takes 2,000 networks (IPv4 addresses or IPv6 /48s) at once.
+ * How many requests from addresses the server cannot know may wait at once in a tenant: they have no network, so this
+ * one ceiling holds them all (off `SssbApp`'s distribution only). Requests from known networks do not count against it.
  */
-const LIVE_PER_TENANT = 10_000
+const LIVE_UNKNOWN_PER_TENANT = 1_000
 
 /** A new request. */
 export interface NewDeviceLogin {
@@ -41,13 +40,15 @@ export async function insertDeviceLogin(db: DbPort, login: NewDeviceLogin): Prom
     const { tenantId } = login
     const now = Date.now()
     return db.withTenant(tenantId, async (trx) => {
+        // A known network is held by its own cap; the tenant's ceiling holds only requests from unknown addresses, so no
+        // set of known networks can fill a pool everyone shares.
         const live = (network: string | null) =>
             trx
                 .selectFrom('device_logins')
                 .select((count) => count.fn.countAll().as('n'))
                 .where('tenant_id', '=', tenantId)
                 .where('expires_at', '>', family.currentTime())
-                .$if(network !== null, (query) => query.where('network_key', '=', network!))
+                .where((eb) => (network === null ? eb('network_key', 'is', null) : eb('network_key', '=', network)))
         const source = trx
             .selectNoFrom((eb) => [
                 eb.cast<string>(eb.val(tenantId), 'uuid').as('tenant_id'),
@@ -59,9 +60,8 @@ export async function insertDeviceLogin(db: DbPort, login: NewDeviceLogin): Prom
                 eb.cast<string>(eb.val(new Date(now).toISOString()), 'timestamptz').as('created_at'),
                 eb.cast<string>(eb.val(new Date(now + login.lifetimeMs).toISOString()), 'timestamptz').as('expires_at'),
             ])
-            .where((eb) => eb(live(null), '<', LIVE_PER_TENANT))
-            .$if(login.networkKey !== null, (query) =>
-                query.where((eb) => eb(live(login.networkKey), '<', LIVE_PER_NETWORK)),
+            .where((eb) =>
+                eb(live(login.networkKey), '<', login.networkKey === null ? LIVE_UNKNOWN_PER_TENANT : LIVE_PER_NETWORK),
             )
         const row = await trx
             .insertInto('device_logins')
@@ -80,12 +80,9 @@ export async function insertDeviceLogin(db: DbPort, login: NewDeviceLogin): Prom
             .returning('id')
             .executeTakeFirst()
         if (row) return 'stored'
-        const full = await live(null).executeTakeFirstOrThrow()
-        if (Number(full.n) >= LIVE_PER_TENANT) return 'too-many'
-        if (login.networkKey !== null) {
-            const ours = await live(login.networkKey).executeTakeFirstOrThrow()
-            if (Number(ours.n) >= LIVE_PER_NETWORK) return 'too-many'
-        }
+        const waiting = await live(login.networkKey).executeTakeFirstOrThrow()
+        const cap = login.networkKey === null ? LIVE_UNKNOWN_PER_TENANT : LIVE_PER_NETWORK
+        if (Number(waiting.n) >= cap) return 'too-many'
         return 'taken'
     })
 }
