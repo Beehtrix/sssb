@@ -13,6 +13,7 @@ import { OrgSwitcher } from '../components/auth/org-switcher'
 import { PeoplePicker } from '../components/auth/people-picker'
 import { type SecondFactor, SecondFactorStep } from '../components/auth/second-factor-step'
 import { SecurityScreen } from '../components/auth/security-screen'
+import { checkDemoTokenInput } from './token-twin'
 import { useSecondFactorStepUp } from '../components/auth/second-factor-step-up'
 import { SignInScreen } from '../components/auth/sign-in-screen'
 import { UserMenu } from '../components/auth/user-menu'
@@ -23,6 +24,7 @@ import { DemoBanner } from '../components/demo-banner'
 import { NotificationBell, type NotificationItem } from '../components/notifications/notification-bell'
 import { NotificationPrefsSection } from '../components/notifications/notification-prefs-section'
 import { OrgScreen, type OrgMember } from '../components/org-screen'
+import { PersonalTokensSection } from '../components/personal-tokens/personal-tokens-section'
 import { YourDataSection } from '../components/personal-data/your-data-section'
 import { ProfileScreen } from '../components/profile-screen'
 import { ThemeProvider, type ThemeProviderProps } from '../components/theme-provider'
@@ -134,6 +136,12 @@ export interface DemoShellProps {
     homeHref?: string
     /** The app's legal links or text for the sign-in and accept-invite screens, as its server pages pass them. */
     legal?: ReactNode
+    /**
+     * Shows the profile's "Personal API tokens" section over the world's twin of the token store (safeinsights/sssb#986).
+     * Off by default: pass it when the app mounts the section and the kit's `personal-token-handlers` routes on its server,
+     * so the demo shows what the server does. Without it the profile has no section and the demo no way to mint a token.
+     */
+    personalTokens?: boolean
     /**
      * The app's whole signed-out screen (safeinsights/sssb#125), for a visitor who is not signed in, on any route but
      * three, which keep what they show without it: the welcome route (`''`, `#/`), `signin` (the shell's picker, with
@@ -255,6 +263,7 @@ export function DemoShell({
     appName,
     homeHref = '#/',
     legal,
+    personalTokens = false,
     signedOut,
     frame,
     appRoute,
@@ -295,15 +304,18 @@ export function DemoShell({
     // The demo has no server to answer a step-up, so the sensitive action's call answers it here.
     const stepUp = useSecondFactorStepUp(world.secondFactorClient, { securityHref: `#/${securityRoute}` })
     /** The twin of a route that asks for a recent second factor before it grants something: refused rejects. */
-    const granting = async (grant: () => unknown) => {
+    const steppedUp = async <T,>(action: () => T | Promise<T>): Promise<T> => {
+        let done: { value: T } | null = null
         const answered = await stepUp.run(async () => {
             const asked = world.stepUpNeeded(GRANT_STEP_UP_MINUTES)
             if (asked) return Response.json({ error: 'second-factor-step-up', ...asked }, { status: 403 })
-            await grant()
+            done = { value: await action() }
             return new Response(null, { status: 204 })
         })
-        if (!answered.ok) throw new Error('a recent second factor was not proved')
+        if (!answered.ok || done === null) throw new Error('a recent second factor was not proved')
+        return (done as { value: T }).value
     }
+    const granting = (grant: () => unknown) => steppedUp(grant).then(() => undefined)
     const [asked, setAsked] = useState({ personId: '', route: 'dashboard' })
     // Where this person was going: never where somebody else was.
     const destination = asked.personId === personId ? asked.route : 'dashboard'
@@ -450,6 +462,22 @@ export function DemoShell({
                                 onDownload={pd.downloadExport}
                                 onRequestErase={pd.requestErase}
                                 onCancelErase={pd.cancelErase}
+                            />
+                        ) : null}
+                        {personalTokens ? (
+                            <PersonalTokensSection
+                                // Keyed by person, as the security screen is: another person on this route starts fresh.
+                                key={who.id}
+                                tokens={world.personalTokens.list()}
+                                nowMs={world.personalTokens.nowMs()}
+                                // A token outlives the session, so a mint asks for a recent second factor, as the server's
+                                // does, but only once its label and expiry are fine, which the server checks first.
+                                onMint={async (input) => {
+                                    const refused = checkDemoTokenInput(input.label, input.expiresInDays)
+                                    if (refused) throw new Error(refused)
+                                    return steppedUp(() => world.personalTokens.mint(input))
+                                }}
+                                onRevoke={async (id) => world.personalTokens.revoke(id)}
                             />
                         ) : null}
                     </>

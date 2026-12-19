@@ -17,6 +17,7 @@ import {
     type PersonalDataSelfView,
 } from '../core/personal-data-view'
 import { canManageOrg, hasStanding, isRestricted } from '../core/roles'
+import { type DemoToken, demoTokenExportRows, eraseDemoTokens } from './token-twin'
 import type { DemoAcceptance, DemoAgreement, DemoInvite, DemoJob, DemoNotification } from './rows'
 
 /**
@@ -551,6 +552,7 @@ function heldRequestId(payload: unknown): unknown {
  * - their notifications and preferences are deleted, and so are the hold notices (`personal-data.erasure-held`) of the
  *   request that is running, in anyone's inbox; other notifications naming them keep the unlinked token (a notice of
  *   another request included);
+ * - their personal API tokens are deleted;
  * - their agreement acceptances are KEPT, as evidence, under the pseudonym;
  * - audit rows naming them are kept, with the pseudonym;
  * - jobs they started, and mail they sent in, keep the unlinked token (mail they sent loses its subject);
@@ -570,6 +572,7 @@ export function erasureOf(erased: DemoErasedPerson) {
                 })),
         notifPrefs: (prefs: Record<string, NotificationPrefRow[]>): Record<string, NotificationPrefRow[]> =>
             Object.fromEntries(Object.entries(prefs).filter(([key]) => !key.startsWith(`${personId}:`))),
+        tokens: (rows: readonly DemoToken[]): readonly DemoToken[] => eraseDemoTokens(rows, personId),
         acceptances: (rows: DemoAcceptance[]): DemoAcceptance[] =>
             rows.map((row) => (row.userId === personId ? { ...row, userId: pseudonym } : row)),
         audit: (rows: AuditEntry[]): AuditEntry[] =>
@@ -835,8 +838,8 @@ export function buildHeldNotice(
 /**
  * The sections of a copy, in order: the names the framework's own copy uses (`FRAMEWORK_EXPORT_SECTIONS`, a database
  * module the demo cannot import), labelled from the catalog's `personalData.sections`. The demo holds nothing for
- * `schedules` and `webhookEndpoints` (no row names a person), so those two sections are empty, and nothing for
- * `personalTokens`, since the demo's world mints no personal API tokens.
+ * `schedules` and `webhookEndpoints` (no row names a person), so those two sections are empty. `personalTokens` holds
+ * the person's tokens (./token-twin.ts), in the server's columns: never a token's text, which the demo does not keep.
  */
 const SECTIONS = [
     'notifications',
@@ -875,6 +878,7 @@ export interface PersonalDataSources {
     jobs: readonly DemoJob[]
     inbound: readonly InboundEmailRow[]
     directory: readonly DemoSighting[]
+    tokens: readonly DemoToken[]
 }
 
 function rowsOf(sources: PersonalDataSources): Record<(typeof SECTIONS)[number], Row[]> {
@@ -943,7 +947,7 @@ function rowsOf(sources: PersonalDataSources): Record<(typeof SECTIONS)[number],
                 first_seen_at: d.firstSeenAt,
                 last_seen_at: d.lastSeenAt,
             })),
-        personalTokens: [],
+        personalTokens: demoTokenExportRows(sources.tokens, person.id),
     }
 }
 

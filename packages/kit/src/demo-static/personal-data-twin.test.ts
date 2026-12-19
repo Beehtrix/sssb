@@ -207,6 +207,24 @@ describe('what an erasure does to the tables', () => {
         ...over,
     })
 
+    it("deletes the person's personal API tokens, and no one else's", () => {
+        const token = (id: string, personId: string) => ({
+            id,
+            seq: 1,
+            personId,
+            orgSlug: 'depot',
+            label: id,
+            createdAt: 'made',
+            expiresAt: null,
+            lastUsedAt: null,
+            revokedAt: null,
+            revokedReason: null,
+        })
+        const rows = [token('mine', 'gone'), token('theirs', 'someone')]
+        expect(erase.tokens(rows).map((row) => row.id)).toEqual(['theirs'])
+        expect(erase.tokens(erase.tokens(rows))).toEqual(erase.tokens(rows))
+    })
+
     it('puts the pseudonym where the audit trail names them, in details too, and is idempotent', () => {
         const rows = [
             entry({
@@ -408,6 +426,32 @@ describe('a copy', () => {
         ],
         jobs: [],
         inbound: [],
+        tokens: [
+            {
+                id: 'token-1',
+                seq: 1,
+                personId: 'team-member',
+                orgSlug: 'depot',
+                label: 'laptop',
+                createdAt: 'made',
+                expiresAt: null,
+                lastUsedAt: null,
+                revokedAt: 'revoked',
+                revokedReason: 'owner' as const,
+            },
+            {
+                id: 'token-2',
+                seq: 2,
+                personId: 'someone-else',
+                orgSlug: 'depot',
+                label: 'theirs',
+                createdAt: 'made',
+                expiresAt: null,
+                lastUsedAt: null,
+                revokedAt: null,
+                revokedReason: null,
+            },
+        ],
         directory: [
             {
                 personId: 'team-member',
@@ -456,6 +500,22 @@ describe('a copy', () => {
                 email: 'team-member@example.test',
                 first_seen_at: 'first',
                 last_seen_at: 'last',
+            },
+        ])
+        // The person's own tokens, in the server's columns: no id, no text, no hash, and no one else's.
+        const tokens = JSON.parse(files['sections/personalTokens.json'] ?? '') as {
+            teams: { team: { slug: string }; rows: unknown[] }[]
+        }
+        expect(tokens.teams).toMatchObject([{ team: { slug: 'depot' } }])
+        expect(tokens.teams[0]!.rows).toEqual([
+            {
+                org_id: 'depot',
+                label: 'laptop',
+                created_at: 'made',
+                expires_at: null,
+                last_used_at: null,
+                revoked_at: 'revoked',
+                revoked_reason: 'owner',
             },
         ])
         expect(files['README.html']).toContain('readme.made 2026-03-01')
