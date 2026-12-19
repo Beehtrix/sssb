@@ -927,3 +927,22 @@ describe('acceptInvite — an existing account is a sign-in as it (safeinsights/
         })
     })
 })
+
+describe('a session cookie written before sessions had ids (no sid or sst)', () => {
+    test('is rewritten as it was by a step-up or a password: no new session, so no new reverification window', async () => {
+        const { writeSession } = await import('./session')
+        const { fakeAuth, markSessionPasswordPassed, markSessionSecondFactorPassed, sessionFirstFactorCheckMs } =
+            await import('./auth')
+        cookieStore.clear()
+        await writeSession('fixture-crew', 'depot', undefined, null)
+        expect((await fakeAuth.getCurrentUser())?.session).toBeUndefined()
+        expect(await sessionFirstFactorCheckMs('fixture-crew')).toBeUndefined()
+        expect(await markSessionSecondFactorPassed('fixture-crew')).toBe(true)
+        expect((await fakeAuth.getCurrentUser())?.session).toBeUndefined()
+        expect(await sessionFirstFactorCheckMs('fixture-crew')).toBeUndefined()
+        expect(await markSessionPasswordPassed('fixture-crew')).toBe(true)
+        expect((await fakeAuth.getCurrentUser())?.session).toBeUndefined()
+        // The password itself is a first-factor check, which the window counts.
+        expect(await sessionFirstFactorCheckMs('fixture-crew')).toBeGreaterThan(0)
+    })
+})

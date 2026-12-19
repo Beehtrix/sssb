@@ -7,6 +7,13 @@ import {
     type SecondFactorState,
     secondFactorState,
 } from '../core/second-factor'
+import {
+    DEFAULT_REVERIFICATION_MINUTES,
+    LOCKOUT_MS,
+    MAX_FAILED_ATTEMPTS,
+    reverificationDue,
+    simulatedPassword,
+} from '../core/simulated-identity'
 import { base32Decode, generateTotpSecret, hotp, otpauthUri, totpCode, totpStep, verifyTotp } from '../core/totp'
 import type {
     AuthenticatorKey,
@@ -38,11 +45,7 @@ import type {
  * Time is `options.now` (the wall clock by default), never a world clock: an authenticator app does not follow one.
  */
 
-/** How many wrong codes in a row a person may give before they are locked out (the fake store's value). */
-const MAX_FAILED_ATTEMPTS = 5
-
-/** How long a lockout lasts, in milliseconds (the fake store's value). */
-const LOCKOUT_MS = 5 * 60_000
+// The lockout, the reverification window and the simulated password are the fake store's, from one module.
 
 /** The longest code read: the simulated routes' bound (`server-lib/simulated-second-factor.ts`). */
 const MAX_CODE_LENGTH = 64
@@ -80,9 +83,10 @@ export interface DemoSecondFactors {
     setupCode(personId: string): string | null
     /**
      * When the demo's session of `personId` last passed a second factor (epoch milliseconds), or null: its sign-in's
-     * second step (`verifySignIn`), a step-up (`client(...).verify`) and the Simulator's `standIn` set it; `endSession`
-     * (which its host calls at sign-out), a removal and `forget` clear it. The twin of the fake session's `sf` claim and
-     * of Clerk's `fva`.
+     * second step (`verifySignIn`), a step-up (`client(...).verify`), the code a removal or a renewal takes, and the
+     * Simulator's `standIn` set it (for a person who has a factor); `endSession` (which its host calls at sign-in and
+     * sign-out), `standIn` for a person with none, and `forget` clear it. The twin of the fake session's `sf` claim and of
+     * Clerk's `fva`.
      */
     passedAt(personId: string): number | null
     /**
@@ -90,7 +94,10 @@ export interface DemoSecondFactors {
      * one now, but only where they have a factor set up to give.
      */
     standIn(personId: string): void
-    /** Forgets that `personId`'s session passed a second factor: for the host to call at their sign-out. */
+    /**
+     * Forgets that `personId`'s session passed a second factor, and starts its reverification window again: for the host
+     * to call at every sign-in and sign-out, as the fake's sign-in writes a new session's `sst`.
+     */
     endSession(personId: string): void
     /** The port client acting ONLY on the person `who()` names at call time (null = signed out: every call refuses `failed`). It takes no person id. */
     client(who: () => { id: string; email: string } | null): SecondFactorClient
@@ -117,7 +124,12 @@ function isBackupProof(proof: SecondFactorProof, code: string): boolean {
 }
 
 export function createDemoSecondFactors(
-    options: { now?: () => number; random?: (length: number) => Uint8Array; issuer?: string } = {},
+    options: {
+        now?: () => number
+        random?: (length: number) => Uint8Array
+        issuer?: string
+        reverificationMinutes?: number
+    } = {},
 ): DemoSecondFactors {
     const now = options.now ?? Date.now
     const random = options.random ?? defaultRandom
@@ -126,6 +138,17 @@ export function createDemoSecondFactors(
     const entries = new Map<string, Entry>()
     const listeners = new Set<() => void>()
     const passed = new Map<string, number>()
+    /** When each person's session last proved their first factor: its sign-in, or a password (the `sst`, `ff` twins). */
+    const firstFactorAt = new Map<string, number>()
+    const windowMinutes = options.reverificationMinutes ?? DEFAULT_REVERIFICATION_MINUTES
+
+    /**
+     * Whether `personId` must prove their password before a set-up: no factor, and their last first-factor check (sign-in
+     * or password) past the window. A code does not count, as in the fake's `sessionFirstFactorCheckMs`.
+     */
+    function reverify(personId: string): boolean {
+        return !entries.get(personId)?.secret && reverificationDue(firstFactorAt.get(personId), now(), windowMinutes)
+    }
 
     function changed(): void {
         for (const listener of [...listeners]) listener()
@@ -249,10 +272,10 @@ export function createDemoSecondFactors(
     function remove(personId: string, proof: SecondFactorProof): Outcome<void> {
         const checked = checkProof(personId, proof, false)
         if (!checked.ok) return { status: 'refused', reason: checked.reason }
-        // Everything goes: the secret, any pending one, the replay floor and every backup code, and what the session
-        // passed with it, so a later step-up starts again from a code.
+        // Everything goes: the secret, any pending one, the replay floor and every backup code. The code just taken is the
+        // session's fresh check, as the fake's route counts it (`sf`) and Clerk's `fva` does.
         entries.delete(personId)
-        passed.delete(personId)
+        passed.set(personId, now())
         changed()
         return { status: 'done', value: undefined }
     }
@@ -262,6 +285,8 @@ export function createDemoSecondFactors(
         const entry = entries.get(personId)
         if (!checked.ok || !entry) return { status: 'refused', reason: checked.ok ? 'failed' : checked.reason }
         const backupCodes = issueBackupCodes(entry)
+        // The code just taken is the session's fresh check, as the fake's route counts it.
+        passed.set(personId, now())
         changed()
         return { status: 'done', value: { backupCodes } }
     }
@@ -339,7 +364,20 @@ export function createDemoSecondFactors(
             },
             startAuthenticator: async () => {
                 const user = who()
-                return user ? start(user.id, user.email) : failed
+                if (!user) return failed
+                if (!reverify(user.id)) return start(user.id, user.email)
+                // Past the reverification window: the password first, as the fake's `start` route asks.
+                const withPassword = async (
+                    proof: SecondFactorProof,
+                ): Promise<SecondFactorOutcome<AuthenticatorKey>> => {
+                    const again = who()
+                    if (!again) return failed
+                    if (proof.password !== simulatedPassword(again.id))
+                        return { status: 'refused', reason: 'invalid-code' }
+                    firstFactorAt.set(again.id, now())
+                    return start(again.id, again.email)
+                }
+                return { status: 'confirm', needs: ['password'], confirm: withPassword, cancel: () => undefined }
             },
             confirmAuthenticator: async (code) => {
                 const user = who()
@@ -382,11 +420,14 @@ export function createDemoSecondFactors(
         setupCode,
         passedAt: (personId) => passed.get(personId) ?? null,
         standIn(personId) {
-            if (!entries.get(personId)?.secret) return
-            passed.set(personId, now())
+            // A new session, as the fake's world sign-in writes one: nothing the last one passed carries over.
+            firstFactorAt.set(personId, now())
+            passed.delete(personId)
+            if (entries.get(personId)?.secret) passed.set(personId, now())
             changed()
         },
         endSession(personId) {
+            firstFactorAt.set(personId, now())
             if (passed.delete(personId)) changed()
         },
         client,
@@ -402,6 +443,7 @@ export function createDemoSecondFactors(
             changed()
         },
         forget(personId) {
+            firstFactorAt.delete(personId)
             const had = entries.delete(personId)
             if (passed.delete(personId) || had) changed()
         },

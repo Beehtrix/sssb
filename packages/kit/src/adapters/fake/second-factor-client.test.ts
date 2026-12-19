@@ -82,9 +82,26 @@ describe('simulatedSecondFactorClient', () => {
         expect(await client.confirmAuthenticator('1')).toEqual(failed)
         stubFetch(() => Promise.reject(new TypeError('offline')))
         expect(await client.startAuthenticator()).toEqual(failed)
-        // A confirm where none is expected (the setup asks for no proof) is not an outcome this call has.
-        stubFetch(() => json({ status: 'confirm', needs: ['code'] }))
-        expect(await client.startAuthenticator()).toEqual(failed)
+    })
+
+    test('a set-up past the reverification window asks for the password, then posts it to the same route', async () => {
+        const client = simulatedSecondFactorClient()
+        const sent = stubFetch((request) =>
+            request.body && (request.body as { proof?: unknown }).proof
+                ? json({ status: 'done', value: { secret: 'S', uri: 'otpauth://x' } })
+                : json({ status: 'confirm', needs: ['password'] }),
+        )
+        const first = await client.startAuthenticator()
+        expect(first).toMatchObject({ status: 'confirm', needs: ['password'] })
+        if (first.status !== 'confirm') throw new Error('expected a confirm')
+        expect(await first.confirm({ password: 'fixture-lead-password' })).toEqual({
+            status: 'done',
+            value: { secret: 'S', uri: 'otpauth://x' },
+        })
+        expect(sent.map((request) => [request.url, request.body])).toEqual([
+            ['/api/simulator/second-factor/start', {}],
+            ['/api/simulator/second-factor/start', { proof: { password: 'fixture-lead-password' } }],
+        ])
     })
 
     test('removal asks for a code first, then posts the proof to the same route', async () => {

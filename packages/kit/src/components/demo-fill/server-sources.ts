@@ -27,5 +27,7 @@ export function serverDemoFillSources(api: string = '/api/simulator'): DemoFillS
             entry: (secret) => ask('backup', 'person' in secret ? secret.person : undefined),
         },
         'setup-code': { keeper: 'authenticator-app', entry: () => ask('setup') },
+        // The session's own account's simulated password, for the reverification step before a set-up.
+        password: { keeper: 'password-manager', entry: () => ask('password') },
     }
 }
