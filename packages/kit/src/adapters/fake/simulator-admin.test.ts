@@ -255,22 +255,31 @@ describe('simulator-admin snapshots', () => {
         const { dataDir } = await import('./data-dir')
         const { resetWorld, restoreSnapshot, saveSnapshot } = await import('./simulator-admin')
         const store = path.join(dataDir('auth'), 'second-factor.json')
+        // The backup codes the people wrote down, which the demo fill reads, follow the store.
+        const notebook = path.join(dataDir('auth'), 'backup-code-notebook.json')
         writeFileSync(
             store,
             JSON.stringify({ 'person-erased': { secret: 'JBSWY3DPEHPK3PXP', backupCodeHashes: ['h'] } }),
         )
+        writeFileSync(notebook, JSON.stringify({ 'person-erased': ['abcde12345'] }))
         await saveSnapshot('before-forget')
         // What a deleted account's erasure leaves in the provider: nothing of the person.
         writeFileSync(store, JSON.stringify({}))
+        writeFileSync(notebook, JSON.stringify({}))
 
         await restoreSnapshot('before-forget')
         // A deployment's identity provider is not in a database's backup: the factor stays gone, and a step a code was
         // taken at stays taken.
         expect(JSON.parse(readFileSync(store, 'utf8'))).toEqual({})
+        expect(JSON.parse(readFileSync(notebook, 'utf8'))).toEqual({})
         expect(existsSync(path.join(dataDir('snapshots'), 'before-forget', 'auth', 'second-factor.json'))).toBe(false)
+        expect(existsSync(path.join(dataDir('snapshots'), 'before-forget', 'auth', 'backup-code-notebook.json'))).toBe(
+            false,
+        )
 
         await resetWorld()
         expect(existsSync(store)).toBe(false)
+        expect(existsSync(notebook)).toBe(false)
     })
 
     test('a wipe that failed after setting the erasure log aside puts it back before the next one', async () => {

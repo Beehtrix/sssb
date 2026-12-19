@@ -48,7 +48,8 @@ import { checkClerkReverificationOnce } from './clerk-reverification'
  * through `clerkIdentitySource` below.
  *
  * AUTHORED — CUTOVER (`auth-dev`): typechecked against @clerk/nextjs, never run against a real
- * Clerk instance. Verify the full port contract suite against the dev instance at cutover.
+ * Clerk instance. The auth port's contract suite (../auth-port-contract.test.ts) holds it to the same table as the fake,
+ * over an in-memory Clerk that does what Clerk documents; check those answers against the dev instance at cutover.
  *
  * What a request costs (safeinsights/sssb#200): reading the session (`auth()`) is local, since Clerk's middleware
  * verified the token; the person's account (`currentUser()`) and their memberships
@@ -83,6 +84,16 @@ function tenantClaim(metadata: unknown): string | null | undefined {
             : undefined
     if (value === undefined || value === null || value === '') return undefined
     return typeof value === 'string' ? value : null
+}
+
+/**
+ * The team's tenant as an invitation carries it: the configured port names it by slug under a multi tenancy
+ * (../configured-auth.ts `createInvite`), and nothing otherwise.
+ */
+function invitedTenantOf(tenant: InviteInput['tenant']): Record<string, string> {
+    return tenant && 'tenantSlug' in tenant && tenant.tenantSlug !== ''
+        ? { [INVITED_TENANT_KEY]: tenant.tenantSlug }
+        : {}
 }
 
 /** The person's display time zone from their public metadata; absent when it holds none, or nothing valid. */
@@ -272,6 +283,13 @@ function myMemberships(userId: string): Promise<UserMembership[]> {
 function forgetReads(userId: string): void {
     requestReads().delete(userId)
 }
+
+/**
+ * The membership metadata key an invitation carries its team's tenant under (`createInvite`), apart from the tenant
+ * claim's key: Clerk stores an organization invitation's public metadata on the membership it makes, and should it ever
+ * merge it onto the account instead, an invitation from one tenant must not overwrite a claim to another.
+ */
+const INVITED_TENANT_KEY = 'invitedTenantSlug'
 
 /** How long a slug's org id is remembered, and how many are: see {@link rememberedOrganizationId}. */
 const ORG_ID_REMEMBERED_MS = 10_000
@@ -542,7 +560,8 @@ export const realAuth: AuthPort = {
             role,
             locale,
             ...timeZoneFrom(metadata),
-            // Ambient site claim — never the active org's business.
+            // Ambient site claim — never the active org's business. An invitee's is written by the configured port
+            // (../configured-auth.ts `claimInvitedTenant`, through `invitedTenants` and `writeTenantClaim` below).
             tenantSlug: tenantClaim(user.publicMetadata) ?? '',
             orgSlug: active ? (active.organization.slug ?? active.organization.id) : '',
             // The org's own id, read with its slug from the one membership: the configured port gives the person
@@ -710,7 +729,9 @@ export const realAuth: AuthPort = {
                 emailAddress: invite.email,
                 inviterUserId: userId,
                 role: 'org:member',
-                publicMetadata: { role: invite.role },
+                // Clerk stores it on the membership the invitee gets: the role, and the team's tenant, from which their
+                // tenant claim is written when they first sign in (`invitedTenants`, safeinsights/sssb#1064).
+                publicMetadata: { ...invitedTenantOf(invite.tenant), role: invite.role },
                 redirectUrl: acceptPagePath(invite.acceptPageUrl),
             })
             .catch((error: unknown) => {
@@ -845,6 +866,38 @@ export const clerkIdentitySource: ProviderIdentitySource = {
         }
     },
     orgId: (orgSlug) => organizationIdOrNull(orgSlug, true),
+    async invitedTenants(userId) {
+        // The signed-in account and its memberships: in a server render the ones `getCurrentUser` read, and in a route
+        // handler read again (../configured-auth.ts remembers an account with no tenant to write for a minute).
+        const [user, memberships] = await Promise.all([signedInAccount(userId), myMemberships(userId)])
+        if (!user || user.banned) return []
+        // Anything under the key, an empty value included, is a claim: an operator who blanked one meant it.
+        const metadata: unknown = user.publicMetadata
+        const key = authSettings().tenantMetadataKey
+        if (metadata !== null && typeof metadata === 'object' && Object.hasOwn(metadata, key)) return []
+        return memberships.flatMap((m) => {
+            const named = (m.publicMetadata as Record<string, unknown> | null | undefined)?.[INVITED_TENANT_KEY]
+            return typeof named === 'string' && named !== ''
+                ? [
+                      {
+                          orgSlug: m.organization.slug ?? m.organization.id,
+                          providerOrgId: m.organization.id,
+                          tenantSlug: named,
+                      },
+                  ]
+                : []
+        })
+    },
+    async writeTenantClaim(userId, tenantSlug) {
+        const client = await guardedClient()
+        try {
+            await client.users.updateUserMetadata(userId, {
+                publicMetadata: { [authSettings().tenantMetadataKey]: tenantSlug },
+            })
+        } finally {
+            forgetReads(userId)
+        }
+    },
     async account(userId) {
         const client = await guardedClient()
         let user

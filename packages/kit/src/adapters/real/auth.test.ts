@@ -269,6 +269,67 @@ describe('the Clerk adapter, inviting', () => {
     })
 })
 
+describe("the Clerk adapter, an invitee's tenant claim (safeinsights/sssb#1064)", () => {
+    const invitedMembership = (metadata: Record<string, unknown>, slug = 'depot') => ({
+        organization: { id: `org_${slug}`, slug, name: slug },
+        publicMetadata: metadata,
+    })
+    const invitee = (publicMetadata: Record<string, unknown> = {}) => ({
+        fullName: 'Ada Keeper',
+        primaryEmailAddress: null,
+        publicMetadata,
+        unsafeMetadata: {},
+    })
+
+    it("carries the team's tenant on the invitation under a key of its own, beside the role", async () => {
+        const { realAuth } = await import('./auth')
+        await realAuth.createInvite({ ...INVITE, tenant: { tenantSlug: 'harbor' } })
+        await realAuth.createInvite({ ...INVITE, tenant: { tenantId: 'tenant-1' } })
+        await realAuth.createInvite(INVITE)
+        expect(h.created.map((params) => params['publicMetadata'])).toEqual([
+            { invitedTenantSlug: 'harbor', role: 'member' },
+            { role: 'member' },
+            { role: 'member' },
+        ])
+    })
+
+    it('names the teams an invitation put an account with no claim in, with the tenant each named', async () => {
+        h.user = invitee({ locale: 'en' })
+        h.myMemberships = [
+            invitedMembership({ role: 'member', invitedTenantSlug: 'harbor' }),
+            invitedMembership({ role: 'member' }, 'annex'),
+            invitedMembership({ role: 'member', invitedTenantSlug: '' }, 'steward'),
+        ]
+        const { clerkIdentitySource } = await import('./auth')
+        expect(await clerkIdentitySource.invitedTenants!('user_inviter')).toEqual([
+            { orgSlug: 'depot', providerOrgId: 'org_depot', tenantSlug: 'harbor' },
+        ])
+    })
+
+    it('names none for an account that holds anything under the claim key, an empty value included', async () => {
+        h.myMemberships = [invitedMembership({ role: 'member', invitedTenantSlug: 'harbor' })]
+        const { clerkIdentitySource } = await import('./auth')
+        for (const claim of ['lakeside', '', null, 7]) {
+            h.user = invitee({ tenantSlug: claim })
+            expect(await clerkIdentitySource.invitedTenants!('user_inviter'), String(claim)).toEqual([])
+        }
+        vi.stubEnv('AUTH_TENANT_METADATA_KEY', 'siteSlug')
+        h.user = invitee({ siteSlug: 'lakeside' })
+        expect(await clerkIdentitySource.invitedTenants!('user_inviter')).toEqual([])
+    })
+
+    it("writes the claim under the deployment's key, and the request's next read sees it", async () => {
+        vi.stubEnv('AUTH_TENANT_METADATA_KEY', 'siteSlug')
+        h.user = invitee()
+        const { clerkIdentitySource, realAuth } = await import('./auth')
+        render.scope = new Map()
+        expect((await realAuth.getCurrentUser())?.tenantSlug).toBe('')
+        await clerkIdentitySource.writeTenantClaim!('user_inviter', 'harbor')
+        expect((h.user?.['publicMetadata'] as Record<string, unknown>)['siteSlug']).toBe('harbor')
+        expect((await realAuth.getCurrentUser())?.tenantSlug).toBe('harbor')
+    })
+})
+
 describe('the Clerk adapter, reading lists longer than one page', () => {
     it("lists every member and every pending invitation of a team, past Clerk's page size", async () => {
         h.orgMembers = range(250).map((n) => member(n, 'member'))

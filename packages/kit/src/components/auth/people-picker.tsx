@@ -86,6 +86,8 @@ export function PeoplePicker({
             <SecondFactorStep
                 key={challenge.personId}
                 factors={challenge.factors}
+                // Whose code the demo fill types: the person being signed in, who has no session yet.
+                person={challenge.personId}
                 // The simulated world offers an authenticator and backup codes, neither of which is sent.
                 onSend={() => Promise.resolve(false)}
                 onVerify={async (kind, code) => {

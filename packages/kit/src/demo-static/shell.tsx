@@ -15,6 +15,7 @@ import { type SecondFactor, SecondFactorStep } from '../components/auth/second-f
 import { SecurityScreen } from '../components/auth/security-screen'
 import { checkDemoTokenInput } from './token-twin'
 import { useSecondFactorStepUp } from '../components/auth/second-factor-step-up'
+import { DemoFillProvider } from '../components/demo-fill/control'
 import { SignInScreen } from '../components/auth/sign-in-screen'
 import { UserMenu } from '../components/auth/user-menu'
 import { type CoachmarkSetting, SimulatorPanel, type SimulatorExtraTab } from '../components/simulator/simulator-panel'
@@ -584,6 +585,8 @@ export function DemoShell({
                                 <SecondFactorStep
                                     key={codeStep.personId}
                                     factors={codeStep.factors}
+                                    // Whose code the demo fill types: the person being signed in, who has no session yet.
+                                    person={codeStep.personId}
                                     // The simulated world offers an authenticator and backup codes, neither of which is sent.
                                     onSend={() => Promise.resolve(false)}
                                     onVerify={async (kind, code) => {
@@ -894,15 +897,18 @@ export function DemoShell({
     return (
         <ThemeProvider colorSchemeManager={colorSchemeManager} {...themeProvider} theme={theme}>
             <div style={{ display: 'flex', minHeight: '100vh', alignItems: 'stretch' }}>
-                {stepUp.dialog}
-                <div style={{ flex: 1, minWidth: 0 }}>
-                    {content}
-                    <Group justify="center" py="sm">
-                        <Badge color="orange" variant="filled" radius="sm" data-testid="demo-badge">
-                            {t('staticDemoBadge')}
-                        </Badge>
-                    </Group>
-                </div>
+                {/* The demo fill on the page's secret fields (`@sssb/kit/components/demo-fill`), the step-up's included. */}
+                <DemoFillProvider sources={world.demoFillSources}>
+                    {stepUp.dialog}
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                        {content}
+                        <Group justify="center" py="sm">
+                            <Badge color="orange" variant="filled" radius="sm" data-testid="demo-badge">
+                                {t('staticDemoBadge')}
+                            </Badge>
+                        </Group>
+                    </div>
+                </DemoFillProvider>
                 <SimulatorPanel
                     people={world.people}
                     viewpoint={world.viewpoint}

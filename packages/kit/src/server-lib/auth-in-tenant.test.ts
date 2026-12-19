@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { AuthPort } from '../ports/auth'
-import { authInTenant } from './auth-in-tenant'
+import { ForbiddenError } from '../ports/errors'
+import { authInTenant, HANDLER_INVITE_REFUSAL } from './auth-in-tenant'
 
 function port() {
     const auth = {
@@ -31,18 +32,25 @@ describe('authInTenant', () => {
         const scoped = authInTenant(auth, HARBOR)
         await scoped.listMembers('depot')
         await scoped.getMember('depot', 'u1')
-        await scoped.createInvite({ email: 'x@example.test', role: 'member', orgSlug: 'depot', acceptPageUrl: 'h' })
         await scoped.updateMemberRole({ orgSlug: 'depot', userId: 'u1', role: 'staff', actorUserId: 'u2' })
         await scoped.removeMember({ orgSlug: 'depot', userId: 'u1', actorUserId: 'u2' })
         await scoped.revokeInvite({ orgSlug: 'depot', inviteId: 'i1' })
         await scoped.updateOrgName('depot', 'Depot')
         expect(auth.listMembers).toHaveBeenCalledWith('depot', HARBOR)
         expect(auth.getMember).toHaveBeenCalledWith('depot', 'u1', HARBOR)
-        expect(auth.createInvite).toHaveBeenCalledWith(expect.objectContaining({ tenant: HARBOR }))
         expect(auth.updateMemberRole).toHaveBeenCalledWith(expect.objectContaining({ tenant: HARBOR }))
         expect(auth.removeMember).toHaveBeenCalledWith(expect.objectContaining({ tenant: HARBOR }))
         expect(auth.revokeInvite).toHaveBeenCalledWith(expect.objectContaining({ tenant: HARBOR }))
         expect(auth.updateOrgName).toHaveBeenCalledWith('depot', 'Depot', HARBOR)
+    })
+
+    it('refuses to invite, as the identity provider does with no session, and never asks the port', async () => {
+        const auth = port()
+        const scoped = authInTenant(auth, HARBOR)
+        const invite = { email: 'x@example.test', role: 'member', orgSlug: 'depot', acceptPageUrl: 'h' } as const
+        await expect(scoped.createInvite(invite)).rejects.toBeInstanceOf(ForbiddenError)
+        await expect(scoped.createInvite(invite)).rejects.toThrow(HANDLER_INVITE_REFUSAL)
+        expect(auth.createInvite).not.toHaveBeenCalled()
     })
 
     it('leaves a tenant the caller names itself as it is', async () => {

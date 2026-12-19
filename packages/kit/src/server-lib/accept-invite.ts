@@ -13,24 +13,38 @@ import { tenantIdForSlug } from '../db/tenant-lookup'
 /** The auth port's display-name limit, as the profile route holds it. */
 const MAX_NAME_LENGTH = 256
 
-/** What the accept page posts, checked: the invitation's id, and the name (and locale) the new person starts with. */
+/** The longest code read: far past a backup code and its separators. */
+const MAX_CODE_LENGTH = 64
+
+/**
+ * What the accept page posts, checked: the invitation's id, the name (and locale) the new person starts with, and,
+ * when the invited address is an account with a second factor, the code the page asked for (`kind` `authenticator`
+ * unless it says `backup`).
+ */
 export interface AcceptInviteRequest {
     inviteId: string
     profile: { name: string; locale?: string }
+    proof?: { code: string; kind?: 'authenticator' | 'backup' }
 }
 
 /**
  * The accept page's body as `acceptInvite` takes it, or null for a body to answer 400: an invitation id, and a name
  * that is a non-blank string of at most 256 characters (it is shown to every member of the team), and a locale, if
- * any, that is a string. Whether the invitation exists, and whether the name is one a profile may hold, is
- * `acceptInvite`'s to refuse.
+ * any, that is a string; a `code`, if any, a non-blank string of at most 64 characters, and a `kind`, if any,
+ * `authenticator` or `backup`, only beside a code. Whether the invitation exists, whether the name is one a profile
+ * may hold, and whether the code is taken, is `acceptInvite`'s to decide.
  */
 export function acceptInviteRequest(body: Record<string, unknown>): AcceptInviteRequest | null {
-    const { inviteId, name, locale } = body
+    const { inviteId, name, locale, code, kind } = body
     if (typeof inviteId !== 'string' || typeof name !== 'string') return null
     if (name.trim() === '' || name.length > MAX_NAME_LENGTH) return null
     if (locale !== undefined && typeof locale !== 'string') return null
-    return { inviteId, profile: locale === undefined ? { name } : { name, locale } }
+    if (code !== undefined && (typeof code !== 'string' || code.trim() === '' || code.length > MAX_CODE_LENGTH))
+        return null
+    if (kind !== undefined && (code === undefined || (kind !== 'authenticator' && kind !== 'backup'))) return null
+    const profile = locale === undefined ? { name } : { name, locale }
+    if (typeof code !== 'string') return { inviteId, profile }
+    return { inviteId, profile, proof: kind === undefined ? { code } : { code, kind } }
 }
 
 /**

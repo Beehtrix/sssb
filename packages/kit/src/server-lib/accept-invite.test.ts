@@ -28,4 +28,25 @@ describe('acceptInviteRequest', () => {
         expect(acceptInviteRequest({ inviteId: 7, name: 'Ada Keeper' })).toBeNull()
         expect(acceptInviteRequest({ inviteId: 'invite-harbor', name: 'Ada Keeper', locale: 3 })).toBeNull()
     })
+
+    it('reads a code, and its kind, for an account the invitation signs in (safeinsights/sssb#194)', () => {
+        const base = { inviteId: 'invite-harbor', name: 'Ada Keeper' }
+        expect(acceptInviteRequest({ ...base, code: '123456' })).toEqual({
+            inviteId: 'invite-harbor',
+            profile: { name: 'Ada Keeper' },
+            proof: { code: '123456' },
+        })
+        expect(acceptInviteRequest({ ...base, code: 'abcd-efgh', kind: 'backup' })?.proof).toEqual({
+            code: 'abcd-efgh',
+            kind: 'backup',
+        })
+    })
+
+    it('refuses a code that is blank, too long or not a string, and a kind without a code or of another name', () => {
+        const base = { inviteId: 'invite-harbor', name: 'Ada Keeper' }
+        for (const code of ['', '  ', 'x'.repeat(65), 7]) expect(acceptInviteRequest({ ...base, code })).toBeNull()
+        expect(acceptInviteRequest({ ...base, code: 'x'.repeat(64) })).not.toBeNull()
+        expect(acceptInviteRequest({ ...base, kind: 'backup' })).toBeNull()
+        expect(acceptInviteRequest({ ...base, code: '123456', kind: 'phone' })).toBeNull()
+    })
 })

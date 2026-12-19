@@ -163,9 +163,15 @@ test('set up an authenticator app, sign in with it and a backup code, replace th
     await signInWith(page, await appCode(page, Date.now() + PERIOD_MS))
     await page.waitForURL('**/dashboard')
 
-    // A backup code signs in once.
+    // A backup code signs in once. The first is typed by the demo's fill, which types the first code the person wrote
+    // down, as the panel showed it.
     await signOut(page)
-    await signInWith(page, use(first[0]!), 'backup')
+    await startSignIn(page)
+    await expect(page.getByTestId('second-factor-step')).toBeVisible()
+    await page.getByTestId('second-factor-choose-backup').click()
+    await page.getByTestId('demo-fill-backup-code').click()
+    await expect(codeField(page)).toHaveValue(use(first[0]!))
+    await codeField(page).press('Enter')
     await page.waitForURL('**/dashboard')
     await signOut(page)
     await signInWith(page, first[0]!, 'backup')
