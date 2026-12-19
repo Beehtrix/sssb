@@ -38,6 +38,7 @@ export const FRAMEWORK_NAMESPACES = [
     'yourData',
     'personalTokens',
     'cliLogin',
+    'deviceLogin',
     'personalDataRequests',
     'heldNotice',
     'auditTrail',
