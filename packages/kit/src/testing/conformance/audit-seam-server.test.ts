@@ -79,10 +79,10 @@ describe("the audit-seam check, on the server-only seam's auditListSubject", () 
 
     describe('where the server seam does not load', () => {
         /** An app directory whose server seam source is `source`, and whose seam import throws as `server-only` does. */
-        function appWithServerSeam(source: string): string {
+        function appWithServerSeam(source: string, file = 'server.ts'): string {
             const appDir = makeTestTmpDir('audit-seam-server-')
             mkdirSync(path.join(appDir, 'src/app-config'), { recursive: true })
-            writeFileSync(path.join(appDir, 'src/app-config/server.ts'), source)
+            writeFileSync(path.join(appDir, 'src/app-config', file), source)
             vi.doMock('@sssb/app-config/server', () => {
                 throw new Error('This module cannot be imported from a Client Component module (server-only)')
             })
@@ -120,6 +120,30 @@ describe("the audit-seam check, on the server-only seam's auditListSubject", () 
             const appDir = appWithServerSeam('export const note = 1')
             writeFileSync(path.join(appDir, 'src/app-config/server.mjs'), 'export const auditListSubject = () => ({})')
             await expect(run({ appDir })).rejects.toThrow(/exports auditListSubject/)
+        })
+
+        it('fails a seam that exports the CommonJS way, which may export anything', async () => {
+            for (const [file, source] of [
+                ['server.js', 'exports.auditListSubject = () => ({})'],
+                ['server.cjs', 'module.exports = require("./registry")'],
+                ['server.cjs', "module['exports'] = {}"],
+                ['server.js', 'Object.assign(exports, require("./registry"))'],
+                ['server.mjs', 'exports.note = 1'],
+                ['server.ts', 'const registry = {}\nexport = registry'],
+                ['server.cts', 'export = {}'],
+            ] as const) {
+                const appDir = appWithServerSeam(source, file)
+                await expect(run({ appDir }), `${file}: ${source}`).rejects.toThrow(/exports auditListSubject/)
+                vi.resetModules()
+            }
+        })
+
+        it('does not take a property named exports for a CommonJS export', async () => {
+            const appDir = appWithServerSeam(
+                'const config = { exports: 1 }\nexport const note = config.exports\n// module.exports = {}\n',
+                'server.js',
+            )
+            expect(await found({ appDir })).toEqual([])
         })
 
         it('does not fail on an export * as a namespace, which exports no such name', async () => {

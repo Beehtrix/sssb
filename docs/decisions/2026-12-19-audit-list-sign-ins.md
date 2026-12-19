@@ -26,7 +26,8 @@ it.
 - **The conformance option stands in only for a seam that cannot load.** Under Vitest a server seam that imports the
   app's registry cannot load (`server-only`); the `audit-seam` check then judges the suite's `auditListSubject` option
   when given. Without it, a seam whose source may export `auditListSubject` (read with TypeScript: a declaration, an
-  `export { … }` naming it, an `export * from`, a destructured export) fails the check, since its subject would go
+  `export { … }` naming it, an `export * from`, a destructured export, and any CommonJS export, `export =`,
+  `module.exports` or the name `exports`, which may carry any name) fails the check, since its subject would go
   unjudged; one whose source names none leaves the audit seam's export to be judged alone. A seam that loads is judged
   as it is.
 
