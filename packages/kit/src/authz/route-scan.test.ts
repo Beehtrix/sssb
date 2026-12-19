@@ -3,7 +3,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import {
     type Gate,
     type KitCallee,
@@ -6923,7 +6923,12 @@ describe("a framework calls gate is the kit's function, by the file its import l
         }
 
         describe.each(['copy', 'pnpm-store'] as const)('%s', (shape) => {
-            const base = installedKit(shape)
+            // Installed when the shape's tests run, not when the file is collected: a run that selects other tests pays
+            // nothing, and a copy that throws fails these tests rather than the whole file.
+            let base = ''
+            beforeAll(() => {
+                base = installedKit(shape)
+            })
             let caseIn = 0
             /** The framework's verdict on the POST of `files`' `route.ts`, written in an app beside the installed kit. */
             function verdictIn(rel: string, files: Record<string, string>): string | undefined {
