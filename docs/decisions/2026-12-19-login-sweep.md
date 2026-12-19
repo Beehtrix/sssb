@@ -3,8 +3,9 @@
 2026-12-19 · `fix/login-code-sweep` · safeinsights/sssb#1003, safeinsights/sssb#1010
 
 Phase 2's untraded command-line login codes (`cli_login_codes`, 0040) stayed in their table after they expired until
-their person approved again or was erased, and phase 3's device requests and rate windows (`device_logins`,
-`device_login_rates`, 0043) were deleted only by a poll that saw the end. The scheduled tick now sweeps all three
+their person approved again or was erased; phase 3's device requests (`device_logins`, 0043) were deleted only by a
+poll that saw their end or with their person, and its rate windows (`device_login_rates`) only by an erasure, which
+deletes its person's lookup window. The scheduled tick now sweeps all three
 (migration 0045, `packages/kit/src/server-lib/login-sweep.ts`).
 
 **An owner-only definer, not a grant.** `app_user` already has DELETE on the three tables, but the sweep must skip a row
