@@ -11,7 +11,7 @@ import type { ErasureLogDeps } from '../server-lib/erasure-log'
 import { simulatedDevServer } from './dev-server'
 import { fakeAnalytics } from './fake/analytics'
 import { simulatedAuth } from './fake/simulated-auth'
-import { fakeDb } from './fake/db'
+import { fakeDb, installWorldClock } from './fake/db'
 import { devErasureLogKey } from './fake/erasure-log-key'
 import { simulatedPorts, type SimulatedPorts } from './simulated-ports'
 import { lazyJobs } from './lazy-jobs'
@@ -130,6 +130,8 @@ const optional: SimulatedPorts = real
 // The simulated world runs the deployment's auth tenancy when its environment sets one (./fake/simulated-auth.ts).
 export const auth: AuthPort = real?.auth ?? simulatedAuth()
 export const db: DbPort = real?.db ?? fakeDb
+// A simulated world's expiries are judged on the world clock from the first request, before any query installs it.
+if (!real) installWorldClock()
 export const storage: StoragePort = optional.storage
 /**
  * `storage` where the app uses storage, and null where it declared `none` (`params.ports.storage`): what a caller hands

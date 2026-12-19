@@ -12,6 +12,7 @@ import {
     type SenderVerdict,
 } from '../core/inbound-email'
 import { recordAuditEventIn } from '../db/audit'
+import { currentInstant } from '../db/family'
 import { orgIdentityForSlug } from '../db/org-lookup'
 import {
     claimInboundRun,
@@ -316,7 +317,7 @@ export async function intakeInboundEmail(db: DbPort, auth: AuthPort, input: Inta
     const heldElsewhere = async (row: FiledInboundEmail, handlerSlug: string): Promise<IntakeOutcome> => {
         if (row.status !== 'received') return redelivered(row, outcomeStatus(row.status))
         const startedAt = row.handlerStartedAt === null ? Number.NaN : Date.parse(row.handlerStartedAt)
-        if (Date.now() - startedAt < inboundRunInFlightMs(deploymentServerTimeoutMs())) {
+        if (currentInstant().getTime() - startedAt < inboundRunInFlightMs(deploymentServerTimeoutMs())) {
             throw new InboundRunInFlightError(row.id)
         }
         const marked = await setInboundStatusIfReceived(

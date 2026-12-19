@@ -16,7 +16,8 @@ import { dataDir } from './data-dir'
  *
  * REAL MODE NEVER TOUCHES THIS. worldNow() is only reached behind simulated mode: `runScheduledTick` and the personal-data
  * routes' `routeNow()` call it behind an `isSimulated` guard, the Simulator routes are simulated-mode-gated, and `fakeDb.now` (which dates
- * audit rows) is a member of the FAKE database, which a real build never selects. So the offset is structurally
+ * audit rows, and which `family.currentTime()` and `currentInstant()` read through `installWorldClock`) is a member of the
+ * FAKE database, which a real build never selects. So the offset is structurally
  * unreachable in a real build — real time is always real time. Same containment shape as the fake-only webhook
  * secret helper pulled into shared glue behind isSimulated (packages/kit/src/service-auth/webhook.ts).
  */

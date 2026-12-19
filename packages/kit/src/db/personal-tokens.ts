@@ -2,7 +2,7 @@ import type { Transaction } from 'kysely'
 import type { Credential } from '../core/abilities'
 import type { DbPort } from '../ports/db'
 import { recordAuditEventIn, recordAuditEventsIn } from './audit'
-import { family } from './family'
+import { currentInstant, family } from './family'
 import type { DB } from './schema'
 
 /**
@@ -320,8 +320,9 @@ export async function findAndTouchLivePersonalToken(
             .where((eb) =>
                 eb.or([
                     eb('last_used_at', 'is', null),
-                    // The server's clock, for a write that only saves writes: a skew moves when the next one lands.
-                    eb('last_used_at', '<', new Date(Date.now() - LAST_USED_GRANULARITY_MS)),
+                    // The clock `last_used_at` is stamped on (the world clock, in a simulated world), for a write that only
+                    // saves writes: a skew moves when the next one lands.
+                    eb('last_used_at', '<', new Date(currentInstant().getTime() - LAST_USED_GRANULARITY_MS)),
                 ]),
             )
             .execute()
@@ -372,8 +373,9 @@ export async function findDeadPersonalToken(
             .selectFrom('personal_tokens')
             .select(['id', 'tenant_id', 'org_id', 'user_id', 'revoked_at', 'revoked_reason'])
             .select((eb) => {
-                // The server's clock: a skew of minutes moves nothing that matters at a week.
-                const cutoff = new Date(Date.now() - DEAD_TOKEN_RECORDED_DAYS * DAY_MS).toISOString()
+                // The clock the ends are stamped on (the world clock, in a simulated world): a skew of minutes moves
+                // nothing that matters at a week.
+                const cutoff = new Date(currentInstant().getTime() - DEAD_TOKEN_RECORDED_DAYS * DAY_MS).toISOString()
                 return eb
                     .or([eb('revoked_at', '<=', cutoff), eb('expires_at', '<=', cutoff)])
                     .$castTo<boolean | null>()

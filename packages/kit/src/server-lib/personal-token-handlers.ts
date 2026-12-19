@@ -1,5 +1,6 @@
 import { auth, db } from '../adapters/index'
 import { authorize } from '../authz/authorize'
+import { currentInstant } from '../db/family'
 import { orgIdForSlug } from '../db/org-lookup'
 import { tenantIdForSlug } from '../db/tenant-lookup'
 import type { AuthUser } from '../ports/auth'
@@ -100,7 +101,8 @@ export async function mintPersonalTokenPOST(request: Request): Promise<Response>
         const body = await readJsonObject(request)
         const label = personalTokenLabel(body['label'])
         if (label === null) return Response.json({ error: 'invalid-label' }, { status: 400 })
-        const expiresAt = expiryOf(body, Date.now())
+        // The world clock in a simulated world, which judges the expiry it sets (`family.currentTime()`).
+        const expiresAt = expiryOf(body, currentInstant().getTime())
         if (expiresAt === 'invalid') return Response.json({ error: 'invalid-expiry' }, { status: 400 })
         if (await auth.secondFactorCoversPerson?.()) {
             requireRecentSecondFactor(user, { maxAgeMinutes: MINT_STEP_UP_MINUTES })

@@ -3,6 +3,7 @@ import { auth, db } from '../adapters/index'
 import { describeFailure } from '../adapters/people-directory'
 import { issuedBeforeMembership } from '../authz/authorize'
 import type { Credential } from '../core/abilities'
+import { currentInstant } from '../db/family'
 import { orgIdentityForId } from '../db/org-lookup'
 import { tenantSlugForId } from '../db/personal-data-lookups'
 import {
@@ -269,7 +270,7 @@ export async function issuePersonalToken(input: IssuePersonalTokenInput): Promis
     if (label === null) throw new PersonalTokenRefusedError('invalid-label')
     const expiresAt = input.expiresAt
     if (expiresAt !== null) {
-        const ahead = expiresAt.getTime() - Date.now()
+        const ahead = expiresAt.getTime() - currentInstant().getTime()
         if (!Number.isFinite(ahead) || ahead <= 0 || ahead > PERSONAL_TOKEN_MAX_DAYS * 86_400_000) {
             throw new PersonalTokenRefusedError('invalid-expiry')
         }
