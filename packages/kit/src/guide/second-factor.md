@@ -80,10 +80,11 @@ Read this before touching sign-in, the security page, the second-factor setting,
   in as pending and enrol first.
 - A simulated world models an authenticator app (each code good once, one step ahead of the clock), backup codes, the
   lockout after five wrong codes, the session's record of when it last passed a second factor, and the identity
-  provider's reverification window as SSSB models Clerk's: a person with no second factor whose session's last check
-  (its sign-in, or a password or code since) is older than 10 minutes proves their password before setting one up, and a
-  removal or a renewal asks a code every time. Each simulated person has a password for that step alone (sign-in asks
-  none); `SIMULATED_REVERIFICATION_MINUTES` on the dev server sets another window. It does not model a phone and its
+  provider's reverification window as SSSB models Clerk's: a person with no second factor whose session last proved
+  their first factor (its sign-in, or a password since) more than 10 minutes ago proves their password before setting
+  one up, and a removal or a renewal asks a code every time. Each simulated person has a password for that step alone
+  (sign-in asks none); `SIMULATED_REVERIFICATION_MINUTES` on the dev server sets another window. It is a step to walk,
+  not a protection: the demo fill holds the password, and a long window turns the step off. It does not model a phone and its
   texted codes, an emailed code for a new device, a passkey, Clerk's two-step `multi_factor` check, or Clerk's own
   lockout, and the levels it asks are SSSB's model, not measured: walk those live (cutover row `auth-second-factor`).
   Its secret fields carry the demo fill: a stand-in for the person's authenticator app or password manager ("In Ana's

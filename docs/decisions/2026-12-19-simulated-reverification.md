@@ -11,8 +11,10 @@ password.
 **Decided:**
 
 - **The window, as SSSB models Clerk.** The fake's `second-factor/start` asks a person with no second factor for their
-  password when the session's last check (its sign-in, a password or a code since, whichever is latest) is older than
-  the window. A removal and a renewal ask one code every time, inside the window or past it, because SSSB's real screen
+  password when the session last proved their first factor (its sign-in, or a password since) longer ago than the
+  window, as Clerk measures a person with no second factor from the first factor's half of `fva`. A code does not count:
+  a person who removes their app with a code and sets one up again past the window is asked for the password (the
+  independent review found the first cut counted the code, and the table gained that row). A removal and a renewal ask one code every time, inside the window or past it, because SSSB's real screen
   asks a code itself before either, and that check refreshes the session, so Clerk's window never adds a second one
   there. So the window changes only a set-up. A person who has an app is offered no second set-up, by the screen or the
   fake's store, so no row asks a code before one.
