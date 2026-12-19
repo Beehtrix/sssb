@@ -4,7 +4,7 @@ import { FAILED_SIGN_IN_WINDOW_MS, recordFailedSignIn, recordSessionSignIn } fro
 import { runWithTenant } from './with-tenant'
 
 /**
- * The sign-in rows (migration 0040, safeinsights/sssb#959 and #108), on both drivers and in the owner pass, through the
+ * The sign-in rows (migration 0041, safeinsights/sssb#959 and #108), on both drivers and in the owner pass, through the
  * writers' own statements (./sign-ins.ts) as `app_user`:
  * - a session's `sign-in.succeeded` is written once per tenant, team and session: a second write of the same session
  *   writes nothing; the same session hash in another team of the tenant, or in another tenant, is a row of its own;

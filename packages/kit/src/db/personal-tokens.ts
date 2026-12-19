@@ -98,7 +98,7 @@ export interface NewPersonalToken {
     hash: string
     expiresAt: Date | null
     /** Who the audit row names as having minted it, with the credential they came with; the owner, normally. */
-    audit: { actorUserId: string; credential?: Credential | null }
+    audit: { actorUserId: string; credential?: Credential | null; via?: string }
 }
 
 /**
@@ -224,7 +224,11 @@ export async function insertPersonalToken(
             action: 'personal-token.created',
             subjectType: 'PersonalToken',
             subjectId: row.id,
-            detail: { owner: userId, expires: row.expires_at === null ? 'never' : 'set' },
+            detail: {
+                owner: userId,
+                expires: row.expires_at === null ? 'never' : 'set',
+                ...(token.audit.via === undefined ? {} : { via: token.audit.via }),
+            },
         })
         return rowOf(row)
     })

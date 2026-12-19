@@ -33,17 +33,6 @@ export interface AuthUser {
      * all (`pendingSecondFactor`); a person it does not cover reaches it either way.
      */
     sessionSecondFactor?: SessionSecondFactor
-    /**
-     * That THIS session began before a second factor now on the person's account was added (safeinsights/sssb#806), as
-     * the identity provider's adapter tells it: SSSB's Clerk adapter records the factors it sees on the account, and when
-     * it first saw each. A step-up (`requireRecentSecondFactor`, `@sssb/kit/server-lib/second-factor`) refuses such a
-     * session with `signInAgain`, whatever its `sessionSecondFactor`: someone holding a stolen session could have added
-     * the factor themselves (an authenticator app, a phone), so a check with it proves nothing until the person signs in
-     * again. `false` when the session began after every one; absent when the person has no factor, or the adapter does
-     * not say (the simulated one, whose factors are only ever set up by the person, never does). Nothing else reads it:
-     * a required second factor (`AUTH_SECOND_FACTOR`) still counts the session.
-     */
-    sessionPredatesSecondFactor?: boolean
     /** Role in the ACTIVE org (the Clerk org-membership role analog). */
     role: Role
     locale: Locale
@@ -296,26 +285,6 @@ export type AccountDeletion = 'deleted' | 'kept' | 'absent'
  * Server-side auth port (ADR-0003). Sized to what the app needs — never to Clerk's API.
  * The custom Mantine auth UI is the ONLY auth UI; both adapters sit behind it.
  */
-/** One page of the one-time second-factor sweep to read (`AuthPort.sweepSecondFactorsSeen`). */
-export interface SecondFactorSweepPage {
-    /** How many of the provider's users, oldest first, earlier pages read. */
-    offset: number
-    /** The most users this page reads. */
-    limit: number
-    /** Asked before each account: `false` stops the page there, the tick's time being up. */
-    keepGoing: () => boolean
-}
-
-/** What a page of the sweep did. */
-export interface SecondFactorSweepRead {
-    /** The users it finished, from `offset` on, whether or not it wrote: the next page starts after them. */
-    read: number
-    /** The accounts it recorded. */
-    recorded: number
-    /** True when this page read the provider's last user. */
-    last: boolean
-}
-
 export interface AuthPort {
     getCurrentUser(): Promise<AuthUser | null>
     /** @throws AuthRequiredError when signed out */
@@ -406,14 +375,6 @@ export interface AuthPort {
      * signed in, and wherever nothing is required. Optional, as `pendingSecondFactor` is.
      */
     secondFactorCoversPerson?(): Promise<boolean>
-    /**
-     * One page of the one-time sweep (safeinsights/sssb#956) that records, outside any session, the second factors of
-     * every account that has some and no record yet, so a session begun after it passes a step-up
-     * (`AuthUser.sessionPredatesSecondFactor`). The scheduled tick calls it (`runSecondFactorSweep`,
-     * ../server-lib/second-factor-sweep.ts) until a page says `last`, and keeps the offset. Only a provider that
-     * says `sessionPredatesSecondFactor` has it; the simulated one does not, and has nothing to sweep.
-     */
-    sweepSecondFactorsSeen?(page: SecondFactorSweepPage): Promise<SecondFactorSweepRead>
 
     // ---- Personal-data requests (ADR-0016) ----
     // The call site is the framework's personal-data service, which erases or exports a person (safeinsights/sssb#101:

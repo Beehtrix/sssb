@@ -64,7 +64,7 @@ it.
   and a credential never reach either. Under the provider's organizations a person with standing in a bound team is
   recorded; under a fixed org source everyone the port places in the home org, since a sign-in record names only an id
   and is a security record, not a directory of names (the directory there still waits for the app's rule).
-- **Once, by an index, not by a lock.** Migration 0040's partial unique index on `(tenant_id, org_id,
+- **Once, by an index, not by a lock.** Migration 0041's partial unique index on `(tenant_id, org_id,
 (detail->>'session'))` for the verb, and an insert with `ON CONFLICT DO NOTHING`, which needs only the INSERT
   `app_user` holds. The conflict has no target: Kysely's builder cannot name an expression column, and the only other
   unique key a new row can meet is its fresh random id. The insert is one statement that also declines while an erasure
@@ -85,7 +85,7 @@ it.
   team. `PersonCredentialVerifier` is unchanged, so an app's verifier works as before and records nothing: the verb's
   label speaks of a personal API token, which an app's credential is not.
 - **The rate limit is a process map and a check in the same transaction**: at most one row per token per 15 minutes, by
-  the token's row id within its tenant, on the window's own partial index (0040). Two servers refusing the same token at
+  the token's row id within its tenant, on the window's own partial index (0041). Two servers refusing the same token at
   the same instant may both write; a script retrying a dead token writes a row or two, never one per request. A token
   that matches no row names no tenant: a log line at most once a minute, with a count.
 - **The same 401.** The refusal's answer does not depend on whether a row was written, and the recording holds it at

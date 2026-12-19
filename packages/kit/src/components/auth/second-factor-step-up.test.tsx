@@ -37,14 +37,10 @@ afterEach(() => {
     document.body.innerHTML = ''
 })
 
-async function render(
-    client: { verify: () => Promise<SecondFactorChallenge<void>> },
-    locale: 'en' | 'es' = 'en',
-    signInAgain?: () => Promise<boolean | void>,
-) {
+async function render(client: { verify: () => Promise<SecondFactorChallenge<void>> }, locale: 'en' | 'es' = 'en') {
     let run: ((call: () => Promise<Response>) => Promise<Response>) | undefined
     function Harness() {
-        const stepUp = useSecondFactorStepUp(client, { securityHref: '/en/security', signInAgain })
+        const stepUp = useSecondFactorStepUp(client, { securityHref: '/en/security' })
         run = stepUp.run
         return <>{stepUp.dialog}</>
     }
@@ -128,49 +124,6 @@ describe('the step-up dialog', () => {
         expect(await answered).toBe(second)
         expect(call).toHaveBeenCalledTimes(2)
         expect(client.verify).toHaveBeenCalledTimes(1)
-    })
-
-    it('a session older than the authenticator app is told to sign in again, asked for no code, and not retried', async () => {
-        const client = verifier()
-        const { run } = await render(client)
-        const first = stepUp({ enrol: false, signInAgain: true })
-        const call = vi.fn<() => Promise<Response>>().mockResolvedValueOnce(first)
-        const answered = run(call)
-        await flush()
-        expect(byId('second-factor-step-up-sign-in-again')?.textContent).toBe(enFramework.auth.stepUpSignInAgainLead)
-        expect(client.verify).not.toHaveBeenCalled()
-        expect(byId('confirm-identity')).toBeNull()
-        const close = [...document.body.querySelectorAll('button')].find(
-            (button) => button.textContent === enFramework.auth.stepUpClose,
-        )!
-        await act(async () => close.click())
-        expect(await answered).toBe(first)
-        expect(call).toHaveBeenCalledTimes(1)
-    })
-
-    it('offers no sign-out of its own when the host gives none', async () => {
-        const { run } = await render(verifier())
-        void run(vi.fn<() => Promise<Response>>().mockResolvedValueOnce(stepUp({ signInAgain: true })))
-        await flush()
-        expect(byId('second-factor-step-up-sign-in-again')).not.toBeNull()
-        expect(byId('second-factor-step-up-sign-in-again-action')).toBeNull()
-    })
-
-    it("offers the host's sign-out and sign-in again, and offers it again when it could not (safeinsights/sssb#956)", async () => {
-        const signInAgain = vi.fn<() => Promise<boolean>>().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
-        const { run } = await render(verifier(), 'en', signInAgain)
-        void run(vi.fn<() => Promise<Response>>().mockResolvedValueOnce(stepUp({ signInAgain: true })))
-        await flush()
-        const action = byId('second-factor-step-up-sign-in-again-action')!
-        expect(action.textContent).toBe(enFramework.auth.stepUpSignInAgainAction)
-        await act(async () => action.click())
-        await flush()
-        expect(signInAgain).toHaveBeenCalledTimes(1)
-        // It could not: the button is offered again, not left spinning.
-        expect(byId('second-factor-step-up-sign-in-again-action')?.hasAttribute('data-loading')).toBe(false)
-        await act(async () => byId('second-factor-step-up-sign-in-again-action')!.click())
-        await flush()
-        expect(signInAgain).toHaveBeenCalledTimes(2)
     })
 
     it('a cancel ends it with the refusal, calls nothing again, and cancels the check', async () => {
@@ -293,11 +246,8 @@ describe('the step-up dialog', () => {
 
 describe('stepUpOf', () => {
     it('reads only a 403 that names the step-up, and leaves the body readable', async () => {
-        expect(await stepUpOf(stepUp())).toEqual({ enrol: false, signInAgain: false })
-        expect(await stepUpOf(stepUp({ enrol: true }))).toEqual({ enrol: true, signInAgain: false })
-        expect(await stepUpOf(stepUp({ signInAgain: true }))).toEqual({ enrol: false, signInAgain: true })
-        // Only `true` itself: a string, a number or anything truthy is not the flag.
-        expect(await stepUpOf(stepUp({ signInAgain: 'true' }))).toEqual({ enrol: false, signInAgain: false })
+        expect(await stepUpOf(stepUp())).toEqual({ enrol: false })
+        expect(await stepUpOf(stepUp({ enrol: true }))).toEqual({ enrol: true })
         expect(await stepUpOf(Response.json(STEP_UP, { status: 401 }))).toBeNull()
         expect(await stepUpOf(Response.json({ error: 'forbidden' }, { status: 403 }))).toBeNull()
         expect(await stepUpOf(new Response('not json', { status: 403 }))).toBeNull()

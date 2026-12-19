@@ -56,8 +56,6 @@
         "stepUpTitle": "Confirma que eres tú para continuar",
         "stepUpEnrolLead": "Esto requiere un código de una aplicación de autenticación y aún no has configurado ninguna. Configura una y vuelve a intentarlo.",
         "stepUpEnrolLink": "Configurar una aplicación de autenticación",
-        "stepUpSignInAgainLead": "Tu sesión comenzó antes de que se añadiera un segundo factor a tu cuenta, así que no puede confirmar esto. Cierra la sesión, vuelve a iniciarla y vuelve a intentarlo.",
-        "stepUpSignInAgainAction": "Cerrar sesión e iniciarla de nuevo",
         "stepUpFailed": "No se pudo comprobar tu segundo factor. Vuelve a intentarlo más tarde.",
         "stepUpClose": "Cerrar",
         "securityTitle": "Seguridad",
@@ -729,6 +727,32 @@
             "revokeFailed": "No se pudo revocar el token. Inténtelo de nuevo."
         }
     },
+    "cliLogin": {
+        "title": "Iniciar sesión de una herramienta de línea de comandos",
+        "intro": "Al aprobar, esta herramienta recibe un token de API personal que actúa como tú en el equipo {team}.",
+        "address": "La herramienta espera en {address}. Apruébalo solo si la iniciaste en tu terminal.",
+        "labelLabel": "Nombre del token",
+        "defaultLabel": "Herramienta de línea de comandos",
+        "expiryLabel": "Caduca",
+        "expiryDays": "{days} días",
+        "expiryNever": "Nunca",
+        "approve": "Aprobar",
+        "deny": "Denegar",
+        "done": "Aprobado. Puede volver a su terminal.",
+        "denied": "Denegado. Puede volver a su terminal.",
+        "invalidRedirect": "Este enlace de inicio de sesión no es válido.",
+        "invalidRequest": "La solicitud de la herramienta no es válida.",
+        "returnToTool": "Volver a la herramienta",
+        "errors": {
+            "failed": "No se pudo aprobar. Inténtelo de nuevo.",
+            "invalid-request": "La solicitud de la herramienta no es válida.",
+            "invalid-label": "Introduzca un nombre de token de hasta 100 caracteres.",
+            "invalid-expiry": "Esa caducidad no está permitida.",
+            "erasing": "Sus datos se están borrando, por lo que no se puede crear un token.",
+            "too-many": "Demasiados inicios de sesión aprobados hoy. Vuelve a intentarlo mañana.",
+            "late": "Tardó demasiado. Vuelve a aprobar."
+        }
+    },
     "personalDataRequests": {
         "title": "Solicitudes de datos personales",
         "error": "No funcionó y no cambió nada. Revisa los datos e inténtalo de nuevo.",
@@ -874,6 +898,9 @@
             "sign-in": {
                 "succeeded": "inició sesión",
                 "failed": "intentó usar un token de API personal que ya no funciona"
+            },
+            "cli-login": {
+                "approved": "aprobó un inicio de sesión desde la línea de comandos"
             },
             "personal-data": {
                 "erasure-requested": "pidió borrar los datos de una persona",

@@ -835,7 +835,7 @@ The trail records sign-ins, which the list groups under "Sign-ins" (`sign-ins`, 
   SHA-256 of the identity provider's session id (`AuthUser.session`), and `startedAt` where the provider says (the
   simulated world does; Clerk's session token does not). Under the provider's organizations it is written for a person
   with standing in a team bound to its provider organization; under a fixed org source, for everyone the port places
-  in the home org. Migration 0040's partial unique index keeps it to one row however many servers see the session at
+  in the home org. Migration 0041's partial unique index keeps it to one row however many servers see the session at
   once, and a process asks the database once per session per team; the write holds a request at most a second and
   never fails one.
 - **`sign-in.failed`**, a personal API token refused against its own stored token ("People who call with a personal
@@ -1176,8 +1176,14 @@ their data; a token stops when it is revoked, when it expires, and when its pers
 A stopped token that is sent again is a 401 like any other, and SSSB's verifier writes `sign-in.failed` on its team's
 audit trail, as its owner, with the token as the credential and the reason (`revoked`, `expired` or `standing`), at
 most once per token in 15 minutes ("Showing the audit trail"). A token that matches no stored token names no team: it is
-a line in the server's log, at most one a minute. A command-line login your app approves itself (a loopback or device login: SSSB's own are later phases of #108) issues
-its token with `issuePersonalToken` after its own `authorize` and step-up.
+a line in the server's log, at most one a minute.
+A command-line tool on the person's own machine gets its token through SSSB's loopback login: the CLI opens your
+approval page with a PKCE challenge and its `127.0.0.1` redirect, the person approves from their session, and the CLI
+trades the one-time code it is sent back for a token. Mount the kit's two handlers
+(`@sssb/kit/server-lib/cli-login-handlers`) and the approval screen as the guide's `callers-and-tokens` topic says, and
+copy SSSB's reference client into your CLI (SSSB's recipe `docs/recipes/cli-login.md`). A login your app approves
+itself (a device login for a machine with no browser: SSSB's is a later phase of #108) issues its token with
+`issuePersonalToken` after its own `authorize` and step-up.
 
 A route a person may call from a command-line tool, with a personal API token, as well as from the browser with their
 session, resolves its caller with `requirePersonCaller` (`@sssb/kit/server-lib/person-caller`) and authorizes the actor

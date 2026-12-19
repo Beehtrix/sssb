@@ -18,7 +18,7 @@ import { describeFailure, type SeenSession, unavailable } from './people-directo
  *   fixed org source, everyone the port places in the home org, since the port signs no one else in there.
  * - **What.** The row names the person and a hash of the session's id (the first 16 hex digits of its SHA-256), never
  *   the id, and when the session began where the adapter says (./../db/sign-ins.ts writes it).
- * - **Once.** Migration 0040's partial unique index holds one row per tenant, team and session hash, however many
+ * - **Once.** Migration 0041's partial unique index holds one row per tenant, team and session hash, however many
  *   servers see the session first at the same moment. A process remembers the keys it has settled (written, or already
  *   there), at most {@link REMEMBERED} of them before it forgets them all, so a session costs one write per team per
  *   process, and no database call after it.

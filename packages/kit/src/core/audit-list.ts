@@ -58,6 +58,7 @@ export const FRAMEWORK_AUDIT_GROUPS = {
         'audit.purged',
         'personal-token.created',
         'personal-token.revoked',
+        'cli-login.approved',
     ],
     // Failed sign-ins are listed only when the reader asks (`AuditListQuery.failed`), whatever group is chosen.
     'sign-ins': ['sign-in.succeeded', 'sign-in.failed'],

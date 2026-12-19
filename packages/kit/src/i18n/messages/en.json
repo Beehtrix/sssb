@@ -56,8 +56,6 @@
         "stepUpTitle": "Confirm it is you to continue",
         "stepUpEnrolLead": "This needs a code from an authenticator app, and you have none set up yet. Set one up, then try again.",
         "stepUpEnrolLink": "Set up an authenticator app",
-        "stepUpSignInAgainLead": "Your session began before a second factor was added to your account, so it cannot confirm this. Sign out and sign in again, then try again.",
-        "stepUpSignInAgainAction": "Sign out and sign in again",
         "stepUpFailed": "Your second factor could not be checked. Try again later.",
         "stepUpClose": "Close",
         "securityTitle": "Security",
@@ -729,6 +727,32 @@
             "revokeFailed": "The token could not be revoked. Try again."
         }
     },
+    "cliLogin": {
+        "title": "Sign in a command-line tool",
+        "intro": "Approving gives this tool a personal API token that acts as you in the team {team}.",
+        "address": "The tool is waiting at {address}. Approve only if you started it in your terminal.",
+        "labelLabel": "Token name",
+        "defaultLabel": "Command-line tool",
+        "expiryLabel": "Expires",
+        "expiryDays": "{days} days",
+        "expiryNever": "Never",
+        "approve": "Approve",
+        "deny": "Deny",
+        "done": "Approved. You can return to your terminal.",
+        "denied": "Denied. You can return to your terminal.",
+        "invalidRedirect": "This sign-in link is not valid.",
+        "invalidRequest": "The request from the tool is not valid.",
+        "returnToTool": "Return to the tool",
+        "errors": {
+            "failed": "Could not approve. Try again.",
+            "invalid-request": "The request from the tool is not valid.",
+            "invalid-label": "Enter a token name of up to 100 characters.",
+            "invalid-expiry": "That expiry is not allowed.",
+            "erasing": "Your data is being erased, so a token cannot be made.",
+            "too-many": "Too many sign-ins approved today. Try again tomorrow.",
+            "late": "That took too long. Approve again."
+        }
+    },
     "personalDataRequests": {
         "title": "Personal data requests",
         "error": "That did not work, and nothing changed. Check the details and try again.",
@@ -874,6 +898,9 @@
             "sign-in": {
                 "succeeded": "signed in",
                 "failed": "tried to use a personal API token that no longer works"
+            },
+            "cli-login": {
+                "approved": "approved a command-line sign-in"
             },
             "personal-data": {
                 "erasure-requested": "asked for a person's data to be erased",

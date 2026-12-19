@@ -21,7 +21,7 @@ interface PersonColumn {
 }
 
 /**
- * The framework's columns that name a person: those `sssb_erase_person` (migration 0023, replaced by 0024, 0028 and 0039)
+ * The framework's columns that name a person: those `sssb_erase_person` (migration 0023, replaced by 0024, 0028, 0039 and 0040)
  * erases by them, and the request table's own subject (a restored database can hold a request that still names them,
  * an export's included).
  * A value only inside a JSON document (an audit row's `detail`, a job's `payload`) is not a candidate: the person it
@@ -33,6 +33,7 @@ export const FRAMEWORK_PERSON_COLUMNS: readonly PersonColumn[] = [
     { table: 'people_directory', column: 'user_id', match: 'id' },
     { table: 'people_directory', column: 'email', match: 'email' },
     { table: 'personal_tokens', column: 'user_id', match: 'id' },
+    { table: 'cli_login_codes', column: 'user_id', match: 'id' },
     { table: 'agreement_acceptances', column: 'user_id', match: 'id' },
     { table: 'audit_events', column: 'actor_user_id', match: 'id' },
     { table: 'audit_events', column: 'actor_user_id', match: 'email' },

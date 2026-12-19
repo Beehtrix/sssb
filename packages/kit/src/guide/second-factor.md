@@ -38,7 +38,8 @@ Read this before touching sign-in, the security page, the second-factor setting,
   identity provider then counts it (Clerk does, with no new sign-in: cutover row `auth-second-factor`), with signing in
   again as the fallback.
 - Before an action that outlives the session or reaches what a stolen session should not (minting a personal token,
-  approving a command-line sign-in, granting someone a role, sending an invitation, creating a webhook endpoint), ask
+  approving a command-line sign-in (SSSB's `approveCliLoginPOST` does), granting someone a role, sending an invitation,
+  creating a webhook endpoint), ask
   for a recent second factor on the route's own path, after `authorize(...)`, where the deployment requires one of the
   person: `if (await auth.secondFactorCoversPerson?.()) requireRecentSecondFactor(user, { maxAgeMinutes: 10 })`, with
   `requireRecentSecondFactor` from `@sssb/kit/server-lib/second-factor`. It throws `SecondFactorStepUpError`
@@ -46,7 +47,7 @@ Read this before touching sign-in, the security page, the second-factor setting,
   the stricter choice: it asks every person on that route for a recent factor, the setting off included, and sends one
   with no authenticator app to set one up first. Nothing holds your own routes to it: SSSB's own helpers step up only
   team management (the teams-and-audit topic) and personal data (below). `src/app/api/respond.ts` already answers it, through the kit's
-  `mapPortError`, with 403 `{ error: 'second-factor-step-up', maxAgeMinutes, enrol, signInAgain? }` (`enrol` is true for
+  `mapPortError`, with 403 `{ error: 'second-factor-step-up', maxAgeMinutes, enrol }` (`enrol` is true for
   a person with no authenticator app: nothing set up, or a phone alone, which a step-up cannot ask for): add no mapping
   of your own for it (an error of your own goes in `mapPortErrors`, before the kit's). Make the call from the browser through
   `useSecondFactorStepUp` (`@sssb/kit/components/auth/second-factor-step-up`), which asks for a code on SSSB's own dialog
@@ -61,18 +62,15 @@ Read this before touching sign-in, the security page, the second-factor setting,
   `stepUpForPersonalData(user)` alone and a 204, after the same lookup and `authorize` as the download
   (`@sssb/kit/server-lib/personal-data-routes`), and let the browser navigate only after that 204, made through the
   hook's `run`.
-- A step-up refuses a session that began before a second factor now on the person's account was added, however recent
-  its check (`signInAgain: true`; `AuthUser.sessionPredatesSecondFactor`): someone holding only a stolen session could
-  have added that factor, an authenticator app or a phone, through the identity provider's own API. The dialog asks for
-  no code then and tells the person to sign out and sign in again; given `signInAgain` (`useStepUp` gives it), it
-  offers a button that does, and brings them back to the screen once they have. In real mode SSSB records the factors
-  it sees on the account, and when it first saw each, in the account's private metadata under `sssbSecondFactorsSeen`,
-  so a person signs in again once after adding a factor before a step-up passes. A person who already had one when you
-  upgraded is recorded by a one-time sweep the scheduled tick runs over the identity provider's users, outside any
-  session; a session they begin after the sweep reaches their account passes, and one begun before it signs in again
-  once. Leave that key alone
-  in your own Clerk code, and never replace a user's private metadata whole (`replaceUserMetadata`), which drops it and
-  sends everyone with a factor to sign in again.
+- A step-up proves only that the session passed a check recently, never that the factor is the person's own. That is
+  the identity provider's to keep: Clerk asks a session for a check of its strongest factor, made within its
+  reverification window (10 minutes by default), before it adds or removes a second factor, a passkey, an email address
+  or an external account, or sets a password. Outside the window someone holding only a stolen session cannot add their
+  own authenticator app; inside it they can change the account's factors and password, so keep the window at or below
+  the smallest `maxAgeMinutes` your routes ask for. Clerk has it on for new applications, and an existing one
+  activates it on the dashboard's Updates page: confirm it on each instance before you go live (cutover
+  row `auth-second-factor`). The real auth adapter logs `SSSB auth: Clerk reverification is off` when the instance says
+  so: alert on it.
 - Turning the setting on revokes no token minted before, and credentials with no session, personal tokens and inbound
   mail, are not covered by it or by the step-up.
 - An account with no factor set up is protected only once its owner sets one up: whoever holds its password can sign

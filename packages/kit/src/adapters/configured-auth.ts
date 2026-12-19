@@ -46,8 +46,6 @@ export interface ProviderIdentity {
     secondFactor?: SecondFactorState
     /** `AuthUser.sessionSecondFactor`: that this session passed a second factor; left out when it has not. */
     sessionSecondFactor?: SessionSecondFactor
-    /** `AuthUser.sessionPredatesSecondFactor`: left out when the provider does not say. */
-    sessionPredatesSecondFactor?: boolean
     locale: Locale
     /** `AuthUser.timeZone`: the person's display time zone, left out when they have set none. */
     timeZone?: string
@@ -696,9 +694,6 @@ export function configuredAuth(
                 emailVerified: identity.emailVerified,
                 ...(identity.secondFactor ? { secondFactor: identity.secondFactor } : {}),
                 ...(identity.sessionSecondFactor ? { sessionSecondFactor: identity.sessionSecondFactor } : {}),
-                ...(identity.sessionPredatesSecondFactor === undefined
-                    ? {}
-                    : { sessionPredatesSecondFactor: identity.sessionPredatesSecondFactor }),
                 locale: identity.locale,
                 ...(identity.timeZone === undefined ? {} : { timeZone: identity.timeZone }),
                 role: fixed.role,
@@ -993,9 +988,6 @@ export function configuredAuth(
             }
             return base.setActiveOrg(orgSlug)
         },
-
-        // The one-time second-factor sweep is the provider's alone: it reads every account, so no tenant confines it.
-        ...(base.sweepSecondFactorsSeen && { sweepSecondFactorsSeen: base.sweepSecondFactorsSeen }),
 
         // Personal-data requests: the provider's operations, confined to the tenant as these settings place people. On
         // the defaults the adapter's own, which are the same confinement over the same operations (each adapter builds

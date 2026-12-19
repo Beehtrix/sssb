@@ -34,7 +34,7 @@ export interface SessionSighting {
 
 /**
  * Records `sign-in.succeeded` for a session in a team, in ONE statement, at most once: the partial unique index of
- * migration 0040 (`audit_events_sign_in_session_key`) holds one row per tenant, team and session hash, and the insert
+ * migration 0041 (`audit_events_sign_in_session_key`) holds one row per tenant, team and session hash, and the insert
  * does nothing on a conflict. The row's time is the world clock where there is one (`DbPort.now`), else the database's
  * own; its actor and subject are the person, its credential the session (with no id: the hash is in the detail).
  *
@@ -110,7 +110,7 @@ export async function recordSessionSignIn(db: DbPort, sighting: SessionSighting,
                 'detail',
             ])
             .expression(source)
-            // No conflict target: the only unique key a new row can meet is 0040's partial index (the id is a fresh
+            // No conflict target: the only unique key a new row can meet is 0041's partial index (the id is a fresh
             // random uuid), whose expression column Kysely's builder cannot name.
             .onConflict((oc) => oc.doNothing())
             .executeTakeFirst()
@@ -140,7 +140,7 @@ export const FAILED_SIGN_IN_WINDOW_MS = 15 * 60 * 1_000
  * {@link FAILED_SIGN_IN_WINDOW_MS} (by the world clock where there is one, else the server's): the check and the insert
  * share a transaction, so a token refused on many servers at once writes a row or two, never one per request. Returns
  * whether it wrote one. The actor is the owner, with the token as the credential (`api-token` and its id) and as the
- * subject (`PersonalToken`). The window's check reads migration 0040's `audit_events_sign_in_failed_idx`.
+ * subject (`PersonalToken`). The window's check reads migration 0041's `audit_events_sign_in_failed_idx`.
  */
 export async function recordFailedSignIn(db: DbPort, refused: FailedSignIn): Promise<boolean> {
     const now = db.now?.() ?? new Date()

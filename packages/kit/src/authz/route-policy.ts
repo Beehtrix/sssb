@@ -99,6 +99,14 @@ export const EXEMPT_FILES: Readonly<Record<string, Exemption>> = {
         reason: 'invite acceptance is authorized by possession of the invite token, before any membership exists',
         mustMatch: { kind: 'calls', callees: ['acceptInvite'] },
     },
+    'cli-login/token/route.ts': {
+        reason:
+            "a command-line login's trade (safeinsights/sssb#108): a CLI that is nobody yet turns the one-time code a " +
+            'person approved from their own session, and its PKCE verifier, into a personal API token for that person; ' +
+            'possession of the code and verifier authorizes it, as an invitation id authorizes its acceptance, and the ' +
+            'approval is where authorize(...) and the step-up ran',
+        mustMatch: { kind: 'calls', callees: ['redeemCliLoginCode'] },
+    },
     'storage-upload/route.ts': {
         reason:
             'simulated-mode-only (404 in real) upload endpoint — the local twin of an S3 presigned POST (multipart) and of a presigned PUT, ' +

@@ -134,6 +134,11 @@ export interface IssuePersonalTokenInput {
      * session, normally (`{ kind: 'session', id: null }`).
      */
     credential?: Credential | null
+    /**
+     * How the token was asked for, recorded on the audit row as `via`: a lower-case slug of up to 32 characters, such as
+     * SSSB's `cli-login`. Absent for a mint on the profile.
+     */
+    via?: string
 }
 
 /** A minted token: its text, shown to the person once, and its row as their list shows it. */
@@ -175,6 +180,9 @@ export async function issuePersonalToken(input: IssuePersonalTokenInput): Promis
     if (userId === '' || userId.includes(':')) {
         throw new Error("issuePersonalToken: the user id must be a person's (not empty, no colon)")
     }
+    if (input.via !== undefined && !/^[a-z][a-z0-9-]{0,31}$/.test(input.via)) {
+        throw new Error('issuePersonalToken: via must be a lower-case slug of up to 32 characters')
+    }
     const label = personalTokenLabel(input.label)
     if (label === null) throw new PersonalTokenRefusedError('invalid-label')
     const expiresAt = input.expiresAt
@@ -192,7 +200,11 @@ export async function issuePersonalToken(input: IssuePersonalTokenInput): Promis
         label,
         hash: hashOf(token),
         expiresAt,
-        audit: { actorUserId: userId, credential: input.credential ?? null },
+        audit: {
+            actorUserId: userId,
+            credential: input.credential ?? null,
+            ...(input.via === undefined ? {} : { via: input.via }),
+        },
     })
     if (typeof stored === 'string') throw new PersonalTokenRefusedError(stored)
     return { token, row: stored }
