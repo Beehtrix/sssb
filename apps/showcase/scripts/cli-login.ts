@@ -1,0 +1,144 @@
+import { spawn } from 'node:child_process'
+import { createHash, randomBytes } from 'node:crypto'
+import { createServer } from 'node:http'
+import { hostname } from 'node:os'
+
+/**
+ * A reference command-line login client for an app on SSSB (safeinsights/sssb#108, phase 2; SSSB's recipe
+ * `docs/recipes/cli-login.md`): what an app's own CLI does to get a personal API token from a person's browser
+ * session. It uses Node's built-ins alone, so an app copies it into its CLI rather than depending on a package. The
+ * showcase's e2e spec drives it against the running app (`tests/e2e/cli-login.spec.ts`).
+ *
+ * 1. Listen on `127.0.0.1`, on a port the system picks, for one redirect to `/callback`.
+ * 2. Make a PKCE verifier and its `S256` challenge, and a random `state`.
+ * 3. Send the person to the app's approval page with the challenge, the loopback redirect, the state and a label.
+ * 4. On the redirect, check the state, then trade the code and the verifier for the token at the app's trade route.
+ *
+ * Run it against a running app: `pnpm exec tsx scripts/cli-login.ts http://localhost:3000`. It prints the approval
+ * address (and tries to open it), then the token. A real CLI stores the token where only its user can read it.
+ */
+
+/** A login in progress. */
+export interface LoopbackLogin {
+    /** The address to open in the person's browser. */
+    approvalUrl: string
+    /** The token once the person approves and the trade succeeds; rejects on a refusal, a bad state or a timeout. */
+    token: Promise<string>
+    /** Stops listening (the login then never completes). */
+    close(): void
+}
+
+export interface LoopbackLoginOptions {
+    /** The app's origin, `http://localhost:3000` or `https://app.example.org`. */
+    origin: string
+    /** The locale of the approval page. */
+    locale?: string
+    /** What to call the token; the person may change it. */
+    label?: string
+    /** How long to wait for the person, in milliseconds. */
+    timeoutMs?: number
+}
+
+/** Starts a login: listens, and answers the approval address and the token to come. */
+export async function startLoopbackLogin(options: LoopbackLoginOptions): Promise<LoopbackLogin> {
+    const origin = options.origin.replace(/\/+$/, '')
+    const verifier = randomBytes(32).toString('base64url')
+    const challenge = createHash('sha256').update(verifier).digest('base64url')
+    const state = randomBytes(16).toString('base64url')
+    let settle: { resolve: (token: string) => void; reject: (error: Error) => void } | null = null
+    const token = new Promise<string>((resolve, reject) => {
+        settle = { resolve, reject }
+    })
+
+    const server = createServer((request, response) => {
+        const url = new URL(request.url ?? '/', 'http://127.0.0.1')
+        if (request.method !== 'GET' || url.pathname !== '/callback') {
+            response.writeHead(404).end()
+            return
+        }
+        const done = (status: number, message: string) => {
+            response.writeHead(status, { 'content-type': 'text/plain; charset=utf-8' }).end(message)
+            server.close()
+        }
+        if (url.searchParams.get('state') !== state) {
+            done(400, 'This sign-in did not come from this terminal. Start again.')
+            settle?.reject(new Error('the redirect carried another state'))
+            return
+        }
+        const refused = url.searchParams.get('error')
+        const code = url.searchParams.get('code')
+        if (refused !== null || code === null) {
+            done(200, 'Sign-in cancelled. You can close this tab.')
+            settle?.reject(new Error(`the sign-in was refused: ${refused ?? 'no code'}`))
+            return
+        }
+        done(200, 'Signed in. You can close this tab and return to your terminal.')
+        fetch(`${origin}/api/cli-login/token`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ code, codeVerifier: verifier, redirectUri }),
+        })
+            .then(async (answer) => {
+                const body = (await answer.json().catch(() => ({}))) as { token?: string; error?: string }
+                if (!answer.ok || typeof body.token !== 'string') {
+                    throw new Error(`the trade was refused: ${answer.status} ${body.error ?? ''}`.trim())
+                }
+                settle?.resolve(body.token)
+            })
+            .catch((error: unknown) => settle?.reject(error instanceof Error ? error : new Error(String(error))))
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const address = server.address()
+    if (address === null || typeof address === 'string') throw new Error('the loopback server has no port')
+    const redirectUri = `http://127.0.0.1:${address.port}/callback`
+
+    const timer = setTimeout(
+        () => {
+            server.close()
+            settle?.reject(new Error('timed out waiting for the sign-in'))
+        },
+        options.timeoutMs ?? 5 * 60 * 1_000,
+    )
+    void token.finally(() => clearTimeout(timer)).catch(() => undefined)
+
+    const params = new URLSearchParams({
+        redirect_uri: redirectUri,
+        code_challenge: challenge,
+        code_challenge_method: 'S256',
+        state,
+        label: options.label ?? `command line on ${hostname()}`.slice(0, 100),
+    })
+    return {
+        approvalUrl: `${origin}/${options.locale ?? 'en'}/cli-login?${params.toString()}`,
+        token,
+        close: () => {
+            clearTimeout(timer)
+            server.close()
+        },
+    }
+}
+
+/** Opens `url` in the system's browser, where the platform has a command for it; the address is printed anyway. */
+function openInBrowser(url: string): void {
+    const command = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open'
+    spawn(command, [url], { stdio: 'ignore', detached: true })
+        .on('error', () => undefined)
+        .unref()
+}
+
+async function main(): Promise<void> {
+    const origin = process.argv[2]
+    if (!origin) throw new Error('usage: tsx scripts/cli-login.ts <app origin>')
+    const login = await startLoopbackLogin({ origin })
+    process.stderr.write(`Approve this sign-in in your browser:\n${login.approvalUrl}\n`)
+    openInBrowser(login.approvalUrl)
+    process.stdout.write(`${await login.token}\n`)
+}
+
+// Run as a script (not when the e2e spec imports it): no `import.meta`, which a CommonJS transform refuses.
+if (/[/\\]cli-login\.ts$/.test(process.argv[1] ?? '')) {
+    main().catch((error: unknown) => {
+        process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`)
+        process.exit(1)
+    })
+}

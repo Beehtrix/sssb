@@ -18,7 +18,21 @@ Read this before accepting a personal API token, a service key, a machine upload
   mints another, never wields `manageAll`, and reaches a session-only subject only where your
   `nonSessionAdministration` names `api-token`. Restoring a database backup brings back tokens revoked after it was
   taken: after a restore, have people revoke their tokens and mint new ones.
-- A login your app approves itself (a command-line tool's loopback or device login) issues its token with
+- SSSB ships a command-line login a CLI on the person's own machine runs (OAuth's for a native app, with PKCE): the
+  CLI listens on `127.0.0.1` or `[::1]`, opens your approval page with its loopback `redirect_uri`, an `S256`
+  `code_challenge`, a `state` and a `label`, the person approves from their session, and the CLI trades the one-time
+  code it is sent back, with its verifier, for a personal API token. Mount the kit's handlers, one line each, from
+  `@sssb/kit/server-lib/cli-login-handlers`, under `src/app/api/`: `cli-login/approve/route.ts` re-exports
+  `approveCliLoginPOST` as POST and `cli-login/token/route.ts` `cliLoginTokenPOST` as POST (the trade, which acts as
+  nobody and passes the authorization check only by SSSB's exemption for that path, so mount it there). Render
+  `CliLoginApproval` (`@sssb/kit/components/cli-login/cli-login-approval`) from a page at `cli-login/` under your locale
+  segment, handing it the page's query and an approve call made through the step-up hook (approving asks for a recent
+  second factor where the deployment requires one). Keep that page outside a layout that sends a signed-out visitor to
+  sign in without the page's query: the page sends them itself, with its whole address (path and query) as `returnTo`
+  for `auth.signInPath`. A code lives five minutes, is used once (a trade whose verifier or redirect does not match
+  spends it), and is erased with its person; the token's audit row says `via: 'cli-login'`. Your CLI copies SSSB's
+  reference client (SSSB's recipe `cli-login`).
+- A login your app approves itself (a device login, say) issues its token with
   `issuePersonalToken({ tenantId, orgId, userId, label, expiresAt })` from `@sssb/kit/server-lib/personal-tokens`. The
   approval is a request from the person's own session that calls
   `authorize(user, orgId, 'create', { type: 'PersonalToken', ownerId: user.id, orgId })` and the step-up

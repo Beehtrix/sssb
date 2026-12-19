@@ -1,5 +1,6 @@
 'use client'
 
+import { Container } from '@mantine/core'
 import { useSearchParams } from 'next/navigation'
 import { Suspense } from 'react'
 import { useStepUp } from '@sssb/kit/components/auth/step-up'
@@ -32,8 +33,11 @@ function Approval({ locale, simulated }: { locale: string; simulated: boolean })
 
 export function CliLoginGlue({ locale, simulated }: { locale: string; simulated: boolean }) {
     return (
-        <Suspense fallback={null}>
-            <Approval locale={locale} simulated={simulated} />
-        </Suspense>
+        // The page's one landmark: SSSB's page screens bring their own `main`, and this card is not one of them.
+        <Container component="main" size="sm" py="xl">
+            <Suspense fallback={null}>
+                <Approval locale={locale} simulated={simulated} />
+            </Suspense>
+        </Container>
     )
 }

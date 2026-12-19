@@ -38,7 +38,8 @@ Read this before touching sign-in, the security page, the second-factor setting,
   identity provider then counts it (Clerk does, with no new sign-in: cutover row `auth-second-factor`), with signing in
   again as the fallback.
 - Before an action that outlives the session or reaches what a stolen session should not (minting a personal token,
-  approving a command-line sign-in, granting someone a role, sending an invitation, creating a webhook endpoint), ask
+  approving a command-line sign-in (SSSB's `approveCliLoginPOST` does), granting someone a role, sending an invitation,
+  creating a webhook endpoint), ask
   for a recent second factor on the route's own path, after `authorize(...)`, where the deployment requires one of the
   person: `if (await auth.secondFactorCoversPerson?.()) requireRecentSecondFactor(user, { maxAgeMinutes: 10 })`, with
   `requireRecentSecondFactor` from `@sssb/kit/server-lib/second-factor`. It throws `SecondFactorStepUpError`
