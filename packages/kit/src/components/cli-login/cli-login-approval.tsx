@@ -7,7 +7,7 @@ import { cliLoginRequestFrom, loopbackRedirectWith } from '../../core/cli-login'
 
 const LABEL_MAX = 100
 const EXPIRY_CHOICES = ['30', '90', '365', 'never'] as const
-const KNOWN_ERRORS = ['invalid-request', 'invalid-label', 'invalid-expiry', 'erasing', 'too-many'] as const
+const KNOWN_ERRORS = ['invalid-request', 'invalid-label', 'invalid-expiry', 'erasing', 'too-many', 'late'] as const
 
 /**
  * The approval page of the command-line login (safeinsights/sssb#108, phase 2): a person signed in approves, or

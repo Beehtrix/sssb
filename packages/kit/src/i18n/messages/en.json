@@ -751,7 +751,8 @@
             "invalid-label": "Enter a token name of up to 100 characters.",
             "invalid-expiry": "That expiry is not allowed.",
             "erasing": "Your data is being erased, so a token cannot be made.",
-            "too-many": "Too many sign-ins approved today. Try again tomorrow."
+            "too-many": "Too many sign-ins approved today. Try again tomorrow.",
+            "late": "That took too long. Approve again."
         }
     },
     "personalDataRequests": {

@@ -238,14 +238,14 @@ async function proveStore(
     // and the take deleted it, as it deletes any code it is handed
     const left = await db.selectFrom('cli_login_codes').select('id').where('code_hash', '=', expiredHash).execute()
     expect(left.length).toBe(0)
-    // an approval deletes the tenant's other expired codes
+    // an approval deletes the person's own expired codes
     const staleHash = hashOf(`stale-${stamp}`)
     await db
         .insertInto('cli_login_codes')
         .values({
             tenant_id: alphaTenantId,
             org_id: orgId,
-            user_id: `clc-someone-else-${stamp}`,
+            user_id: userId,
             code_hash: staleHash,
             code_challenge: 'C'.repeat(43),
             redirect_uri: 'http://127.0.0.1:53682/callback',

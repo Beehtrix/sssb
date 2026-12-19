@@ -81,6 +81,8 @@ export async function startLoopbackLogin(options: LoopbackLoginOptions): Promise
         done(200, 'Signed in. You can close this tab and return to your terminal.')
         fetch(`${origin}/api/cli-login/token`, {
             method: 'POST',
+            // A redirect would re-send the code and the verifier somewhere else, before the app has spent the code.
+            redirect: 'error',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ code, codeVerifier: verifier, redirectUri }),
         })

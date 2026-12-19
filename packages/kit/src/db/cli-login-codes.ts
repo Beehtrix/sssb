@@ -45,8 +45,9 @@ const APPROVE_DEADLINE_MS = 2 * 60 * 1_000
 const APPROVE_DEADLINE_LEAD_MAX_MS = 3 * 60 * 1_000
 
 /**
- * Stores an approval's code with its `cli-login.approved` audit row, in one transaction, and deletes the tenant's codes
- * that have expired (a CLI that never traded leaves one). Returns why it stored nothing:
+ * Stores an approval's code with its `cli-login.approved` audit row, in one transaction, and deletes the person's own
+ * codes that have expired (a CLI that never traded leaves one; a take deletes any code it is handed, and an erasure the
+ * person's codes). Returns why it stored nothing:
  * - `'erasing'` while an erasure of the person in the tenant is running or settling;
  * - `'too-many'` once the person has approved {@link CLI_LOGIN_APPROVALS_MAX_DAILY} logins in the team in a day
  *   (counted from the audit trail, since a code is deleted when it is traded; a soft bound);
@@ -63,7 +64,8 @@ export async function insertCliLoginCode(
     const { tenantId, orgId, userId } = code
     const now = Date.now()
     const deadline = new Date(now + APPROVE_DEADLINE_MS)
-    const since = new Date(now - DAY_MS)
+    // The audit rows counted are stamped by the database port's clock, the Simulator's in a simulated world.
+    const since = new Date((db.now?.() ?? new Date(now)).getTime() - DAY_MS)
     return db.withTenant(tenantId, async (trx) => {
         const source = trx
             .selectNoFrom((eb) => [
@@ -142,9 +144,12 @@ export async function insertCliLoginCode(
             .returning('id')
             .executeTakeFirst()
         if (!stored) return whyNotStored(trx, tenantId, orgId, userId, since)
+        // The person's own expired codes only: an erasure holds the erased person's rows until its pass commits, and
+        // that person cannot get here (the insert refused them), so this waits on no erasure.
         await trx
             .deleteFrom('cli_login_codes')
             .where('tenant_id', '=', tenantId)
+            .where('user_id', '=', userId)
             .where('expires_at', '<=', family.currentTime())
             .execute()
         await recordAuditEventIn(db, trx, {

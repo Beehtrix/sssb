@@ -751,7 +751,8 @@
             "invalid-label": "Introduzca un nombre de token de hasta 100 caracteres.",
             "invalid-expiry": "Esa caducidad no está permitida.",
             "erasing": "Sus datos se están borrando, por lo que no se puede crear un token.",
-            "too-many": "Demasiados inicios de sesión aprobados hoy. Vuelve a intentarlo mañana."
+            "too-many": "Demasiados inicios de sesión aprobados hoy. Vuelve a intentarlo mañana.",
+            "late": "Tardó demasiado. Vuelve a aprobar."
         }
     },
     "personalDataRequests": {
