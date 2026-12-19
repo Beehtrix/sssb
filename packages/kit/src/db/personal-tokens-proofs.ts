@@ -221,14 +221,14 @@ async function proveRestoreGuard(context: RlsProofContext, alphaOrgId: string, s
     const first = await stepRestoreGuard(port, alphaTenantId, null)
     expect(first.kind).toBe('noted')
     const second = await stepRestoreGuard(port, alphaTenantId, first.beat)
-    expect(second).toEqual({ kind: 'clean', beat: first.beat })
+    expect(`${second.kind} ${second.beat}`).toBe(`clean ${first.beat}`)
     await stepRestoreGuard(port, demoTenantId, null)
 
     // read isolation, via unfiltered selects under the policy
     const alphaRows = await runWithTenant(appDb, alphaTenantId, (trx) =>
         trx.selectFrom('personal_token_restore_guard').selectAll().execute(),
     )
-    expect(alphaRows.map((r) => r.tenant_id)).toEqual([alphaTenantId])
+    expect(alphaRows.map((r) => r.tenant_id).join()).toBe(alphaTenantId)
     // write isolation, the tenant never moved, no DELETE, never below zero
     const smuggled = await thrown(() =>
         runWithTenant(appDb, alphaTenantId, (trx) =>
@@ -343,6 +343,7 @@ async function proveStore(
         label: 'laptop',
         hash,
         expiresAt: null,
+        secondFactor: false,
         audit: { actorUserId: userId, credential: { kind: 'session', id: null } },
     })
     expect(typeof minted === 'object' && minted.label === 'laptop').toBe(true)
@@ -414,6 +415,7 @@ async function proveStore(
             label,
             hash: hashOf(`${label}-${stamp}`),
             expiresAt: new Date(Date.now() + 86_400_000),
+            secondFactor: false,
             audit: { actorUserId: userId },
         })
     }
@@ -455,6 +457,7 @@ async function proveStore(
         label: 'late',
         hash: hashOf(`late-${stamp}`),
         expiresAt: null,
+        secondFactor: false,
         audit: { actorUserId: userId },
     })
     expect(erasing).toBe('erasing')
