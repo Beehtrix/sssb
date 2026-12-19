@@ -653,6 +653,10 @@ export const realAuth: AuthPort = {
             emailVerified: primaryEmailVerified(user),
             // The org whose membership was read, for the configured port's binding check.
             providerOrgId: organizationId,
+            // When the membership began: a person removed and added again has a new one (safeinsights/sssb#1009).
+            ...(typeof membership.createdAt === 'number' && Number.isFinite(membership.createdAt)
+                ? { memberSince: new Date(membership.createdAt).toISOString() }
+                : {}),
         }
     },
 

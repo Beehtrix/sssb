@@ -71,20 +71,37 @@ function orgRowsOver(table: OrgBinding[], orgName?: (tenantSlug: string, orgSlug
     return {
         ...(orgName ? { name: orgName } : {}),
         bindings: vi.fn(async (orgSlugs: readonly string[], tenantSlug?: string) =>
-            table.filter(
-                (row) =>
-                    orgSlugs.includes(row.slug) &&
-                    (tenantSlug === undefined || TENANT_OF_ROW[row.tenantId] === tenantSlug),
-            ),
+            table
+                .filter(
+                    (row) =>
+                        orgSlugs.includes(row.slug) &&
+                        (tenantSlug === undefined || TENANT_OF_ROW[row.tenantId] === tenantSlug),
+                )
+                // Each row names its tenant's slug, as SSSB's do, where the stand-in knows the tenant.
+                .map((row): OrgBinding => {
+                    const tenantSlug = TENANT_OF_ROW[row.tenantId]
+                    return tenantSlug === undefined ? row : { ...row, tenantSlug }
+                }),
         ),
         refused: vi.fn<(refusal: OrgBindingRefusal) => Promise<void>>(async () => {}),
     }
 }
 
+/**
+ * The accounts the stand-in provider holds by default, each claiming `harbor`: under a multi tenancy a credential has
+ * standing only in a tenant its account claims (safeinsights/sssb#987).
+ */
+const HARBOR_ACCOUNTS: Record<string, string> = Object.fromEntries(
+    ['user_a', 'user_b', 'user_admin', 'user_target', 'user_other', 'user_peer', 'user_banned'].map((id) => [
+        id,
+        'harbor',
+    ]),
+)
+
 function setup(
     settings: Pick<AuthSettings, 'tenancy' | 'orgSource'> & Partial<Pick<AuthSettings, 'secondFactor'>>,
     identity: ProviderIdentity | null = NOBODY_SPECIAL,
-    accounts: Record<string, string | null | undefined> = {},
+    accounts: Record<string, string | null | undefined> = HARBOR_ACCOUNTS,
     orgName?: (tenantSlug: string, orgSlug: string) => Promise<string | null>,
     table: OrgBinding[] = BOUND_ROWS,
     secondFactorRule?: (person: SecondFactorPerson) => Promise<boolean>,
@@ -135,7 +152,7 @@ function setup(
             byEmail: vi.fn(async () => []),
             revokeInvites: vi.fn(async () => 0),
             removeFromOrgs: vi.fn(async () => 0),
-            orgsOf: vi.fn(async () => []),
+            orgsOf: vi.fn(async (): Promise<string[]> => []),
             clearAppData: vi.fn(async () => {}),
             deleteAccount: vi.fn(async () => 'absent' as const),
         },
@@ -320,7 +337,7 @@ describe('a credential under a multi tenancy names its org by slug alone', () =>
             ...BOUND_ROWS,
             { id: 'row-depot-2', tenantId: 'tenant-lakeside', slug: 'depot', providerOrgId: null },
         ]
-        const { auth, base } = setup({ tenancy: MULTI, orgSource: PROVIDER }, null, {}, undefined, table)
+        const { auth, base } = setup({ tenancy: MULTI, orgSource: PROVIDER }, null, HARBOR_ACCOUNTS, undefined, table)
         expect(await auth.getMember('depot', 'user_a')).toBeNull()
         expect(await auth.listMembers('depot')).toEqual([])
         expect(base.listMembers).not.toHaveBeenCalled()
@@ -328,6 +345,97 @@ describe('a credential under a multi tenancy names its org by slug alone', () =>
         expect(await setup({ tenancy: MULTI, orgSource: PROVIDER }).auth.getMember('depot', 'user_a')).toMatchObject({
             role: 'member',
         })
+    })
+})
+
+describe('a credential under a multi tenancy stands only in a tenant its account claims (safeinsights/sssb#987)', () => {
+    const multi = (accounts: Record<string, string | null | undefined>, table: OrgBinding[] = BOUND_ROWS) =>
+        setup({ tenancy: MULTI, orgSource: PROVIDER }, null, accounts, undefined, table)
+
+    it("stands in a team of the tenant the account claims, and in no other tenant's", async () => {
+        expect(await multi({ user_a: 'harbor' }).auth.getMember('depot', 'user_a')).toMatchObject({ role: 'member' })
+        expect(await multi({ user_a: 'harbor' }).auth.getMember('wharf', 'user_a')).toBeNull()
+        expect(await multi({ user_a: 'lakeside' }).auth.getMember('wharf', 'user_a')).toMatchObject({ role: 'member' })
+    })
+
+    it('has no standing once the claim has moved to another tenant, though the provider still lists the membership', async () => {
+        const { auth, base } = multi({ user_a: 'lakeside' })
+        expect(await auth.getMember('depot', 'user_a', { tenantSlug: 'harbor' })).toBeNull()
+        expect(await auth.getMember('depot', 'user_a', { tenantId: 'tenant-harbor' })).toBeNull()
+        expect(base.getMember).toHaveBeenCalled()
+    })
+
+    it('has none for an account that claims no tenant, that holds no slug there, or that the provider no longer has', async () => {
+        for (const claim of [undefined, null]) {
+            expect(await multi({ user_a: claim }).auth.getMember('depot', 'user_a')).toBeNull()
+        }
+        expect(await multi({}).auth.getMember('depot', 'user_a')).toBeNull()
+    })
+
+    it("has none where the team's row does not name its tenant (a stand-in written before rows did)", async () => {
+        // A tenant the stand-in has no slug for: its rows carry none.
+        const nameless = BOUND_ROWS.map((row) => ({ ...row, tenantId: 'tenant-unnamed' }))
+        expect(await multi({ user_a: 'harbor' }, nameless).auth.getMember('depot', 'user_a')).toBeNull()
+    })
+})
+
+describe('whether the deployment requires a second factor of an account, without its session (safeinsights/sssb#985)', () => {
+    const covering = (secondFactor: AuthSettings['secondFactor'], orgs: string[], roles: Record<string, Role> = {}) => {
+        const made = setup({ tenancy: MULTI, orgSource: PROVIDER, secondFactor }, null)
+        vi.mocked(made.source.accounts.orgsOf).mockResolvedValue(orgs)
+        vi.mocked(made.base.getMember).mockImplementation(async (orgSlug: string) =>
+            orgs.includes(orgSlug)
+                ? { role: roles[orgSlug] ?? 'member', restricted: false, providerOrgId: `org_${orgSlug}` }
+                : null,
+        )
+        return made
+    }
+    const SOME = (scope: { orgs?: string[]; roles?: Role[] }) =>
+        ({
+            kind: 'some',
+            orgs: scope.orgs ?? [],
+            roles: scope.roles ?? [],
+            people: false,
+        }) as AuthSettings['secondFactor']
+
+    it('is false when nothing is required, and true when everyone is, asking the provider nothing', async () => {
+        const off = covering({ kind: 'off' }, ['depot'])
+        expect(await off.auth.secondFactorCoversAccount!('harbor', 'user_a')).toBe(false)
+        const all = covering({ kind: 'all' }, ['depot'])
+        expect(await all.auth.secondFactorCoversAccount!('harbor', 'user_a')).toBe(true)
+        expect(off.source.accounts.orgsOf).not.toHaveBeenCalled()
+        expect(all.source.accounts.orgsOf).not.toHaveBeenCalled()
+    })
+
+    it("judges every bound team of theirs in the tenant, with their role in each, as their session's", async () => {
+        expect(
+            await covering(SOME({ orgs: ['annex'] }), ['depot', 'annex']).auth.secondFactorCoversAccount!(
+                'harbor',
+                'user_a',
+            ),
+        ).toBe(true)
+        expect(
+            await covering(SOME({ roles: ['admin'] }), ['depot', 'annex'], { annex: 'admin' }).auth
+                .secondFactorCoversAccount!('harbor', 'user_a'),
+        ).toBe(true)
+        expect(
+            await covering(SOME({ roles: ['admin'] }), ['depot', 'annex']).auth.secondFactorCoversAccount!(
+                'harbor',
+                'user_a',
+            ),
+        ).toBe(false)
+    })
+
+    it("leaves out a team of another tenant's, and is false for a person with no team in the tenant", async () => {
+        expect(
+            await covering(SOME({ orgs: ['wharf'] }), ['depot', 'wharf']).auth.secondFactorCoversAccount!(
+                'harbor',
+                'user_a',
+            ),
+        ).toBe(false)
+        expect(await covering(SOME({ orgs: ['depot'] }), []).auth.secondFactorCoversAccount!('harbor', 'user_a')).toBe(
+            false,
+        )
     })
 })
 
@@ -412,7 +520,7 @@ describe('an org slug two tenants hold, read in the tenant the caller names (saf
         ...BOUND_ROWS,
         { id: 'row-depot-2', tenantId: 'tenant-lakeside', slug: 'depot', providerOrgId: null },
     ]
-    const twin = () => setup({ tenancy: MULTI, orgSource: PROVIDER }, null, {}, undefined, TWIN)
+    const twin = () => setup({ tenancy: MULTI, orgSource: PROVIDER }, null, HARBOR_ACCOUNTS, undefined, TWIN)
     const HARBOR = [{ tenantSlug: 'harbor' }, { tenantId: 'tenant-harbor' }] as const
     const LAKESIDE = [{ tenantSlug: 'lakeside' }, { tenantId: 'tenant-lakeside' }] as const
 
@@ -854,7 +962,7 @@ describe.each([
         })
 
         it('leaves credentials, which have no session, to the provider membership and the binding', async () => {
-            const { auth } = setup(ALL, null, { user_a: undefined })
+            const { auth } = setup(ALL, null, { user_a: tenancy.kind === 'single' ? undefined : 'harbor' })
             expect(await auth.getMember('depot', 'user_a')).toMatchObject({ role: 'member' })
         })
 
