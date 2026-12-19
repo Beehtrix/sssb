@@ -14,10 +14,10 @@ describe('serverDemoFillSources', () => {
     it("asks for the session's own unless the secret names a person, and for each kind by its own name", async () => {
         const fetch = stubFetch(() => Response.json({ code: '123456' }))
         const sources = serverDemoFillSources('/api/simulator')
-        expect(await sources['authenticator-code']!({ kind: 'authenticator-code' })).toBe('123456')
-        await sources['authenticator-code']!({ kind: 'authenticator-code', person: 'ana' })
-        await sources['backup-code']!({ kind: 'backup-code' })
-        await sources['setup-code']!({ kind: 'setup-code' })
+        expect(await sources['authenticator-code']!.entry({ kind: 'authenticator-code' })).toBe('123456')
+        await sources['authenticator-code']!.entry({ kind: 'authenticator-code', person: 'ana' })
+        await sources['backup-code']!.entry({ kind: 'backup-code' })
+        await sources['setup-code']!.entry({ kind: 'setup-code' })
         expect(fetch.mock.calls.map(([url]) => url)).toEqual([
             '/api/simulator/second-factor/code?kind=authenticator',
             '/api/simulator/second-factor/code?kind=authenticator&person=person%3Aana',
@@ -29,11 +29,20 @@ describe('serverDemoFillSources', () => {
     it('answers nothing for a refusal, a body without a code, and no password source at all', async () => {
         stubFetch(() => new Response(null, { status: 404 }))
         const sources = serverDemoFillSources()
-        expect(await sources['backup-code']!({ kind: 'backup-code' })).toBeNull()
+        expect(await sources['backup-code']!.entry({ kind: 'backup-code' })).toBeNull()
         stubFetch(() => Response.json({ code: null }))
-        expect(await sources['backup-code']!({ kind: 'backup-code' })).toBeNull()
+        expect(await sources['backup-code']!.entry({ kind: 'backup-code' })).toBeNull()
         stubFetch(() => new Response('not json'))
-        expect(await sources['backup-code']!({ kind: 'backup-code' })).toBeNull()
+        expect(await sources['backup-code']!.entry({ kind: 'backup-code' })).toBeNull()
         expect(sources.password).toBeUndefined()
+    })
+
+    it('plays the product a real person would keep each in, and keeps nothing it is handed', () => {
+        const sources = serverDemoFillSources()
+        expect(sources['authenticator-code']?.keeper).toBe('authenticator-app')
+        expect(sources['setup-code']?.keeper).toBe('authenticator-app')
+        expect(sources['backup-code']?.keeper).toBe('password-manager')
+        // SSSB's own codes come from the world's identity provider: nothing in the page saves one.
+        expect(Object.values(sources).some((source) => source?.save !== undefined)).toBe(false)
     })
 })
