@@ -88,6 +88,7 @@ const APPS = readdirSync(path.join(REPO, 'apps')).filter((app) =>
  *   ports?: import('./index.d.ts').OptionalPorts,
  *   auth?: import('./index.d.ts').AuthTenancyParams,
  *   ui?: { timeZone?: string },
+ *   audit?: { retentionDays?: number | undefined },
  *   scheduledTick?: (stack: cdk.Stack) => import('./index.d.ts').ScheduledTickProps,
  *   extra?: (stack: cdk.Stack) => Partial<import('./index.d.ts').SssbAppProps>,
  * }} options

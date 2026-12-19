@@ -160,7 +160,6 @@ describe('the audit purge', () => {
                 actor_user_id: AUDIT_RETENTION_ACTOR,
                 action: 'audit.purged',
                 subject_type: 'AuditEvent',
-                detail: JSON.stringify({ deleted: 5, retentionDays: 30 }),
                 at: daysAgo(31).toISOString(),
             })
             .execute()
