@@ -225,6 +225,8 @@ export async function kitFetch(
     let attempt = 0
     let shown = false
     let last: { response: Response; failure?: undefined } | { response?: undefined; failure: unknown } | undefined
+    /** The response the call answers, whose body is the caller's; any other it held is let go when it ends. */
+    let answered: Response | undefined
     // A read shows the notice once it has taken the threshold, answered or not; a write sent once shows none.
     const notice = repeatable
         ? setTimeout(() => {
@@ -239,7 +241,8 @@ export async function kitFetch(
             const left = deadline - now()
             if (last !== undefined && left < MIN_ATTEMPT_MS) {
                 if (last.response === undefined) throw last.failure
-                return last.response
+                answered = last.response
+                return answered
             }
             const outcome = await attemptOnce(
                 input,
@@ -247,6 +250,11 @@ export async function kitFetch(
                 signal,
                 repeatable ? Math.max(MIN_ATTEMPT_MS, Math.min(attemptTimeoutMs, left)) : undefined,
             )
+            // A newer outcome replaces the one asked again: its response is not read, so its body is let go (the clone a
+            // 503 was judged by included). Kept until now, since the call may still answer it (a cap all but spent).
+            const replaced = last?.response
+            last = undefined
+            await replaced?.body?.cancel().catch(() => undefined)
             const { response, failure } = outcome
             if (response === undefined) {
                 if (!repeatable) throw failure
@@ -265,14 +273,15 @@ export async function kitFetch(
                 if (response === undefined) throw failure
                 return response
             }
-            // A response asked again is not read, so its body is let go (the clone a 503 was judged by included).
-            await response?.body?.cancel().catch(() => undefined)
             last = outcome
             await sleep(delay, signal)
             waited += delay
             attempt++
         }
     } finally {
+        // Ended with another outcome (an abort during the wait, say): the response it held is let go.
+        if (last?.response !== undefined && last.response !== answered)
+            await last.response.body?.cancel().catch(() => undefined)
         if (notice !== undefined) clearTimeout(notice)
         if (shown) setWaiting(-1)
     }
