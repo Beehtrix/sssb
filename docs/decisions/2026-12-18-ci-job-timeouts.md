@@ -18,8 +18,12 @@ attempt).
   updated with a re-review note: the one change is the job-level timeout, which touches no step. The test now reads
   every file in `.github/workflows/`, so a new workflow is held to the rule the day it lands. It accepts a
   `${{ … }}` expression, which GitHub resolves to the number.
-- **A timed-out job keeps its evidence.** GitHub cancels a job at its timeout, and `failure()` is false for a cancelled
-  job, so `adoption-probe`'s and `pack-and-consume`'s diagnostic uploads now run on `failure() || cancelled()`.
+- **A timed-out job leaves no diagnostic artifact**, as before. GitHub cancels a job at its timeout, and `failure()` is
+  false for a cancelled job, so `adoption-probe`'s and `pack-and-consume`'s uploads, gated on `failure()`, do not run.
+  Adding `|| cancelled()` was tried and refused: `app-checks-workflow.test.ts` holds each gated step to the docs-only
+  gate with no `||` or `cancelled()` after it. That is right, since a run superseded by a newer push, which the
+  workflow's concurrency group cancels, would upload too, and an expression cannot tell the two apart. The timed-out
+  step's log still says where it hung.
 - **The timeouts already set stay.** Each is well above its job's maximum over the same runs (for example `e2e` 60
   against 5.8, `unit` 45 against 11.7), and `app-checks.yml`'s also serve adopters' suites, which may be larger than
   SSSB's. Lowering them buys nothing a hang would cost, since a hung step is stopped either way.

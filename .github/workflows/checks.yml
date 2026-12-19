@@ -541,7 +541,7 @@ jobs:
             - run: node scripts/pack-and-consume.mjs --shape generated --dir "$RUNNER_TEMP/adoption-probe"
               if: steps.docs.outputs.docs-only != 'true'
             - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-              if: ${{ steps.docs.outputs.docs-only != 'true' && (failure() || cancelled()) }}
+              if: ${{ steps.docs.outputs.docs-only != 'true' && failure() }}
               with:
                   name: adoption-probe-e2e
                   path: |
@@ -641,7 +641,7 @@ jobs:
             # On CI the starter's Playwright reporter is `github`, so the evidence on a failure is the
             # traces under test-results/ (trace: on-first-retry), not an HTML report.
             - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-              if: ${{ steps.docs.outputs.docs-only != 'true' && (failure() || cancelled()) }}
+              if: ${{ steps.docs.outputs.docs-only != 'true' && failure() }}
               with:
                   name: pack-and-consume-e2e
                   path: |
