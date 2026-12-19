@@ -1675,13 +1675,9 @@ export function useTours(
                 }
                 // A press's document that never comes (a declined `beforeunload`, a 204, a download) leaves this one
                 // in place: it is at rest after all, once the wait for an unload has run out.
-                if (leavingRef.current === token)
-                    afterUnloadWait(() => {
-                        clear()
-                        // The page stayed, and nothing has moved the story since the press: the step rests here, its
-                        // script cut at the press, with nothing more to record.
-                        if (engineMountedRef.current && runTokenRef.current === token + 1) setSettledStep(next)
-                    })
+                // It does not settle the step: its script was cut at the press and its light never asked, so a walk
+                // that waits for the step fails rather than reading the step as clean.
+                if (leavingRef.current === token) afterUnloadWait(clear)
                 else clear()
             })
     }

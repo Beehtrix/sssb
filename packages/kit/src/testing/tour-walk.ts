@@ -72,7 +72,10 @@ const STEP_TIMEOUT_MS = 60_000
 const FAULT_BINDING = '__sssbTourWatchFault'
 
 /** The faults each page's watchers have reported, and how many a check has already read. */
-const watched = new WeakMap<TourPage, { faults: string[]; read: number; options: Required<TourWatchers> }>()
+const watched = new WeakMap<
+    TourPage,
+    { faults: string[]; read: number; options: Required<TourWatchers>; installed: boolean }
+>()
 
 export interface StartTourOptions {
     /** The pace to start at. Fast by default. */
@@ -310,7 +313,7 @@ export async function watchTour(page: TourPage, watchers?: TourWatchers): Promis
         typingOutsideLight: watchers?.typingOutsideLight !== false,
     }
     let state = watched.get(page)
-    if (state) {
+    if (state?.installed) {
         const installed = state.options
         // Installed already: a call that names no watchers keeps them; one that names others cannot change them.
         if (watchers !== undefined && JSON.stringify(installed) !== JSON.stringify(options))
@@ -318,15 +321,19 @@ export async function watchTour(page: TourPage, watchers?: TourWatchers): Promis
                 `watchTour: the page's watchers are installed already, as ${JSON.stringify(installed)}: install them once, with the options you want`,
             )
     } else {
-        const mine = { faults: [] as string[], read: 0, options }
-        await page.exposeFunction(FAULT_BINDING, (text: string) => {
-            mine.faults.push(text)
-        })
+        // The binding can be exposed once per page: a retry after an install that failed later reuses it.
+        if (!state) {
+            const mine = { faults: [] as string[], read: 0, options, installed: false }
+            await page.exposeFunction(FAULT_BINDING, (text: string) => {
+                mine.faults.push(text)
+            })
+            watched.set(page, mine)
+            state = mine
+        }
+        state.options = options
         await page.addInitScript(installWatchers, options)
         await inPage(page, installWatchers, options)
-        // Recorded once the watchers are in: a failed install is not taken for one.
-        watched.set(page, mine)
-        state = mine
+        state.installed = true
     }
     const faults = state.faults
     return { faults: () => [...faults] }
