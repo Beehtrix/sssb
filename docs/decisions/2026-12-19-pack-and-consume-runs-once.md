@@ -55,5 +55,10 @@ Decisions:
 
 The shim is a `/bin/sh` script, for CI's Linux runners and the maintainers' Macs; it does not run on Windows.
 
-Measured (local, Apple silicon, `--shape generated`, full run): before, N s and a log of N lines (N bytes); after, N s
-and N lines (N bytes). The PR's CI run against a recent `int-p2-wave4` run: see the PR.
+Measured locally (Apple silicon, `--shape generated`, full run; the machine was shared, so whole-run times swing):
+before, green in 625 s with a log of 2,172 lines (122,567 bytes); after, green in 251 s with 2,019 lines (113,859
+bytes). The steps this removes took 186 s of the before run's first pass (the held unit run 61 s, the held contract run
+50 s, `sssb ci lint-typecheck-unit` 73 s against 6 s now, knip and jscpd 2 s), and the `remove-items` pass dropped its
+second unit and contract runs (140 s before, 92 s after). A second baseline run of the old code failed on a Playwright
+dev-server timeout under the same load, as one after run did in its second pass: that timeout is the machine's, not
+this change's. The PR's CI run gives the comparison on GitHub's runners.
