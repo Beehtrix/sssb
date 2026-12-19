@@ -130,7 +130,7 @@ describe('the demo twin of personal API tokens', () => {
         expect(mint(rows, { nowMs: NOW + DAY + 1 }).rows).toHaveLength(DEMO_TOKENS_MAX_DAILY + 1)
     })
 
-    it('revokes only their own live token, once, recording the owner', () => {
+    it('revokes only their own token not revoked yet, once, recording the owner', () => {
         const { rows } = mint([])
         expect(revokeDemoToken(rows, 'p2', 'token-1', NOW)).toBeNull()
         expect(revokeDemoToken(rows, 'p1', 'nope', NOW)).toBeNull()

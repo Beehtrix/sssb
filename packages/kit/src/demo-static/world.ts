@@ -1425,7 +1425,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         },
         /** Makes a token for the signed-in person in their active team and returns its text, which is shown once. */
         mint: (input: { label: string; expiresInDays: number | null }): string => {
-            // The server's 404 for a person in no team (and for nobody signed in): the section shows its generic error.
+            // The server's 404 for a person in no team (nobody signed in is its 401): the section shows its generic error.
             if (!person || !person.memberships.some((m) => m.orgSlug === activeOrgSlug)) throw new Error('failed')
             const minted = mintDemoToken(tokensRef.current, {
                 personId: person.id,

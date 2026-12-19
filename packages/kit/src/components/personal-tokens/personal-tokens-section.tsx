@@ -47,7 +47,7 @@ export function PersonalTokensSection({
     header?: string
     /**
      * The time a row's status is judged by, in milliseconds: when the host's clock is not the browser's (the static
-     * demo's world clock). Left out, the time the section was drawn.
+     * demo's, which its Simulator moves on). Left out, the time the section was drawn.
      */
     nowMs?: number
 }) {

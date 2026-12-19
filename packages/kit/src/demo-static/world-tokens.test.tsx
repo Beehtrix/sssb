@@ -11,8 +11,8 @@ import { useDemoWorld } from './world'
 /**
  * The static demo's twin of the personal API tokens against its world (./token-twin.ts has the rules): a person's own
  * tokens in the team they act in, the audit rows the server writes, the erasure that deletes them and the copy that
- * lists them. Ada (`fixture-lead`) manages `depot` and `annex`; Cy (`fixture-crew`) is a member of `depot`; Di
- * (`fixture-steward`) is an operator.
+ * lists them. Ada (`fixture-lead`) manages `depot` and `annex`; Bo (`fixture-hand`) is staff in `depot`; Cy
+ * (`fixture-crew`) is a member of `depot`; Di (`fixture-steward`) is an operator.
  */
 
 type World = ReturnType<typeof useDemoWorld>
@@ -190,7 +190,7 @@ describe("the demo world's personal API tokens", () => {
         act(() => world.current.clock.advance(10 * DAY_MS))
         expect(world.current.allPeople.map((p) => p.id)).not.toContain('fixture-crew')
         expect(world.current.tokens.map((t) => t.label)).toEqual(['ada laptop'])
-        // Their audit rows are kept, under the pseudonym.
+        // No audit row names them any more.
         expect(JSON.stringify(world.current.auditEntries)).not.toContain('fixture-crew')
     })
 
