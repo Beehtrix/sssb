@@ -493,7 +493,7 @@ describe.each(ADAPTERS)('the auth port of %s', (_name, make) => {
                         email: 'new.hand@example.test',
                         orgSlug: 'depot',
                     }),
-                ).rejects.toBeInstanceOf(AuthRequiredError)
+                ).rejects.toBeInstanceOf(ForbiddenError)
             }
             expect((await world.port.listMembers('depot')).filter((m) => m.status === 'invited')).toEqual([])
         })

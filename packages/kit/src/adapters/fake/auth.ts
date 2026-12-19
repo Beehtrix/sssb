@@ -390,8 +390,11 @@ export async function devSignIn(personId: string, proof?: SecondFactorProof): Pr
 
 /** How accepting an invitation ended (`acceptInvite`). */
 export type AcceptInviteResult =
-    /** The person is signed in: `id` is theirs, `tenantSlug` the tenant of the team they joined. */
-    | { status: 'complete'; id: string; tenantSlug: string }
+    /**
+     * The person is signed in: `id` is theirs, and `tenantSlug` the tenant of the team they joined, whose agreements the
+     * accept page showed; null for an account of another tenant, which acts in its own and joined no team it can act in.
+     */
+    | { status: 'complete'; id: string; tenantSlug: string | null }
     /**
      * The invited address is an existing account's, and it has a second factor: accept again with a code from one of
      * `factors`. Nothing changed: no membership, no session, and the invitation is still pending.
@@ -414,7 +417,9 @@ export type AcceptInviteResult =
  *   (safeinsights/sssb#194): an account with a second factor gets `needs-second-factor` without a `proof`, and is
  *   signed in, and joined, only once the store takes one. The account keeps its own tenant: an account of another
  *   tenant joins a team its tenant claim does not name, and so, under a multi tenancy, acts in no team of the
- *   invitation's tenant, as a Clerk account that claims another tenant does (safeinsights/sssb#1064).
+ *   invitation's tenant, as a Clerk account that claims another tenant does (safeinsights/sssb#1064). The invitation
+ *   is used up all the same; the account is signed in to its own team, and the answer's `tenantSlug` is null, so no
+ *   agreement of the inviting tenant is recorded for it.
  *
  * Either way the invitation is used up only on `complete`, and the Simulator viewpoint cookie follows the person.
  */
@@ -460,7 +465,12 @@ export async function acceptInvite(
             invitesFile(),
             readInvites().filter((i) => i.id !== inviteId),
         )
-        // The session has passed a second factor only when one was asked for and given, as `devSignIn`'s.
+        // The session has passed a second factor only when one was asked for and given, as `devSignIn`'s. An account of
+        // another tenant is signed in where it acts, its own team, not in the team it cannot act in.
+        if (existing.tenantSlug !== tenantSlug) {
+            await startSession(existing, { secondFactorPassed: challenge !== null })
+            return { status: 'complete', id: existing.id, tenantSlug: null }
+        }
         await writeSession(existing.id, invite.orgSlug, challenge ? nowSeconds() : undefined)
         await writeViewpointCookie(`person:${existing.id}`)
         return { status: 'complete', id: existing.id, tenantSlug }

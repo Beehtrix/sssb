@@ -15,6 +15,7 @@ import type { AuthSettings } from './auth-tenancy'
 import { secondFactorState } from '../core/second-factor'
 import {
     configuredAuth,
+    type InvitedTeam,
     type OrgBinding,
     type OrgBindingRefusal,
     type ProviderAccount,
@@ -636,7 +637,7 @@ describe('a single tenancy over the provider organizations: only the tenant chan
         const { auth, base } = setup(settings)
         expect(await auth.listMembers('depot')).toEqual(await base.listMembers('depot'))
         await auth.createInvite(INVITE)
-        expect(base.createInvite).toHaveBeenCalledWith({ ...INVITE, tenant: { tenantSlug: 'harbor' } })
+        expect(base.createInvite).toHaveBeenCalledWith(INVITE)
         expect(await auth.listMyOrgs()).toEqual(await base.listMyOrgs())
         await auth.setActiveOrg('annex')
         expect(base.setActiveOrg).toHaveBeenCalledWith('annex')
@@ -1076,7 +1077,9 @@ describe.each([
         it('reads no session to invite when none is required, as a demo preset replays an invitation with none', async () => {
             const { auth, base, source } = setup({ tenancy, orgSource: PROVIDER })
             await auth.createInvite(INVITE)
-            expect(base.createInvite).toHaveBeenCalledWith({ ...INVITE, tenant: { tenantSlug: 'harbor' } })
+            expect(base.createInvite).toHaveBeenCalledWith(
+                tenancy.kind === 'multi' ? { ...INVITE, tenant: { tenantSlug: 'harbor' } } : INVITE,
+            )
             if (tenancy.kind === 'multi') {
                 expect(base.getCurrentUser).not.toHaveBeenCalled()
                 expect(source.current).not.toHaveBeenCalled()
@@ -1448,5 +1451,79 @@ describe('the people directory (safeinsights/sssb#474) and the sign-in rows (#95
         const { auth } = run({ tenancy: SINGLE, orgSource: FIXED }, { ...NOBODY_SPECIAL, session }, people)
         expect(await auth.getCurrentUser()).toMatchObject({ session })
         expect(seen.mock.calls[0]![0].user.session).toEqual(session)
+    })
+})
+
+describe("a multi tenancy's invitee with no tenant claim (safeinsights/sssb#1064)", () => {
+    /** The stand-in provider, with the teams an invitation put the account in, and a claim writer. */
+    function invitee(teams: InvitedTeam[], settings: { tenancy: typeof MULTI | typeof SINGLE } = { tenancy: MULTI }) {
+        const run = setup({ ...settings, orgSource: PROVIDER })
+        const invitedTenants = vi.fn(async () => teams)
+        const writeTenantClaim = vi.fn(async () => {})
+        Object.assign(run.source, { invitedTenants, writeTenantClaim })
+        return { ...run, invitedTenants, writeTenantClaim }
+    }
+    const DEPOT: InvitedTeam = { orgSlug: 'depot', providerOrgId: 'org_depot', tenantSlug: 'harbor' }
+
+    it("writes the tenant of a team of this deployment's, bound to the membership's organization, and places them", async () => {
+        const { auth, writeTenantClaim } = invitee([DEPOT])
+        expect(await auth.getCurrentUser()).toMatchObject({ tenantSlug: 'harbor', orgSlug: 'depot', role: 'member' })
+        expect(writeTenantClaim).toHaveBeenCalledExactlyOnceWith('user_shared', 'harbor')
+    })
+
+    it.each([
+        ['an organization the row is not bound to', { ...DEPOT, providerOrgId: 'org_elsewhere' }],
+        ['a tenant with no such team', { ...DEPOT, tenantSlug: 'lakeside' }],
+        ['a tenant this deployment does not have', { ...DEPOT, tenantSlug: 'another-product' }],
+    ])("writes nothing for %s: another deployment's invitation is not this one's to grant", async (_, team) => {
+        const { auth, writeTenantClaim, rows } = invitee([team])
+        expect(await auth.getCurrentUser()).toMatchObject({ tenantSlug: '', orgSlug: '', role: 'none' })
+        expect(writeTenantClaim).not.toHaveBeenCalled()
+        // Not a refused binding of a person's session: nothing for the audit trail.
+        expect(rows.refused).not.toHaveBeenCalled()
+    })
+
+    it('writes nothing when the teams name several tenants, and logs it once', async () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+        const { auth, writeTenantClaim } = invitee([
+            DEPOT,
+            { orgSlug: 'wharf', providerOrgId: 'org_wharf', tenantSlug: 'lakeside' },
+        ])
+        expect(await auth.getCurrentUser()).toMatchObject({ tenantSlug: '', orgSlug: '' })
+        await auth.getCurrentUser()
+        expect(writeTenantClaim).not.toHaveBeenCalled()
+        expect(error).toHaveBeenCalledOnce()
+        expect(error.mock.calls[0]![0]).toMatch(/teams of 2 tenants/)
+        error.mockRestore()
+    })
+
+    it('leaves them in no team when the write fails, and tries again on the next request', async () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+        const { auth, writeTenantClaim } = invitee([DEPOT])
+        writeTenantClaim.mockRejectedValueOnce(new Error('Clerk is down'))
+        expect(await auth.getCurrentUser()).toMatchObject({ tenantSlug: '', orgSlug: '' })
+        expect(await auth.getCurrentUser()).toMatchObject({ tenantSlug: 'harbor', orgSlug: 'depot' })
+        expect(writeTenantClaim).toHaveBeenCalledTimes(2)
+        error.mockRestore()
+    })
+
+    it('never asks for a person who holds a claim, nor under a single tenancy', async () => {
+        const held = setup({ tenancy: MULTI, orgSource: PROVIDER }, { ...NOBODY_SPECIAL, tenantClaim: 'harbor' })
+        const invitedTenants = vi.fn(async () => [DEPOT])
+        Object.assign(held.source, { invitedTenants, writeTenantClaim: vi.fn() })
+        await held.auth.getCurrentUser()
+        const single = invitee([DEPOT], { tenancy: SINGLE })
+        await single.auth.getCurrentUser()
+        expect(invitedTenants).not.toHaveBeenCalled()
+        expect(single.invitedTenants).not.toHaveBeenCalled()
+    })
+
+    it('tells the adapter no tenant to carry on an invitation under a single tenancy, whose tenant is configured', async () => {
+        const { auth, base } = setup(
+            { tenancy: SINGLE, orgSource: PROVIDER },
+            { ...NOBODY_SPECIAL, tenantClaim: 'harbor' },
+        )
+        await auth.createInvite({ ...INVITE, tenant: { tenantSlug: 'harbor' } })
+        expect(base.createInvite).toHaveBeenCalledWith(INVITE)
     })
 })

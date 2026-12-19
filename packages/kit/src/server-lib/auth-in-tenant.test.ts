@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { AuthPort } from '../ports/auth'
-import { AuthRequiredError } from '../ports/errors'
+import { ForbiddenError } from '../ports/errors'
 import { authInTenant, HANDLER_INVITE_REFUSAL } from './auth-in-tenant'
 
 function port() {
@@ -48,7 +48,7 @@ describe('authInTenant', () => {
         const auth = port()
         const scoped = authInTenant(auth, HARBOR)
         const invite = { email: 'x@example.test', role: 'member', orgSlug: 'depot', acceptPageUrl: 'h' } as const
-        await expect(scoped.createInvite(invite)).rejects.toBeInstanceOf(AuthRequiredError)
+        await expect(scoped.createInvite(invite)).rejects.toBeInstanceOf(ForbiddenError)
         await expect(scoped.createInvite(invite)).rejects.toThrow(HANDLER_INVITE_REFUSAL)
         expect(auth.createInvite).not.toHaveBeenCalled()
     })

@@ -75,7 +75,9 @@ export async function acceptInvitePOST(request: Request): Promise<Response> {
         if (!accepted) return Response.json({ error: 'invalid request' }, { status: 400 })
         const result = await acceptInvite(accepted.inviteId, accepted.profile, accepted.proof)
         if (result.status === 'complete') {
-            await recordJoinAcceptances(result)
+            // An account of another tenant joined no team it acts in, so it agreed to nothing of the inviting tenant's.
+            if (result.tenantSlug !== null)
+                await recordJoinAcceptances({ id: result.id, tenantSlug: result.tenantSlug })
             return Response.json({ ok: true })
         }
         const tooMany = result.status === 'refused' && result.reason === 'too-many-attempts'

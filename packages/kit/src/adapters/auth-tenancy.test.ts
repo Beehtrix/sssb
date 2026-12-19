@@ -109,7 +109,6 @@ describe('the auth settings', () => {
         ],
         ['a key that is not an identifier', { AUTH_TENANT_METADATA_KEY: 'a.b' }, /plain identifier/],
         ["a key naming an object's own machinery", { AUTH_TENANT_METADATA_KEY: '__proto__' }, /plain identifier/],
-        ['the key a membership holds its role under', { AUTH_TENANT_METADATA_KEY: 'role' }, /must not be "role"/],
     ])('refuse %s', (_, env, message) => {
         expect(() => authSettings(env)).toThrow(message)
     })

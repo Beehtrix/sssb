@@ -7,32 +7,42 @@ and nothing in SSSB wrote it for an invitee. Checked without a live instance: th
 metadata were the locale and the time zone; Clerk's guide to organization invitations ("Invitation metadata") says an
 invitation's public metadata is stored on the membership the invitee gets, never on the user, and the adapter already
 relies on that for the role. (The `@clerk/shared` type comment on `OrganizationInvitation.publicMetadata` says the
-user's instead, repeating the application-invitation wording; the guide and the adapter's own reliance agree, and
-the fix works under either reading, since a claim that landed on the user would simply be read.) The fake always gave
+user's instead, repeating the application-invitation wording; the guide and the adapter's own reliance agree, and the
+tenant rides under a key of its own, below, so the second reading could not move a claim.) The fake always gave
 its invitee the team's tenant, which is why nothing showed it.
 
 **Decided:**
 
-- **Carry the tenant on the invitation, write the claim at the first session.** The configured port hands the adapter
-  the tenant slug of the org row the invitation is to (whatever the caller named it by), and Clerk's `createInvite`
-  puts it beside the role in the invitation's public metadata. Clerk's `getCurrentUser`, under a multi tenancy, for an
-  account that holds no claim, writes the one tenant its memberships name. Only the Backend API writes either kind of
-  metadata, so the tenant comes from SSSB's own server, as the claim always has. Rejected: a Clerk webhook on
-  membership creation (SSSB consumes none, and it adds an endpoint and a secret to every deployment); writing the claim
-  in the accept page (it runs in the browser, which cannot write public metadata); and putting the tenant on the
-  configured port's side (it would need a new write method on the identity source for one caller).
-- **A claim is never moved.** An account that already claims a tenant, or holds something else under the key, is not
-  asked. Otherwise an admin of one tenant could pull a person out of another by inviting their address. Clerk keeps one
-  account per address per instance, so such an invitee joins the organization and acts in no team of the inviting
-  tenant; one instance per tenant avoids it. The fake now does the same: it finds the account by address in every
-  tenant, where it used to mint a second account of one address in the new tenant.
-- **Several tenants: write nothing.** An account invited into two tenants' teams before its first sign-in cannot be
-  placed by the adapter; it logs once per process and the person acts in no team until an operator writes the claim.
-- **`role` may not be the tenant metadata key.** It is the name the role is stored under beside the tenant on the
-  membership, so the server and `SssbApp` both refuse it.
+- **Carry the tenant on the invitation, write the claim at the first session.** Under a multi tenancy the configured
+  port hands the adapter the tenant slug of the org row the invitation is to (whatever the caller named it by), and
+  Clerk's `createInvite` puts it beside the role in the invitation's public metadata, under `invitedTenantSlug`, a key
+  of its own. When a session's account holds nothing under the claim key, the configured port asks the identity source
+  for the teams an invitation put it in (`invitedTenants`) and writes the one tenant they name (`writeTenantClaim`).
+  Rejected: a Clerk webhook on membership creation (SSSB consumes none, and it adds an endpoint and a secret to every
+  deployment); writing the claim in the accept page (it runs in the browser, which cannot write public metadata).
+- **Only this deployment's teams count.** A team counts only where an org row in the tenant it names is bound to the
+  very organization the membership is in. Another deployment sharing the Clerk instance writes the same metadata on
+  its own invitations, and its tenants are not this one's to grant; the independent review found that the first cut,
+  which counted every membership, let a sibling deployment's invitation set the claim here. That is why the decision
+  lives in the configured port, which reads the org rows, and not in the adapter.
+- **The tenant rides under its own key, not the claim's.** Clerk's guide says invitation metadata lands on the
+  membership; a `@clerk/shared` type comment says the user's. Under the claim's key, the second reading would let an
+  invitation from one tenant overwrite an existing account's claim to another. Under `invitedTenantSlug` it cannot: at
+  worst the account gains a key nothing reads, and the invitee gets no claim, which the cutover step catches.
+- **A claim is never moved, and an empty one is held.** An account that holds anything under the claim key, an empty
+  value included, is not asked about: otherwise an admin of one tenant could pull a person out of another by inviting
+  their address, and an operator who blanked a claim to keep someone out would see it rewritten. Clerk keeps one
+  account per address per instance, so an invitee who claims another tenant joins the organization and acts in no
+  team of the inviting tenant; one instance per tenant avoids it. The fake now does the same: it finds the account by
+  address in every tenant, where it used to mint a second account of one address in the new tenant, signs it in to
+  its own team, and records no agreement of the inviting tenant for it.
+- **Several tenants: write nothing.** An account invited into teams of two tenants before its first sign-in cannot be
+  placed; the server logs it once per process and the person acts in no team until an operator writes the claim. A
+  log term an operator can alarm on is left for later (safeinsights/sssb#1067).
 - **Refused here too: a handler's `ctx.auth.createInvite`.** Clerk's `createInvite` reads the inviter from the session,
   so a job or inbound-email handler (which has none) can never invite deployed. `authInTenant`, which builds every
-  handler's `ctx.auth`, refuses it in both modes. The bare fake still invites without a session, because a demo
+  handler's `ctx.auth`, refuses it in both modes, with a `ForbiddenError`: an `AuthRequiredError` that reached a route
+  would send the person to sign in. The bare fake still invites without a session, because a demo
   preset's replay does; that is documented in the auth contract suite's world, not hidden.
 - **The fake's accept-invite asks an existing account for its second factor**, as Clerk's ticket sign-in does
   (safeinsights/sssb#194), and changes nothing until the code is taken. The static demo's twin is not changed here

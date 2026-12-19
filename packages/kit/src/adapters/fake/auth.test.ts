@@ -880,10 +880,16 @@ describe('acceptInvite — an existing account is a sign-in as it (safeinsights/
         const { acceptInvite, fakeIdentitySource, listAllPeople } = await import('./auth')
         // `fixture-limited` is lakeside's; `depot` is harbor's.
         const invite = await invited('Eli.Landsman@example.test', 'depot')
+        // Joined no team it can act in: no tenant whose agreements the page showed, and signed in to its own team.
         expect(await acceptInvite(invite.id, { name: 'Eli Again' })).toEqual({
             status: 'complete',
             id: 'fixture-limited',
-            tenantSlug: 'harbor',
+            tenantSlug: null,
+        })
+        expect(await (await import('./auth')).fakeAuth.getCurrentUser()).toMatchObject({
+            id: 'fixture-limited',
+            tenantSlug: 'lakeside',
+            orgSlug: 'wharf',
         })
         expect(listAllPeople().filter((p) => p.email.toLowerCase() === 'eli.landsman@example.test')).toHaveLength(1)
         // Its claim still names its own tenant, as a Clerk account's does: under a multi tenancy it acts in no team

@@ -60,4 +60,10 @@ describe('POST /api/auth/accept-invite: an existing account with a second factor
             }),
         )
     })
+
+    test('200 and nothing recorded for an account of another tenant, which joined no team it acts in', async () => {
+        h.acceptInvite.mockResolvedValue({ status: 'complete', id: 'fixture-limited', tenantSlug: null })
+        expect((await post({})).status).toBe(200)
+        expect(h.recordAcceptance).not.toHaveBeenCalled()
+    })
 })

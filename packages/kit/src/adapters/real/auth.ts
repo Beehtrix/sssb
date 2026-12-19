@@ -87,12 +87,12 @@ function tenantClaim(metadata: unknown): string | null | undefined {
 }
 
 /**
- * The team's tenant as an invitation carries it, under the deployment's key: the configured port names it by slug
- * (../configured-auth.ts `createInvite`). Nothing when it is not named so.
+ * The team's tenant as an invitation carries it: the configured port names it by slug under a multi tenancy
+ * (../configured-auth.ts `createInvite`), and nothing otherwise.
  */
-function tenantMetadataOf(tenant: InviteInput['tenant']): Record<string, string> {
+function invitedTenantOf(tenant: InviteInput['tenant']): Record<string, string> {
     return tenant && 'tenantSlug' in tenant && tenant.tenantSlug !== ''
-        ? { [authSettings().tenantMetadataKey]: tenant.tenantSlug }
+        ? { [INVITED_TENANT_KEY]: tenant.tenantSlug }
         : {}
 }
 
@@ -284,57 +284,12 @@ function forgetReads(userId: string): void {
     requestReads().delete(userId)
 }
 
-/** People whose memberships named several tenants, each told of once per process: a bounded set. */
-const AMBIGUOUS_CLAIMS_REMEMBERED = 500
-const ambiguousClaims = new Set<string>()
-
 /**
- * The tenant claim of a person who joined by invitation and holds none yet, under a multi tenancy
- * (safeinsights/sssb#1064): written to their public metadata, and answered, when their memberships name exactly one
- * tenant; else `undefined`, and nothing is written.
- *
- * Clerk stores an organization invitation's public metadata on the membership the invitee gets (its guide to
- * organization invitations, "Invitation metadata"), never on the user, and `createInvite` puts the team's tenant there
- * beside the role. Only the Backend API can write either, so the tenant read here is one SSSB's server wrote. An
- * account that already claims a tenant (or holds something else under the key) is never asked: a claim is never moved,
- * so an invitation from another tenant cannot take a person away from their own (they join its organization, and act
- * in no team of it). Memberships that name several tenants (an account invited into two tenants' teams before it first
- * signed in, on an instance they share) are left for an operator: which tenant is meant cannot be told, so the person
- * acts in no team until one writes the claim, and the server's log says so once.
- *
- * A failed write leaves the person in no team for this request, and the next one tries again.
+ * The membership metadata key an invitation carries its team's tenant under (`createInvite`), apart from the tenant
+ * claim's key: Clerk stores an organization invitation's public metadata on the membership it makes, and should it ever
+ * merge it onto the account instead, an invitation from one tenant must not overwrite a claim to another.
  */
-async function claimInvitedTenant(userId: string, memberships: readonly UserMembership[]): Promise<string | undefined> {
-    const settings = authSettings()
-    if (settings.tenancy.kind !== 'multi') return undefined
-    const named = new Set<string>()
-    for (const membership of memberships) {
-        const tenant = tenantClaim(membership.publicMetadata)
-        if (typeof tenant === 'string') named.add(tenant)
-    }
-    if (named.size === 0) return undefined
-    if (named.size > 1) {
-        if (!ambiguousClaims.has(userId)) {
-            if (ambiguousClaims.size >= AMBIGUOUS_CLAIMS_REMEMBERED) ambiguousClaims.clear()
-            ambiguousClaims.add(userId)
-            console.error(
-                `[auth] ${userId} holds no tenant claim and their memberships name ${named.size} tenants: write the claim ` +
-                    `(public metadata "${settings.tenantMetadataKey}") by hand; until then they act in no team`,
-            )
-        }
-        return undefined
-    }
-    const tenantSlug = [...named][0]!
-    try {
-        const client = await guardedClient()
-        await client.users.updateUserMetadata(userId, { publicMetadata: { [settings.tenantMetadataKey]: tenantSlug } })
-    } catch (error) {
-        console.error(`[auth] could not write the tenant claim of ${userId}, who joined by invitation`, error)
-        return undefined
-    }
-    forgetReads(userId)
-    return tenantSlug
-}
+const INVITED_TENANT_KEY = 'invitedTenantSlug'
 
 /** How long a slug's org id is remembered, and how many are: see {@link rememberedOrganizationId}. */
 const ORG_ID_REMEMBERED_MS = 10_000
@@ -593,8 +548,6 @@ export const realAuth: AuthPort = {
         // the ability layer refuses as an org id (../../core/abilities.ts `inActiveOrg`), so `canInActiveOrg` and every
         // org-anchored `authorize` deny them (safeinsights/sssb#332).
         const role = active ? roleFrom(active.publicMetadata) : 'none'
-        const held = tenantClaim(user.publicMetadata)
-        const claim = held === undefined ? await claimInvitedTenant(userId, memberships) : held
         return {
             id: userId,
             name: user.fullName ?? user.primaryEmailAddress?.emailAddress ?? userId,
@@ -607,8 +560,9 @@ export const realAuth: AuthPort = {
             role,
             locale,
             ...timeZoneFrom(metadata),
-            // Ambient site claim — never the active org's business. An invitee's is written on their first session.
-            tenantSlug: claim ?? '',
+            // Ambient site claim — never the active org's business. An invitee's is written by the configured port
+            // (`invitedTenants` below).
+            tenantSlug: tenantClaim(user.publicMetadata) ?? '',
             orgSlug: active ? (active.organization.slug ?? active.organization.id) : '',
             // The org's own id, read with its slug from the one membership: the configured port gives the person
             // standing only where an org row is bound to this id (../configured-auth.ts, safeinsights/sssb#438).
@@ -776,8 +730,8 @@ export const realAuth: AuthPort = {
                 inviterUserId: userId,
                 role: 'org:member',
                 // Clerk stores it on the membership the invitee gets: the role, and the team's tenant, from which their
-                // tenant claim is written when they first sign in (`claimInvitedTenant`, safeinsights/sssb#1064).
-                publicMetadata: { ...tenantMetadataOf(invite.tenant), role: invite.role },
+                // tenant claim is written when they first sign in (`invitedTenants`, safeinsights/sssb#1064).
+                publicMetadata: { ...invitedTenantOf(invite.tenant), role: invite.role },
                 redirectUrl: acceptPagePath(invite.acceptPageUrl),
             })
             .catch((error: unknown) => {
@@ -912,6 +866,37 @@ export const clerkIdentitySource: ProviderIdentitySource = {
         }
     },
     orgId: (orgSlug) => organizationIdOrNull(orgSlug, true),
+    async invitedTenants(userId) {
+        // The signed-in account and its memberships, as `getCurrentUser` read them in this request.
+        const [user, memberships] = await Promise.all([signedInAccount(userId), myMemberships(userId)])
+        if (!user || user.banned) return []
+        // Anything under the key, an empty value included, is a claim: an operator who blanked one meant it.
+        const metadata: unknown = user.publicMetadata
+        const key = authSettings().tenantMetadataKey
+        if (metadata !== null && typeof metadata === 'object' && Object.hasOwn(metadata, key)) return []
+        return memberships.flatMap((m) => {
+            const named = (m.publicMetadata as Record<string, unknown> | null | undefined)?.[INVITED_TENANT_KEY]
+            return typeof named === 'string' && named !== ''
+                ? [
+                      {
+                          orgSlug: m.organization.slug ?? m.organization.id,
+                          providerOrgId: m.organization.id,
+                          tenantSlug: named,
+                      },
+                  ]
+                : []
+        })
+    },
+    async writeTenantClaim(userId, tenantSlug) {
+        const client = await guardedClient()
+        try {
+            await client.users.updateUserMetadata(userId, {
+                publicMetadata: { [authSettings().tenantMetadataKey]: tenantSlug },
+            })
+        } finally {
+            forgetReads(userId)
+        }
+    },
     async account(userId) {
         const client = await guardedClient()
         let user

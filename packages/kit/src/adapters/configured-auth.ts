@@ -243,7 +243,26 @@ export interface ProviderIdentitySource {
     orgId(orgSlug: string): Promise<string | null>
     /** The provider's raw operations for a personal-data request (`accountMethods`). */
     accounts: ProviderAccounts
+    /**
+     * The signed-in account's teams that an invitation put it in, each with the tenant the invitation named
+     * (safeinsights/sssb#1064), for a multi tenancy to write the claim of an invitee who holds none. Empty when the
+     * account holds anything under the tenant key, an empty value included, so a claim an operator blanked stays blank.
+     * Left out by a source whose accounts always hold a claim (the fake's).
+     */
+    invitedTenants?(userId: string): Promise<InvitedTeam[]>
+    /** Writes the account's tenant claim: only once `invitedTenants` named one tenant this deployment binds. */
+    writeTenantClaim?(userId: string, tenantSlug: string): Promise<void>
 }
+
+/** A team an invitation put an account in, as the provider's membership records it. */
+export interface InvitedTeam {
+    orgSlug: string
+    providerOrgId: string
+    tenantSlug: string
+}
+
+/** People whose invited teams named several tenants, each logged once per process: a bounded set. */
+const AMBIGUOUS_INVITEES_REMEMBERED = 500
 
 /** An org row as the binding check reads it (`organizations`, migration 0026). */
 export interface OrgBinding {
@@ -727,10 +746,47 @@ export function configuredAuth(
         } else {
             user = await base.getCurrentUser()
             if (!user) return null
+            if (user.tenantSlug === '') user = await claimInvitedTenant(user)
         }
         if (user.orgSlug === '') return { user: inNoOrg(user), row: null }
         const row = await bound(user.orgSlug, user.providerOrgId, { tenantSlug: user.tenantSlug }, user.id)
         return row ? { user, row } : { user: inNoOrg(user), row: null }
+    }
+
+    const ambiguousInvitees = new Set<string>()
+    /**
+     * A multi tenancy's invitee who holds no tenant claim yet (safeinsights/sssb#1064): the identity provider keeps an
+     * invitation's metadata on the membership it makes, never on the account, so nothing else writes the claim. The
+     * tenant the invitation named counts only where that team is this deployment's: an org row in that tenant, bound to
+     * the very organization the membership is in. Another deployment sharing the instance invites too, and its tenants
+     * are not this one's to grant. One such tenant is written to the account and used; none leaves the person in no
+     * team; several are left for an operator, logged once. A failed write leaves them in no team for this request, and
+     * the next one tries again. A claim the account holds, even an empty one, is never asked about, so none is moved.
+     */
+    const claimInvitedTenant = async (user: AuthUser): Promise<AuthUser> => {
+        if (!source.invitedTenants || !source.writeTenantClaim) return user
+        const tenants = new Set<string>()
+        for (const team of await source.invitedTenants(user.id)) {
+            if (await bound(team.orgSlug, team.providerOrgId, { tenantSlug: team.tenantSlug }))
+                tenants.add(team.tenantSlug)
+        }
+        if (tenants.size > 1 && !ambiguousInvitees.has(user.id)) {
+            if (ambiguousInvitees.size >= AMBIGUOUS_INVITEES_REMEMBERED) ambiguousInvitees.clear()
+            ambiguousInvitees.add(user.id)
+            console.error(
+                `[auth] ${user.id} holds no tenant claim, and invitations placed them in teams of ${tenants.size} ` +
+                    'tenants: write their claim by hand; until then they act in no team',
+            )
+        }
+        if (tenants.size !== 1) return user
+        const tenantSlug = [...tenants][0]!
+        try {
+            await source.writeTenantClaim(user.id, tenantSlug)
+        } catch (error) {
+            console.error(`[auth] could not write the tenant claim of ${user.id}, who joined by invitation`, error)
+            return user
+        }
+        return { ...user, tenantSlug }
     }
 
     /**
@@ -908,10 +964,17 @@ export function configuredAuth(
             }
             // `none` is a fixed org source's placement, never a membership: no invitation offers it.
             if (!hasStanding(invite.role)) throw new ForbiddenError('not a role a membership can hold')
-            // The adapter is told the tenant by the slug of the row the invitation is to, whatever the caller named it
-            // by: Clerk's carries it on the invitation, so the invitee's tenant claim can be written once they join
-            // (./real/auth.ts, safeinsights/sssb#1064).
-            return base.createInvite(row.tenantSlug ? { ...invite, tenant: { tenantSlug: row.tenantSlug } } : invite)
+            // Under a multi tenancy the adapter is told the tenant by the slug of the row the invitation is to, whatever
+            // the caller named it by: Clerk's carries it on the invitation, so the invitee's claim can be written once
+            // they join (`claimInvitedTenant`, safeinsights/sssb#1064). A single tenancy's is configured: none is carried.
+            const { email, role, orgSlug, acceptPageUrl } = invite
+            return base.createInvite({
+                email,
+                role,
+                orgSlug,
+                acceptPageUrl,
+                ...(tenancy.kind === 'multi' && row.tenantSlug ? { tenant: { tenantSlug: row.tenantSlug } } : {}),
+            })
         },
 
         async updateMemberRole(change): Promise<Membership | null> {
