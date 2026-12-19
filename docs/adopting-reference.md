@@ -1405,14 +1405,18 @@ what `next dev` would do.
 ### Ports your app does not use
 
 Real mode requires the settings of SSSB's optional ports only for the ones your app uses. Declare them in
-`apps/<app>/config/params.ts`, under `ports`: `llm` (`anthropic` or `none`), `email` (`mailgun` or `none`),
+`apps/<app>/config/ports.ts`, which `apps/<app>/config/params.ts` holds as `ports` and the identity seam
+(`apps/<app>/src/app-config/identity.ts`) exports as `ports`, so the simulated world reads the same declaration without the rest of
+the parameters: `llm` (`anthropic` or `none`), `email` (`mailgun` or `none`),
 `inboundEmail` (`mailgun` or `none`), `jobs` (`codebuild`, `in-process` or `none`) and `storage` (`s3`, `s3-compatible` or `none`).
 `SssbApp` sets each as the server's switch (`LLM_PROVIDER`, `EMAIL_PROVIDER`, `INBOUND_EMAIL_PROVIDER`, `JOBS_RUNNER`,
 `STORAGE_PROVIDER`); a deployment of your own, or `pnpm dev:real`, sets the variables itself. An unset switch takes its
 first value, which is what real mode required before the switches existed.
 
-- **`none` makes the port absent.** Its settings are not required, its SDK is never loaded, its cutover rows do not
-  apply, and a call through it throws an error that names the switch. Never fill an unused port's settings with
+- **`none` makes the port absent, deployed and simulated.** Its settings are not required, its SDK is never loaded,
+  its cutover rows do not apply, and a call through it throws an error that names the switch. `pnpm dev`, the e2e
+  builds and the static demo leave it out too, so they offer nothing the deployment will not (the conformance suite's
+  `simulated-ports` check holds the two declarations equal and the simulated registry to them). Never fill an unused port's settings with
   placeholder values instead: the placeholder reaches the vendor and fails there, far from the cause. `email: 'none'`
   turns off SSSB's own mail too: an invitation or a notification is still created, and its email, sent after the
   response, fails there (recorded as a `deferred_work_failed` analytics event and a `SSSB deferred work … failed` log line) instead of sending.
