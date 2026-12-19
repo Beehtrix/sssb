@@ -247,9 +247,10 @@ export interface ProviderIdentitySource {
      * The signed-in account's teams that an invitation put it in, each with the tenant the invitation named
      * (safeinsights/sssb#1064), for a multi tenancy to write the claim of an invitee who holds none. Empty when the
      * account holds anything under the tenant key, an empty value included, so a claim an operator blanked stays blank;
-     * and empty for an account `writeTenantClaim` ever wrote a claim to, so an invitation is a one-time bootstrap and a
-     * claim an operator removed (by blanking the key, deleting it, or both) is never written back from the membership
-     * the invitation left. Left out by a source whose accounts always hold a claim (the fake's).
+     * and empty for an account that once held a claim beside such a membership (one `writeTenantClaim` wrote, or one the
+     * source saw held there and marked), so an invitation is a one-time bootstrap and a claim an operator removed (by
+     * blanking the key, deleting it, or both) is never written back from the membership the invitation left. Such an
+     * account invited again is the source's to log. Left out by a source whose accounts always hold a claim (the fake's).
      */
     invitedTenants?(userId: string): Promise<InvitedTeam[]>
     /**
@@ -776,8 +777,8 @@ export function configuredAuth(
      * team; several are left for an operator, logged once. Either is not asked again for a minute
      * (`UNCLAIMABLE_REMEMBERED_MS`). A failed write leaves them in no team for this request, and the next one tries
      * again. A claim the account holds, even an empty one, is never asked about, so none is moved; and an account that
-     * was once claimed this way is never claimed from an invitation again, so revoking the claim (an empty value, the key
-     * removed, or the membership removed) holds: the invitation is a one-time bootstrap, not a standing grant.
+     * once held a claim beside an invitation is never claimed from one again, so revoking the claim (an empty value, the
+     * key removed, or the membership removed) holds: the invitation is a one-time bootstrap, not a standing grant.
      */
     const unclaimable = new Map<string, number>()
     const claimInvitedTenant = async (user: AuthUser): Promise<AuthUser> => {

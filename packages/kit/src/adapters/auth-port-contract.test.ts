@@ -354,6 +354,9 @@ const ADAPTERS: [string, () => Promise<World>][] = [
                     person.emailVerified = false
                 },
                 async removeClaim(personId) {
+                    // Parity of outcome only: the fake writes an invitee's tenant at acceptance and never claims one
+                    // again (it has no `invitedTenants`), so its row holds without Clerk's mark. The mark itself, and a
+                    // claim written by hand, are held by ./real/auth.test.ts.
                     // An accepted invitee lives in the fake's people overlay (./fake/auth.ts `acceptInvite`).
                     const file = path.join(dataDir('auth'), 'people.json')
                     const overlay = JSON.parse(readFileSync(file, 'utf8')) as { id: string; tenantSlug: string }[]

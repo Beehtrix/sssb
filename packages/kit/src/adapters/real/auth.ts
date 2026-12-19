@@ -298,14 +298,57 @@ const INVITED_TENANT_KEY = 'invitedTenantSlug'
  * an invitation (`writeTenantClaim`, safeinsights/sssb#1064); its value is when. The invitation's tenant stays on the
  * membership for as long as the membership does, so without the mark a claim an operator took away (Clerk's merge
  * deletes a key set to `null`) would be written back on the person's next request. With it an invitation is a one-time
- * bootstrap: a marked account is never claimed from an invitation again. So an operator revokes such a claim by writing
- * `''` under the key, removing the key, or removing the membership, and only one who also removes this mark lets an
- * invitation claim the account again. Keyed by the claim key, so a deployment sharing the instance under another key
- * still claims for its own.
+ * bootstrap: a marked account is never claimed from an invitation again. A claim the account already held beside an
+ * invited membership (written by hand) is marked when the person is next signed in (`markHeldClaim`). So for a marked
+ * account an operator revokes the claim by writing `''` under the key, removing the key, or removing the membership, and
+ * only one who also removes this mark lets an invitation claim the account again. For an account not signed in since it
+ * accepted the invitation, only `''` or removing the membership holds. Keyed by the claim key, so a deployment sharing
+ * the instance under another key still claims for its own.
  */
 function claimMarkKey(tenantKey: string): string {
     return `sssbTenantClaimedAt:${tenantKey}`
 }
+
+/** Whether `value` is an object that holds `key` as its own property (`toString` is every object's, never a claim). */
+function holdsKey(value: unknown, key: string): boolean {
+    return value !== null && typeof value === 'object' && Object.hasOwn(value, key)
+}
+
+/** The tenant a membership's invitation named (`createInvite`), or undefined for one no invitation of SSSB's made. */
+function invitedTenantNamed(membership: UserMembership): string | undefined {
+    const named = (membership.publicMetadata as Record<string, unknown> | null | undefined)?.[INVITED_TENANT_KEY]
+    return typeof named === 'string' && named !== '' ? named : undefined
+}
+
+/**
+ * Marks a claim the account holds without the mark (`claimMarkKey`), beside a membership an invitation made: one an
+ * operator or a script wrote, which `writeTenantClaim` never saw. Without it, removing that claim's key would be undone
+ * once, from the invitation, before `writeTenantClaim` marked the account. Any claim counts, an empty one included.
+ * Written at most once per account, since the mark is then present, and only where an invitation could claim it; a
+ * failed write is tried again on the next request and never fails this one.
+ */
+async function markHeldClaim(
+    userId: string,
+    user: NonNullable<ClerkUser>,
+    memberships: UserMembership[],
+): Promise<void> {
+    const markKey = claimMarkKey(authSettings().tenantMetadataKey)
+    if (!holdsKey(user.publicMetadata, authSettings().tenantMetadataKey) || holdsKey(user.privateMetadata, markKey))
+        return
+    if (!memberships.some((m) => invitedTenantNamed(m) !== undefined)) return
+    try {
+        const client = await guardedClient()
+        await client.users.updateUserMetadata(userId, { privateMetadata: { [markKey]: new Date().toISOString() } })
+        // So the request's next read sees the mark, and does not write it again.
+        forgetReads(userId)
+    } catch (error) {
+        console.error(`[auth] could not mark the tenant claim of ${userId} as held`, error)
+    }
+}
+
+/** The accounts `invitedTenants` has said were invited again after their claim was removed, so each is said once. */
+const reinvitedAccounts = new Set<string>()
+const REINVITED_ACCOUNTS_REMEMBERED = 1000
 
 /** How long a slug's org id is remembered, and how many are: see {@link rememberedOrganizationId}. */
 const ORG_ID_REMEMBERED_MS = 10_000
@@ -549,6 +592,7 @@ export const realAuth: AuthPort = {
         // A banned account is signed out from the next request on: banning ends its sessions, but a session token
         // already issued verifies until it lapses.
         if (!user || user.banned) return null
+        await markHeldClaim(userId, user, memberships)
         const metadata = (user.publicMetadata ?? {}) as AppPublicMetadata
         const locale = localeFrom(metadata)
 
@@ -888,24 +932,35 @@ export const clerkIdentitySource: ProviderIdentitySource = {
         const [user, memberships] = await Promise.all([signedInAccount(userId), myMemberships(userId)])
         if (!user || user.banned) return []
         // Anything under the key, an empty value included, is a claim: an operator who blanked one meant it.
-        const metadata: unknown = user.publicMetadata
         const key = authSettings().tenantMetadataKey
-        if (metadata !== null && typeof metadata === 'object' && Object.hasOwn(metadata, key)) return []
-        // A claim SSSB once wrote from an invitation, and an operator then removed, stays removed (`claimMarkKey`).
-        const marks: unknown = user.privateMetadata
-        if (marks !== null && typeof marks === 'object' && Object.hasOwn(marks, claimMarkKey(key))) return []
-        return memberships.flatMap((m) => {
-            const named = (m.publicMetadata as Record<string, unknown> | null | undefined)?.[INVITED_TENANT_KEY]
-            return typeof named === 'string' && named !== ''
-                ? [
+        if (holdsKey(user.publicMetadata, key)) return []
+        const invited = memberships.flatMap((m) => {
+            const named = invitedTenantNamed(m)
+            return named === undefined
+                ? []
+                : [
                       {
                           orgSlug: m.organization.slug ?? m.organization.id,
                           providerOrgId: m.organization.id,
                           tenantSlug: named,
                       },
                   ]
-                : []
         })
+        // A claim an invitation or an operator gave, and an operator then removed, stays removed (`claimMarkKey`). An
+        // account invited again after that acts in no team until an operator writes its claim: said once, by id.
+        if (holdsKey(user.privateMetadata, claimMarkKey(key))) {
+            if (invited.length > 0 && !reinvitedAccounts.has(userId)) {
+                if (reinvitedAccounts.size >= REINVITED_ACCOUNTS_REMEMBERED) reinvitedAccounts.clear()
+                reinvitedAccounts.add(userId)
+                console.warn(
+                    `[auth] ${userId} holds no tenant claim and was invited into a team, but its claim was given once ` +
+                        `already (private metadata ${claimMarkKey(key)}), so no invitation writes it again: write its ` +
+                        'claim, or remove that key to let the invitation claim it; until then it acts in no team',
+                )
+            }
+            return []
+        }
+        return invited
     },
     async writeTenantClaim(userId, tenantSlug) {
         const client = await guardedClient()

@@ -8,9 +8,10 @@
 
 **Action.** required
 
-**What changed.** Once an app exports the identity seam's `ports` (the entry on declared ports above), the simulated
-world leaves storage out where `config/ports.ts` declares it `none`, as every app generated before this release does:
-no copy of a person's data is offered, on the server or in the static demo. Three specs every such app copied from the
+**What changed.** Once an app exports the identity seam's `ports` (the entry "The simulated world leaves out every
+optional port the app declares `none`, as its deployment does"), the simulated world leaves storage out where
+`config/ports.ts` declares it `none`, as every app generated before this release does: no copy of a person's data is
+offered, on the server or in the static demo. Three specs every such app copied from the
 starter asked for that copy, and now fail: `tests/e2e/profile.spec.ts` ("a person asks for a copy of their data and
 downloads it"), `tests/e2e/second-factor-required.spec.ts` (its step-up clicks `your-data-export-request`) and
 `tests/demo-static/page-frame.spec.ts` ("a person's ready copy of their data shows in the bell"). The starter's

@@ -6,13 +6,20 @@
   `invitedTenantSlug` stays on the Clerk membership for as long as the membership does, and the claim was read again on
   every session that held none, so a claim an operator took away (Clerk's metadata merge deletes a key set to `null`)
   was written back on the person's next request. `writeTenantClaim` now writes, in the same call, a private metadata
-  mark under `sssbTenantClaimedAt:<claim key>`, and `invitedTenants` names nothing for a marked account. So a claim SSSB
-  wrote is revoked by an empty value, by removing the key, or by removing the membership, and only an operator who
-  also removes the mark lets an invitation claim the account again. The mark is keyed by the deployment's claim key
+  mark under `sssbTenantClaimedAt:<claim key>`, and `invitedTenants` names nothing for a marked account. A claim the
+  account already held beside an invited membership, which SSSB never wrote (an operator's, by hand), is marked the
+  next time the person is signed in (`getCurrentUser`; one private-metadata write per such account, only while the
+  mark is missing). So for an account SSSB has signed in since it accepted the invitation, a claim is revoked by an
+  empty value, by removing the key, or by removing the membership; for one not signed in since, an empty value or
+  removing the membership holds, and a removed key is written back once. Only an operator who also removes the mark
+  lets an invitation claim the account again, and a marked account invited again is left in no team with one warning
+  in the server's log naming its id and the mark's key. No released version wrote `invitedTenantSlug`, so no account
+  from before this release carries an invited membership. The mark is keyed by the deployment's claim key
   (`AUTH_TENANT_METADATA_KEY`), as the claim is, so a deployment sharing the instance under another key still claims
   for its own. Private, not public, metadata: nothing in a session token or the browser needs it. The fake has no
-  invitation claim (its accounts always hold their tenant), so the auth port's contract suite holds both adapters to
-  the same row: a claim removed after acceptance is not given back.
+  invitation claim (its accounts always hold their tenant), so the auth port's contract row (a claim removed after
+  acceptance is not given back) is parity of outcome only; the mark and the hand-written claim are held by the Clerk
+  adapter's own tests.
 - **The simulated download route is the kit's handler**, `simulatedDownloadGET`
   (`@sssb/kit/server-lib/simulated-storage-handlers`), which an app re-exports at `src/app/api/storage/[...key]/route.ts`.
   The framework exemption for that path held for any handler opening with the simulated-mode 404, so an app's copy
