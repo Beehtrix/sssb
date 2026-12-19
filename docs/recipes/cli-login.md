@@ -45,5 +45,15 @@ The token goes in `x-sssb-token` on every call, to routes that resolve their cal
 - **Store the token like a password.** The CLI cannot revoke it (the revoke route takes a session): tell the person to
   revoke it from their profile's list when they are done with it.
 
-A machine with no browser (over SSH, in a sandbox) cannot complete a loopback login: that is the device flow, phase 3
-of safeinsights/sssb#108.
+## A machine with no browser: the device login
+
+Over SSH, or in an agent's sandbox, the person's browser cannot reach the CLI's loopback port. The same script's
+`startDeviceLogin` uses SSSB's device login (RFC 8628) instead: it asks `/api/cli-login/device` for a device code and a
+user code (naming its tenant where the deployment has several), shows the person the page's address and the code to
+type there, and polls `/api/cli-login/device/token` every `interval` seconds, five more after each `slow_down`, until
+the token comes back or the login ends (`access_denied`, `expired_token`). `pnpm exec tsx scripts/cli-login.ts <origin>
+--device` runs it; the showcase's `apps/showcase/tests/e2e/device-login.spec.ts` drives it.
+
+Keep, when you adapt it: show the address and the code, never a link with the code in it (the app's page reads none,
+so that a code someone sends a person cannot arrive pre-filled); keep the device code secret, since it alone collects
+the token; and honour `slow_down`.
