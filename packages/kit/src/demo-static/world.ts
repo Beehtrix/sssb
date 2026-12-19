@@ -2523,6 +2523,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         events,
         auditEntries,
         directory,
+        tokens,
         schedules,
         jobsHeld: flags['jobs-held'] ?? false,
         runPendingJobs,

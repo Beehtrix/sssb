@@ -1,5 +1,6 @@
 import type { PersonalTokenRow } from '../db/personal-tokens'
 import type { DemoSighting } from './directory-twin'
+import type { DemoToken } from './token-twin'
 import type { SeedOrg, SeedPerson, SeedTenant, PersonRole } from '@sssb/app-config/seed'
 import type { Dispatch, SetStateAction } from 'react'
 import type { ActorLog, BuilderDriver, ServiceDriver } from '../components/simulator/actor-runtime'
@@ -419,6 +420,8 @@ export interface DemoWorld {
     auditEntries: AuditEntry[]
     /** Where the demo's people directory has seen people: the twin of the table's rows. */
     directory: readonly DemoSighting[]
+    /** Every person's personal API tokens: the twin of the table's rows (never a token's text, which no row holds). */
+    tokens: readonly DemoToken[]
     schedules: ScheduleRowLike[]
     jobsHeld: boolean
     runPendingJobs: () => void
