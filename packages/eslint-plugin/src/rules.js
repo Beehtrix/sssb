@@ -251,8 +251,8 @@ const directMkdtemp = {
 
 // AN AUDIT-LIST CHECK IS AWAITED (safeinsights/sssb#1012). `canReadAuditList(user)` from `@sssb/kit/server-lib/audit-list`
 // answers with a promise, since the server seam it judges is loaded with `import()`. TypeScript flags a promise
-// tested bare (`if (canReadAuditList(user))`, a ternary, `&&`: TS2801) and nothing else: `!canReadAuditList(user)` and a
-// stored value tested later compile, and a promise is always truthy, so a page
+// tested bare (`if (canReadAuditList(user))`, a ternary, `&&`: TS2801) and a stored one tested bare (`const ok = …; if (ok)`), but not under `!`
+// (`!canReadAuditList(user)`, `!ok`) or as a stored value's ternary, and a promise is always truthy, so a page
 // written `if (!canReadAuditList(user)) redirect(…)` never redirects and shows a screen that then fails. The type
 // cannot be made to refuse `!`, and the preset has no type-aware linting, so this rule reads the call: it must be
 // awaited or returned, directly or through a `then`/`catch`/`finally` chain or a Promise.all/allSettled/race/any of it.
@@ -261,7 +261,7 @@ const directMkdtemp = {
 // under any local name, or the member of a namespace import. Deliberately narrow, like sssb/no-direct-mkdtemp: a call
 // through a destructured `import()`, a re-export of the helper under another module, a function the helper was
 // assigned to, and what a caller does with a promise it was returned (a `.filter` callback's, say) are outside its
-// reach. The route's own `authorize(...)` is what keeps this a usability bug, never a bypass.
+// reach. The guide's rule that every route authorizes on its own path is what keeps this a usability bug, never a bypass.
 const ASYNC_CHECKS = new Map([['@sssb/kit/server-lib/audit-list', new Set(['canReadAuditList'])]])
 const PROMISE_COMBINATORS = new Set(['all', 'allSettled', 'race', 'any'])
 const PROMISE_CHAIN = new Set(['then', 'catch', 'finally'])

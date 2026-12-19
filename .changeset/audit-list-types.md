@@ -11,8 +11,9 @@
 
 **What changed.** `canReadAuditList(user)` (`@sssb/kit/server-lib/audit-list`) answers with a promise, which is always
 truthy, so a page written `if (!canReadAuditList(user)) redirect(…)` compiled and never redirected. TypeScript flags
-only a promise tested bare, never under `!`, so the app preset now carries `sssb/await-audit-list-check` (in `src/`
-and `config/`), which fails a call that is not awaited, returned, handed to `Promise.all`, or chained. And
+a promise tested bare, never under `!`, so the app preset now carries `sssb/await-audit-list-check` (in `src/` and
+`config/`, tests excepted), which fails a call whose promise is not awaited or returned, directly or through a
+`then`/`catch`/`finally` chain or a `Promise.all` of it. And
 `credentialKind` (`string | null`, `null` where the writer recorded none) is now required, not optional, on
 `AuditListRow`, `AuditListItem` and `AuditHookRow` (`@sssb/kit/core/audit-list`): SSSB always set it, so only a row you
 build by hand is affected.
