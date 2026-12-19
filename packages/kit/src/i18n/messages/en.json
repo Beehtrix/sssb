@@ -632,6 +632,10 @@
             "peopleDirectory": {
                 "title": "Your name in each team",
                 "description": "The name and verified email address the app recorded from your own sessions, in each team you used, and when it first and last saw you there."
+            },
+            "personalTokens": {
+                "title": "Your personal API tokens",
+                "description": "The personal API tokens you made, in each team: what you called each, when you made it, when it expires, when it was last used, and when and why it was revoked. Never the token itself, which the app does not keep."
             }
         },
         "readme": {
@@ -674,6 +678,56 @@
         "eraseStatusBlocked": "Waiting: something still has to be handed over first",
         "eraseCancel": "Cancel the erasure",
         "error": "That did not work, and nothing changed. Try again, or ask an operator for help."
+    },
+    "personalTokens": {
+        "title": "Personal API tokens",
+        "hint": "A token lets a command-line tool act as you. Send it in the {header} request header.",
+        "labelLabel": "What is it for?",
+        "expiryLabel": "Expires",
+        "expiryDays": "After {days, plural, one {# day} other {# days}}",
+        "expiryNever": "Never",
+        "create": "Create token",
+        "secretTitle": "Your new token",
+        "secretHint": "Copy it now. It will not be shown again.",
+        "copy": "Copy",
+        "copied": "Copied",
+        "done": "Done",
+        "empty": "You have no tokens.",
+        "columns": {
+            "label": "Name",
+            "team": "Team",
+            "created": "Created",
+            "expires": "Expires",
+            "lastUsed": "Last used",
+            "status": "Status",
+            "actions": "Actions"
+        },
+        "blank": "—",
+        "never": "Never",
+        "neverUsed": "Never used",
+        "status": {
+            "active": "Active",
+            "expired": "Expired",
+            "revoked": "Revoked"
+        },
+        "revokedReason": {
+            "owner": "Revoked by you",
+            "standing": "Revoked: you no longer have access",
+            "member-removed": "Revoked: you left the team"
+        },
+        "revoke": "Revoke",
+        "revokeAria": "Revoke the token {label}",
+        "revokeConfirm": "Revoke?",
+        "yes": "Yes",
+        "no": "No",
+        "errors": {
+            "invalid-label": "Give the token a name of up to 100 characters.",
+            "invalid-expiry": "Choose how long the token lasts.",
+            "too-many": "You have too many tokens. Revoke one, or try again tomorrow.",
+            "erasing": "Tokens can't be made while your data is being erased.",
+            "failed": "That did not work, and nothing changed. Try again.",
+            "revokeFailed": "The token could not be revoked. Try again."
+        }
     },
     "personalDataRequests": {
         "title": "Personal data requests",
@@ -772,7 +826,8 @@
             "webhooks": "Webhook delivery",
             "inbound-email": "Inbound email",
             "erasure-replay": "Erasure replay",
-            "audit-retention": "Audit retention"
+            "audit-retention": "Audit retention",
+            "personal-tokens": "Personal API tokens"
         },
         "actions": {
             "membership": {
@@ -811,6 +866,10 @@
             },
             "audit": {
                 "purged": "deleted audit entries older than the retention period"
+            },
+            "personal-token": {
+                "created": "made a personal API token",
+                "revoked": "revoked a personal API token"
             },
             "personal-data": {
                 "erasure-requested": "asked for a person's data to be erased",

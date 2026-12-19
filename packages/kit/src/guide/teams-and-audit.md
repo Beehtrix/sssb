@@ -35,7 +35,9 @@ Read this before touching team management, member roles, or anything that shows 
       the `grantRole`;
     - it answers a refusal as a missing target;
     - it passes the role it read as `expectedRole`, so the change is refused (a 409) if an admin changed it meanwhile;
-    - it asks for a recent second factor before it changes or removes a role.
+    - it asks for a recent second factor before it changes or removes a role;
+    - once the auth port has removed a member, it revokes their personal API tokens in the team with
+      `revokeMemberPersonalTokens` (`@sssb/kit/server-lib/personal-tokens`), as `removeTeamMember` does.
 
     A team's name lives in its row and in its identity provider's organization, so rename both with `renameTeam`
     (`@sssb/kit/server-lib/team`), never the row alone. Whatever reads a team's name without a session reads the row.

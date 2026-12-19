@@ -12,6 +12,7 @@ describe('scrubEvent', () => {
                     Authorization: 'Bearer t',
                     'X-Sssb-Webhook-Secret': 's',
                     'x-sssb-service-token': 'jwt',
+                    'X-Sssb-Token': 'sssb_pat_secret',
                     accept: 'text/html',
                 },
             },
