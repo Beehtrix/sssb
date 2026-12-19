@@ -1,0 +1,295 @@
+import { createHash, randomBytes } from 'node:crypto'
+import { auth, db } from '../adapters/index'
+import type { Credential } from '../core/abilities'
+import { orgIdentityForId } from '../db/org-lookup'
+import {
+    type PersonalTokenRow,
+    insertPersonalToken,
+    listPersonalTokens,
+    revokePersonalToken,
+    revokePersonalTokensInTeam,
+    findAndTouchLivePersonalToken,
+} from '../db/personal-tokens'
+import type { PersonCredentialVerifier, VerifiedPersonCredential } from './person-caller'
+
+export type { PersonalTokenRow } from '../db/personal-tokens'
+export { PERSONAL_TOKENS_MAX_DAILY, PERSONAL_TOKENS_MAX_LIVE } from '../db/personal-tokens'
+
+/**
+ * Personal API tokens (safeinsights/sssb#108, phase 1): a secret a person mints from their own session, which a
+ * command-line tool, a script or an agent then sends in a header, acting as that person in one team. SSSB stores only
+ * a hash of it (`personal_tokens`, migration 0039), erases a person's tokens with them, and lists their metadata in
+ * the person's copy of their data.
+ *
+ * A route that takes a token as well as the session resolves its caller with SSSB's verifier, {@link personalTokens}:
+ *
+ *     const { actor, tenantId, org } = await requirePersonCaller(request, personalTokens)
+ *     authorize(actor, 'create', { type: 'Item', orgId: org.id })
+ *
+ * The person mints, lists and revokes their tokens through the kit's handlers (`@sssb/kit/server-lib/personal-token-handlers`)
+ * and the profile's `PersonalTokensSection`. An app that approves a login of its own (a command-line tool's loopback or
+ * device login, which SSSB does not ship yet) issues the token with {@link issuePersonalToken}, after its own
+ * `authorize` and step-up.
+ *
+ * THE TOKEN. `sssb_pat_<tenant>_<secret>`: the tenant's id (32 hex digits, its uuid without hyphens), so the row can be
+ * looked up under its tenant's row-level security before the caller is known, and 32 random bytes (64 hex digits).
+ * The tenant's id is not secret. The whole text is hashed (SHA-256) for the store; the text itself is returned once,
+ * when it is minted, and never stored, logged or shown again.
+ *
+ * WHAT A TOKEN IS. Its owner, in the team they were acting in when they minted it, judged by their standing there each
+ * time it is used (`requirePersonCaller`): once they are no longer a member there, a call with it is refused (401),
+ * though it still matches its row. SSSB revokes it (`standing`) when it is next used and the team's member list,
+ * read without error and naming someone, lacks them (never under a fixed org source, whose teams list no one), or at
+ * once when a manager removes them through SSSB's team handler (`member-removed`). It
+ * never wields an operator's `manageAll`, and reaches a session-only subject only where the app's
+ * `nonSessionAdministration` widens that subject to `api-token`. It never mints another token: `PersonalToken` create
+ * takes a session.
+ */
+
+/** The header a token arrives in. */
+export const PERSONAL_TOKEN_HEADER = 'x-sssb-token'
+
+/** The credential kind a token's actor carries, recorded on its audit rows. */
+const PERSONAL_TOKEN_KIND = 'api-token'
+
+/** The longest a token may be asked to live: a year. Longer, and no expiry (null) says it more honestly. */
+export const PERSONAL_TOKEN_MAX_DAYS = 366
+
+/** The longest label a person may give a token. */
+const PERSONAL_TOKEN_LABEL_MAX = 100
+
+const PREFIX = 'sssb_pat_'
+const TOKEN = /^sssb_pat_([0-9a-f]{32})_([0-9a-f]{64})$/
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+/** Control, format, line and paragraph separator characters: none in a label, which is shown in lists. */
+const UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u
+/** Who a revocation is recorded under when SSSB itself revokes a token on its use. */
+const TOKENS_ACTOR = 'system:personal-tokens'
+
+/**
+ * How long a token whose person the member read refused, but whose team's list still names them (a ban, say), is not
+ * asked about again: each ask is a page of the team's members from the identity provider. In this process only.
+ */
+const KEPT_RECHECK_MS = 5 * 60 * 1_000
+/** The most tokens {@link keptUntil} remembers; past it, it forgets them all. */
+const KEPT_MAX = 1_000
+/** Token row id → until when `standingLost` leaves it alone. */
+const keptUntil = new Map<string, number>()
+
+/**
+ * Why {@link issuePersonalToken} refused: a 400 for the first two, a 409 for `too-many` and `erasing`, and a 503 for
+ * `late` (the mint took more than two minutes by the database's clock, or the server's clock runs ahead of it): ask
+ * again.
+ */
+export type PersonalTokenRefusal = 'invalid-label' | 'invalid-expiry' | 'too-many' | 'erasing' | 'late'
+
+/** {@link issuePersonalToken} refused; `code` says why. Nothing was stored. */
+export class PersonalTokenRefusedError extends Error {
+    readonly code: PersonalTokenRefusal
+    constructor(code: PersonalTokenRefusal) {
+        super(`personal token refused: ${code}`)
+        this.code = code
+        this.name = 'PersonalTokenRefusedError'
+    }
+}
+
+/** The SHA-256 of a token's whole text, as 64 lowercase hex digits: what the store keeps. */
+function hashOf(token: string): string {
+    return createHash('sha256').update(token, 'utf8').digest('hex')
+}
+
+/** The tenant a token names, as a uuid, or null for text that is not a token. */
+function tenantOf(token: string): string | null {
+    const match = TOKEN.exec(token)
+    if (!match) return null
+    const hex = match[1]!
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
+
+/** A label as stored: trimmed, 1 to {@link PERSONAL_TOKEN_LABEL_MAX} characters, nothing unprintable; else null. */
+export function personalTokenLabel(value: unknown): string | null {
+    if (typeof value !== 'string') return null
+    const label = value.trim()
+    if (label === '' || [...label].length > PERSONAL_TOKEN_LABEL_MAX || UNPRINTABLE.test(label)) return null
+    return label
+}
+
+/** What {@link issuePersonalToken} needs. */
+export interface IssuePersonalTokenInput {
+    /** The tenant of the team, from SSSB's lookup for the person's session (`tenantIdForSlug`). */
+    tenantId: string
+    /** The team the token acts in: the session's active team, by SSSB's lookup (`orgIdForSlug`). */
+    orgId: string
+    /** The person it acts as: the authorized person's own id, never one a request names. */
+    userId: string
+    /** What the person calls it (`personalTokenLabel`'s rules). */
+    label: string
+    /** When it stops verifying: within {@link PERSONAL_TOKEN_MAX_DAYS} days from now, or null for never. */
+    expiresAt: Date | null
+    /**
+     * The credential the person approved the login with, recorded on the `personal-token.created` audit row: their
+     * session, normally (`{ kind: 'session', id: null }`).
+     */
+    credential?: Credential | null
+}
+
+/** A minted token: its text, shown to the person once, and its row as their list shows it. */
+export interface IssuedPersonalToken {
+    token: string
+    row: PersonalTokenRow
+}
+
+/**
+ * Mints a personal API token for `userId` in the team `orgId` and returns its text, ONCE: only its hash is stored.
+ * Records `personal-token.created` in the same transaction.
+ *
+ * Call it ONLY for a person authorized from their own session, in the team that session is acting in:
+ *
+ *     const user = await auth.requireUser()
+ *     const tenantId = await tenantIdForSlug(db, user.tenantSlug)       // SSSB's lookups, for the session's slugs
+ *     const orgId = await orgIdForSlug(db, tenantId, user.orgSlug)
+ *     authorize(user, orgId, 'create', { type: 'PersonalToken', ownerId: user.id, orgId })
+ *     if (await auth.secondFactorCoversPerson?.()) requireRecentSecondFactor(user, { maxAgeMinutes: 10 })
+ *     const { token } = await issuePersonalToken({ tenantId, orgId, userId: user.id, label, expiresAt })
+ *
+ * That is how SSSB's own handler mints one (`mintPersonalTokenPOST`). An app's command-line login (a loopback or
+ * device login it approves in a page of its own) authorizes and steps up the same way in its APPROVAL, then calls this
+ * either there or in the route that trades the one-time code the approval recorded, with the person, tenant and team
+ * that approval recorded, never ones the trade's request names. The token acts as the person, so whatever calls this
+ * has already decided that the person at the keyboard is its owner. It authorizes nothing itself, and nothing checks
+ * that its caller did.
+ *
+ * @throws PersonalTokenRefusedError `invalid-label`, `invalid-expiry` (in the past, or more than a year away),
+ *   `too-many` (the person already holds `PERSONAL_TOKENS_MAX_LIVE` live tokens in the team), `erasing` (an
+ *   erasure of the person is running), or `late` (the mint ran past its deadline: ask again).
+ * @throws Error (a programming error) for a tenant or org id that is not a uuid, or an empty or machine user id.
+ */
+export async function issuePersonalToken(input: IssuePersonalTokenInput): Promise<IssuedPersonalToken> {
+    const { tenantId, orgId, userId } = input
+    if (!UUID.test(tenantId) || !UUID.test(orgId)) {
+        throw new Error('issuePersonalToken: the tenant and org ids must be uuids, in lower case')
+    }
+    if (userId === '' || userId.includes(':')) {
+        throw new Error("issuePersonalToken: the user id must be a person's (not empty, no colon)")
+    }
+    const label = personalTokenLabel(input.label)
+    if (label === null) throw new PersonalTokenRefusedError('invalid-label')
+    const expiresAt = input.expiresAt
+    if (expiresAt !== null) {
+        const ahead = expiresAt.getTime() - Date.now()
+        if (!Number.isFinite(ahead) || ahead <= 0 || ahead > PERSONAL_TOKEN_MAX_DAYS * 86_400_000) {
+            throw new PersonalTokenRefusedError('invalid-expiry')
+        }
+    }
+    const token = `${PREFIX}${tenantId.replaceAll('-', '')}_${randomBytes(32).toString('hex')}`
+    const stored = await insertPersonalToken(db, {
+        tenantId,
+        orgId,
+        userId,
+        label,
+        hash: hashOf(token),
+        expiresAt,
+        audit: { actorUserId: userId, credential: input.credential ?? null },
+    })
+    if (typeof stored === 'string') throw new PersonalTokenRefusedError(stored)
+    return { token, row: stored }
+}
+
+/**
+ * The tokens of `userId` in the tenant, every team's: every live one, then the newest 100 revoked or expired ones,
+ * newest first within each; never a hash.
+ */
+export function listOwnPersonalTokens(tenantId: string, userId: string): Promise<PersonalTokenRow[]> {
+    return listPersonalTokens(db, tenantId, userId)
+}
+
+/**
+ * Revokes `userId`'s token `id` that is not revoked yet (an expired one too), recording `personal-token.revoked` (reason `owner`) under the person and the
+ * credential they came with. False for a token that is not theirs in the tenant, or is already revoked: one answer.
+ */
+export function revokeOwnPersonalToken(input: {
+    tenantId: string
+    userId: string
+    id: string
+    credential?: Credential | null
+}): Promise<boolean> {
+    const id = input.id.toLowerCase()
+    if (!UUID.test(id)) return Promise.resolve(false)
+    return revokePersonalToken(db, {
+        tenantId: input.tenantId,
+        userId: input.userId,
+        id,
+        reason: 'owner',
+        by: { actorUserId: input.userId, credential: input.credential ?? null },
+    })
+}
+
+/**
+ * Revokes every live token of `userId` in the team `orgId`, recording each under `actorUserId` (the manager who removed
+ * them) with reason `member-removed`, and returns how many. SSSB's `removeMemberDELETE` calls it; an app route of its
+ * own that removes a member calls it too, after the auth port's `removeMember` succeeds.
+ */
+export function revokeMemberPersonalTokens(input: {
+    tenantId: string
+    orgId: string
+    userId: string
+    actorUserId: string
+}): Promise<number> {
+    return revokePersonalTokensInTeam(db, {
+        tenantId: input.tenantId,
+        orgId: input.orgId,
+        userId: input.userId,
+        reason: 'member-removed',
+        by: { actorUserId: input.actorUserId },
+    })
+}
+
+/**
+ * SSSB's verifier for its personal API tokens, for `requirePersonCaller(request, personalTokens)`. Frozen: only this
+ * object may claim the `api-token` kind, and `requirePersonCaller` knows it by identity, so no module may swap its
+ * functions. A token in
+ * {@link PERSONAL_TOKEN_HEADER} verifies while its row is live (not revoked, not expired by the database's clock), and
+ * moves its last use to now (at most once a minute). When `requirePersonCaller` then finds its person no longer a
+ * member of its team, the caller is refused, and `standingLost` revokes every live token of theirs in that team
+ * (reason `standing`, recorded by `system:personal-tokens`) once the team's member list confirms they are gone, so the
+ * list shows why it stopped.
+ */
+export const personalTokens: PersonCredentialVerifier = Object.freeze({
+    header: PERSONAL_TOKEN_HEADER,
+    async verify(token: string): Promise<VerifiedPersonCredential | null> {
+        const tenantId = tenantOf(token)
+        if (tenantId === null) return null
+        const live = await findAndTouchLivePersonalToken(db, tenantId, hashOf(token))
+        if (!live) return null
+        return {
+            userId: live.userId,
+            tenantId: live.tenantId,
+            orgId: live.orgId,
+            credential: { kind: PERSONAL_TOKEN_KIND, id: live.id },
+        }
+    },
+    async standingLost(verified: VerifiedPersonCredential): Promise<void> {
+        const now = Date.now()
+        if ((keptUntil.get(verified.credential.id) ?? 0) > now) return
+        // The member read answers null for states that end without the person leaving: a team row not yet bound to
+        // its provider organization (a cutover), a ban lifted later, a provider that briefly cannot find the
+        // organization. A revocation cannot be undone, so it waits for the team's own member list, read without
+        // error and naming someone, to lack the person (a banned member is still listed). Otherwise the 401 stands
+        // and the token is judged again next time.
+        const org = await orgIdentityForId(db, verified.tenantId, verified.orgId)
+        if (!org) return
+        const members = await auth.listMembers(org.slug, { tenantId: verified.tenantId })
+        if (members.length === 0 || members.some((m) => m.status === 'active' && m.id === verified.userId)) {
+            if (keptUntil.size >= KEPT_MAX) keptUntil.clear()
+            keptUntil.set(verified.credential.id, now + KEPT_RECHECK_MS)
+            return
+        }
+        await revokePersonalTokensInTeam(db, {
+            tenantId: verified.tenantId,
+            orgId: verified.orgId,
+            userId: verified.userId,
+            reason: 'standing',
+            by: { actorUserId: TOKENS_ACTOR },
+        })
+    },
+})

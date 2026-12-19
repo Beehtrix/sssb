@@ -632,6 +632,10 @@
             "peopleDirectory": {
                 "title": "Tu nombre en cada equipo",
                 "description": "El nombre y la dirección de correo verificada que la aplicación registró de tus propias sesiones, en cada equipo que usaste, y cuándo te vio allí por primera y última vez."
+            },
+            "personalTokens": {
+                "title": "Tus tokens de API personales",
+                "description": "Los tokens de API personales que creaste, en cada equipo: cómo llamaste a cada uno, cuándo lo creaste, cuándo vence, cuándo se usó por última vez, y cuándo y por qué se revocó. Nunca el token en sí, que la aplicación no guarda."
             }
         },
         "readme": {
@@ -674,6 +678,56 @@
         "eraseStatusBlocked": "En espera: antes hay que entregar algo",
         "eraseCancel": "Cancelar el borrado",
         "error": "No funcionó y no cambió nada. Inténtalo de nuevo o pide ayuda a un operador."
+    },
+    "personalTokens": {
+        "title": "Tokens de API personales",
+        "hint": "Un token permite que una herramienta de línea de comandos actúe como usted. Envíelo en el encabezado de solicitud {header}.",
+        "labelLabel": "¿Para qué sirve?",
+        "expiryLabel": "Caduca",
+        "expiryDays": "Tras {days, plural, one {# día} other {# días}}",
+        "expiryNever": "Nunca",
+        "create": "Crear token",
+        "secretTitle": "Su nuevo token",
+        "secretHint": "Cópielo ahora. No se volverá a mostrar.",
+        "copy": "Copiar",
+        "copied": "Copiado",
+        "done": "Listo",
+        "empty": "No tiene tokens.",
+        "columns": {
+            "label": "Nombre",
+            "team": "Equipo",
+            "created": "Creado",
+            "expires": "Caduca",
+            "lastUsed": "Último uso",
+            "status": "Estado",
+            "actions": "Acciones"
+        },
+        "blank": "—",
+        "never": "Nunca",
+        "neverUsed": "Nunca usado",
+        "status": {
+            "active": "Activo",
+            "expired": "Caducado",
+            "revoked": "Revocado"
+        },
+        "revokedReason": {
+            "owner": "Revocado por usted",
+            "standing": "Revocado: ya no tiene acceso",
+            "member-removed": "Revocado: dejó el equipo"
+        },
+        "revoke": "Revocar",
+        "revokeAria": "Revocar el token {label}",
+        "revokeConfirm": "¿Revocar?",
+        "yes": "Sí",
+        "no": "No",
+        "errors": {
+            "invalid-label": "Dé al token un nombre de hasta 100 caracteres.",
+            "invalid-expiry": "Elija cuánto dura el token.",
+            "too-many": "Tienes demasiados tokens. Revoca uno o vuelve a intentarlo mañana.",
+            "erasing": "No se pueden crear tokens mientras se borran sus datos.",
+            "failed": "No funcionó y nada cambió. Inténtelo de nuevo.",
+            "revokeFailed": "No se pudo revocar el token. Inténtelo de nuevo."
+        }
     },
     "personalDataRequests": {
         "title": "Solicitudes de datos personales",
@@ -772,7 +826,8 @@
             "webhooks": "El envío de webhooks",
             "inbound-email": "El correo entrante",
             "erasure-replay": "La repetición de borrados",
-            "audit-retention": "La retención de la auditoría"
+            "audit-retention": "La retención de la auditoría",
+            "personal-tokens": "Tokens de API personales"
         },
         "actions": {
             "membership": {
@@ -811,6 +866,10 @@
             },
             "audit": {
                 "purged": "borró las entradas de auditoría anteriores al período de retención"
+            },
+            "personal-token": {
+                "created": "creó un token de API personal",
+                "revoked": "revocó un token de API personal"
             },
             "personal-data": {
                 "erasure-requested": "pidió borrar los datos de una persona",

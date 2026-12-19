@@ -7,6 +7,8 @@ import { AcceptancesSection, type AcceptanceItem } from '@sssb/kit/components/ag
 import { ProfileScreen, type ProfileValues } from '@sssb/kit/components/profile-screen'
 import { NotificationPrefsSection } from '@sssb/kit/components/notifications/notification-prefs-section'
 import { YourDataSection } from '@sssb/kit/components/personal-data/your-data-section'
+import { PersonalTokensSection } from '@sssb/kit/components/personal-tokens/personal-tokens-section'
+import type { PersonalTokenRow } from '@sssb/kit/server-lib/personal-tokens'
 import type { PersonalDataSelfView } from '@sssb/kit/core/personal-data-view'
 import { useStepUp } from '@sssb/kit/components/auth/step-up'
 
@@ -67,6 +69,22 @@ export function ProfileGlue({
         const timer = setInterval(() => void refreshYourData(), YOUR_DATA_REFRESH_MS)
         return () => clearInterval(timer)
     }, [refreshYourData])
+
+    const [tokens, setTokens] = useState<PersonalTokenRow[]>([])
+    const refreshTokens = useCallback(async () => {
+        try {
+            const response = await fetch('/api/personal-tokens')
+            if (response.ok) setTokens(((await response.json()) as { tokens: PersonalTokenRow[] }).tokens)
+        } catch {
+            // A flaky network leaves the list as it was.
+        }
+    }, [])
+
+    useEffect(() => {
+        // Sets state only once the response lands: the "sync with an external system" case.
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        void refreshTokens()
+    }, [refreshTokens])
 
     const refreshPrefs = useCallback(async () => {
         const response = await fetch('/api/notification-prefs')
@@ -145,6 +163,34 @@ export function ProfileGlue({
                             }}
                         />
                     ) : null}
+                    <PersonalTokensSection
+                        tokens={tokens}
+                        onMint={async (input) => {
+                            const response = await run(() =>
+                                fetch('/api/personal-tokens', {
+                                    method: 'POST',
+                                    headers: { 'content-type': 'application/json' },
+                                    body: JSON.stringify(input),
+                                }),
+                            )
+                            if (!response.ok) {
+                                const body = (await response.json().catch(() => ({}))) as { error?: string }
+                                throw new Error(body.error ?? 'failed')
+                            }
+                            const { token } = (await response.json()) as { token: string }
+                            await refreshTokens()
+                            return token
+                        }}
+                        onRevoke={async (id) => {
+                            const response = await fetch(`/api/personal-tokens/${encodeURIComponent(id)}`, {
+                                method: 'DELETE',
+                                headers: { 'content-type': 'application/json' },
+                            })
+                            if (!response.ok)
+                                throw new Error(`DELETE /api/personal-tokens/${id} answered ${response.status}`)
+                            await refreshTokens()
+                        }}
+                    />
                 </>
             }
         />

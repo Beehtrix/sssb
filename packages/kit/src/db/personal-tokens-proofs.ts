@@ -1,0 +1,373 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { sql } from 'kysely'
+import {
+    findAndTouchLivePersonalToken,
+    insertPersonalToken,
+    listPersonalTokens,
+    revokePersonalToken,
+    revokePersonalTokensInTeam,
+} from './personal-tokens'
+import type { RlsProofContext, RlsProofSuite } from './rls-proofs'
+import { runWithTenant } from './with-tenant'
+
+/**
+ * The personal API tokens' store (migration 0039, safeinsights/sssb#108), on both drivers and in the owner pass:
+ * - read isolation both ways, through unfiltered selects under the tenant policy, and none at all with no tenant set;
+ * - a row carrying the other tenant's id is refused on INSERT, and so is one naming the other tenant's team under its
+ *   own tenant's id (the foreign key is the pair);
+ * - `app_user` may UPDATE only the use and the revocation: never the person, the team, the tenant, the label, the hash,
+ *   the expiry or when it was made; a revoked token stays revoked (the trigger); and it may not DELETE (the person's
+ *   erasure deletes through `sssb_erase_person`);
+ * - deleting a team deletes its tokens;
+ * - the CHECKs: no empty id and no id with a `:`, a label of 1 to 100 characters with something printable, a hash of 64
+ *   lowercase hex digits and unique across tenants, an expiry after the mint, and a revocation's time and reason both
+ *   or neither, from the list;
+ * - the store's own statements (./personal-tokens.ts), through the port as `app_user`: a mint with its audit row, the
+ *   lookup by hash that finds only a live token of its own tenant, the revocations, and the erasure guard.
+ *
+ * Its erasure is proved with the eraser's (./personal-data-proofs.ts).
+ */
+export const personalTokensProofs: RlsProofSuite = async (context) => {
+    const { db, appDb, expect, alphaTenantId, demoTenantId } = context
+    const stamp = `${Date.now()}-${randomUUID().slice(0, 8)}`
+    const [alphaOrg] = await db
+        .insertInto('organizations')
+        .values({ tenant_id: alphaTenantId, slug: `tok-a-${stamp}`, name: 'Tokens Org A' })
+        .returning('id')
+        .execute()
+    const [demoOrg] = await db
+        .insertInto('organizations')
+        .values({ tenant_id: demoTenantId, slug: `tok-d-${stamp}`, name: 'Tokens Org D' })
+        .returning('id')
+        .execute()
+    const row = (tenantId: string, orgId: string, userId: string) => ({
+        tenant_id: tenantId,
+        org_id: orgId,
+        user_id: userId,
+        label: `label ${userId}`,
+        token_hash: hashOf(`${userId}-${randomUUID()}`),
+    })
+    await db
+        .insertInto('personal_tokens')
+        .values([
+            row(alphaTenantId, alphaOrg!.id, `tok-alpha-${stamp}`),
+            row(demoTenantId, demoOrg!.id, `tok-demo-${stamp}`),
+        ])
+        .execute()
+
+    // read isolation, both directions, via UNFILTERED selects under RLS
+    const alphaRows = await runWithTenant(appDb, alphaTenantId, (trx) =>
+        trx.selectFrom('personal_tokens').selectAll().execute(),
+    )
+    expect(alphaRows.filter((r) => r.tenant_id === demoTenantId).length).toBe(0)
+    expect(alphaRows.some((r) => r.user_id === `tok-alpha-${stamp}`)).toBe(true)
+    const demoRows = await runWithTenant(appDb, demoTenantId, (trx) =>
+        trx.selectFrom('personal_tokens').selectAll().execute(),
+    )
+    expect(demoRows.filter((r) => r.tenant_id === alphaTenantId).length).toBe(0)
+    expect(demoRows.some((r) => r.user_id === `tok-demo-${stamp}`)).toBe(true)
+    // With no tenant set, app_user sees nothing at all (NULLIF in the policy: zero rows, never a cast error).
+    const unscoped = await appDb.transaction().execute(async (trx) => {
+        await sql`SELECT set_config('role', 'app_user', true)`.execute(trx)
+        return trx.selectFrom('personal_tokens').select('id').execute()
+    })
+    expect(unscoped.length).toBe(0)
+
+    // write isolation: an INSERT carrying the other tenant's id is refused by WITH CHECK
+    const smuggled = await thrown(() =>
+        runWithTenant(appDb, alphaTenantId, (trx) =>
+            trx
+                .insertInto('personal_tokens')
+                .values(row(demoTenantId, demoOrg!.id, `tok-smuggled-${stamp}`))
+                .execute(),
+        ),
+    )
+    expect(/row-level security/.test(smuggled)).toBe(true)
+    // nor one naming the other tenant's team under its own tenant's id: the foreign key is the pair
+    const foreignTeam = await thrown(() =>
+        runWithTenant(appDb, alphaTenantId, (trx) =>
+            trx
+                .insertInto('personal_tokens')
+                .values(row(alphaTenantId, demoOrg!.id, `tok-foreign-${stamp}`))
+                .execute(),
+        ),
+    )
+    expect(/personal_tokens_org_fk/.test(foreignTeam)).toBe(true)
+
+    // an UPDATE reaches only the use and the revocation
+    for (const set of [
+        { tenant_id: demoTenantId },
+        { org_id: demoOrg!.id },
+        { user_id: `tok-other-${stamp}` },
+        { label: 'renamed' },
+        { token_hash: hashOf(`other-${stamp}`) },
+        { expires_at: '2099-01-01T00:00:00.000Z' },
+        { created_at: '2020-01-01T00:00:00.000Z' },
+    ]) {
+        const refused = await thrown(() =>
+            runWithTenant(appDb, alphaTenantId, (trx) =>
+                trx
+                    .updateTable('personal_tokens')
+                    .set(set as never)
+                    .where('user_id', '=', `tok-alpha-${stamp}`)
+                    .execute(),
+            ),
+        )
+        expect(`${Object.keys(set)[0]}: ${/permission denied/.test(refused)}`).toBe(`${Object.keys(set)[0]}: true`)
+    }
+    const used = await thrown(() =>
+        runWithTenant(appDb, alphaTenantId, (trx) =>
+            trx
+                .updateTable('personal_tokens')
+                .set({ last_used_at: new Date() })
+                .where('user_id', '=', `tok-alpha-${stamp}`)
+                .execute(),
+        ),
+    )
+    expect(used).toBe('')
+    const revoke = await thrown(() =>
+        runWithTenant(appDb, alphaTenantId, (trx) =>
+            trx
+                .updateTable('personal_tokens')
+                .set({ revoked_at: new Date(), revoked_reason: 'owner' })
+                .where('user_id', '=', `tok-alpha-${stamp}`)
+                .execute(),
+        ),
+    )
+    expect(revoke).toBe('')
+    // a revoked token stays revoked, whoever writes: back to live, or a new time or reason
+    for (const set of [
+        { revoked_at: null, revoked_reason: null },
+        { revoked_at: new Date('2030-01-01T00:00:00.000Z') },
+        { revoked_reason: 'standing' },
+    ]) {
+        const back = await thrown(() =>
+            runWithTenant(appDb, alphaTenantId, (trx) =>
+                trx.updateTable('personal_tokens').set(set).where('user_id', '=', `tok-alpha-${stamp}`).execute(),
+            ),
+        )
+        expect(/a revoked token stays revoked/.test(back)).toBe(true)
+    }
+    const byOwner = await thrown(() =>
+        db
+            .updateTable('personal_tokens')
+            .set({ revoked_at: null, revoked_reason: null })
+            .where('user_id', '=', `tok-alpha-${stamp}`)
+            .execute(),
+    )
+    expect(/a revoked token stays revoked/.test(byOwner)).toBe(true)
+
+    // no DELETE for app_user: only the eraser removes a row
+    const deleted = await thrown(() =>
+        runWithTenant(appDb, alphaTenantId, (trx) =>
+            trx.deleteFrom('personal_tokens').where('user_id', '=', `tok-alpha-${stamp}`).execute(),
+        ),
+    )
+    expect(/permission denied/.test(deleted)).toBe(true)
+
+    // deleting a team deletes its tokens
+    const [goneOrg] = await db
+        .insertInto('organizations')
+        .values({ tenant_id: alphaTenantId, slug: `tok-gone-${stamp}`, name: 'Gone' })
+        .returning('id')
+        .execute()
+    await db
+        .insertInto('personal_tokens')
+        .values(row(alphaTenantId, goneOrg!.id, `tok-gone-${stamp}`))
+        .execute()
+    await runWithTenant(appDb, alphaTenantId, (trx) =>
+        trx.deleteFrom('organizations').where('id', '=', goneOrg!.id).execute(),
+    )
+    const cascaded = await db.selectFrom('personal_tokens').select('id').where('org_id', '=', goneOrg!.id).execute()
+    expect(cascaded.length).toBe(0)
+
+    await proveChecks(context, alphaOrg!.id, demoOrg!.id, stamp)
+    await proveStore(context, alphaOrg!.id, stamp)
+}
+
+/** A token's hash as the store keeps it. */
+function hashOf(text: string): string {
+    return createHash('sha256').update(text, 'utf8').digest('hex')
+}
+
+async function proveChecks(
+    { db, expect, alphaTenantId, demoTenantId }: RlsProofContext,
+    orgId: string,
+    demoOrgId: string,
+    stamp: string,
+) {
+    const insert = (values: Record<string, unknown>) =>
+        thrown(() =>
+            db
+                .insertInto('personal_tokens')
+                .values({
+                    tenant_id: alphaTenantId,
+                    org_id: orgId,
+                    user_id: `tok-check-${stamp}`,
+                    label: 'cli',
+                    token_hash: hashOf(`check-${randomUUID()}`),
+                    ...values,
+                })
+                .execute(),
+        )
+    for (const userId of ['', 'system:scheduler', 'erased:6f1c2a90-0000-4000-8000-000000000000', 'service-key:k1']) {
+        expect(/personal_tokens_user_check/.test(await insert({ user_id: userId }))).toBe(true)
+    }
+    for (const label of ['', '   ', 'x'.repeat(101)]) {
+        expect(/personal_tokens_label_check/.test(await insert({ label }))).toBe(true)
+    }
+    expect(await insert({ label: 'x'.repeat(100) })).toBe('')
+    for (const hash of ['', 'ABCDEF'.padEnd(64, '0'), 'a'.repeat(63), 'g'.repeat(64)]) {
+        expect(/personal_tokens_hash_check/.test(await insert({ token_hash: hash }))).toBe(true)
+    }
+    expect(
+        /personal_tokens_expiry_check/.test(
+            await insert({ created_at: '2026-12-02T00:00:00.000Z', expires_at: '2026-12-01T00:00:00.000Z' }),
+        ),
+    ).toBe(true)
+    for (const revoked of [
+        { revoked_at: '2026-12-02T00:00:00.000Z' },
+        { revoked_reason: 'owner' },
+        { revoked_at: '2026-12-02T00:00:00.000Z', revoked_reason: 'bored' },
+    ]) {
+        expect(/personal_tokens_revoked_check/.test(await insert(revoked))).toBe(true)
+    }
+    // one hash, once, whichever tenant holds it
+    const hash = hashOf(`unique-${stamp}`)
+    expect(await insert({ token_hash: hash })).toBe('')
+    expect(
+        /personal_tokens_hash_unique/.test(
+            await insert({ tenant_id: demoTenantId, org_id: demoOrgId, token_hash: hash }),
+        ),
+    ).toBe(true)
+}
+
+async function proveStore(
+    { db, dbPort, expect, alphaTenantId, demoTenantId }: RlsProofContext,
+    orgId: string,
+    stamp: string,
+) {
+    const userId = `tok-store-${stamp}`
+    const hash = hashOf(`store-${stamp}`)
+    const minted = await insertPersonalToken(dbPort, {
+        tenantId: alphaTenantId,
+        orgId,
+        userId,
+        label: 'laptop',
+        hash,
+        expiresAt: null,
+        audit: { actorUserId: userId, credential: { kind: 'session', id: null } },
+    })
+    expect(typeof minted === 'object' && minted.label === 'laptop').toBe(true)
+    const tokenId = typeof minted === 'object' ? minted.id : ''
+    const created = await db
+        .selectFrom('audit_events')
+        .select(['action', 'credential_kind', 'detail'])
+        .where('tenant_id', '=', alphaTenantId)
+        .where('subject_id', '=', tokenId)
+        .execute()
+    expect(JSON.stringify(created.map((r) => r.action))).toBe(JSON.stringify(['personal-token.created']))
+    expect(created[0]!.credential_kind).toBe('session')
+
+    // found by its hash in its own tenant, and nowhere else; its use recorded
+    const found = await findAndTouchLivePersonalToken(dbPort, alphaTenantId, hash)
+    expect(found?.id).toBe(tokenId)
+    expect(found?.userId).toBe(userId)
+    expect(await findAndTouchLivePersonalToken(dbPort, demoTenantId, hash)).toBe(null)
+    const touched = await db.selectFrom('personal_tokens').select('last_used_at').where('id', '=', tokenId).execute()
+    expect(touched[0]!.last_used_at !== null).toBe(true)
+    // an expired token is not found (its row written as the owner, since app_user may not set an expiry in the past)
+    const expiredHash = hashOf(`expired-${stamp}`)
+    await db
+        .insertInto('personal_tokens')
+        .values({
+            tenant_id: alphaTenantId,
+            org_id: orgId,
+            user_id: userId,
+            label: 'old',
+            token_hash: expiredHash,
+            created_at: '2020-01-01T00:00:00.000Z',
+            expires_at: '2020-02-01T00:00:00.000Z',
+        })
+        .execute()
+    expect(await findAndTouchLivePersonalToken(dbPort, alphaTenantId, expiredHash)).toBe(null)
+
+    // the list is the person's, with the team's name, and never a hash
+    const listed = await listPersonalTokens(dbPort, alphaTenantId, userId)
+    expect(JSON.stringify(listed.map((t) => t.label))).toBe(JSON.stringify(['laptop', 'old']))
+    expect(listed[0]!.teamName).toBe('Tokens Org A')
+    expect(JSON.stringify(listed).includes(hash)).toBe(false)
+
+    // revoking: only the owner's own, once; then it is not found
+    const by = { actorUserId: userId, credential: { kind: 'session' as const, id: null } }
+    const base = { tenantId: alphaTenantId, id: tokenId, reason: 'owner' as const, by }
+    expect(await revokePersonalToken(dbPort, { ...base, userId: `someone-else-${stamp}` })).toBe(false)
+    expect(await revokePersonalToken(dbPort, { ...base, tenantId: demoTenantId, userId })).toBe(false)
+    expect(await revokePersonalToken(dbPort, { ...base, userId })).toBe(true)
+    expect(await revokePersonalToken(dbPort, { ...base, userId })).toBe(false)
+    expect(await findAndTouchLivePersonalToken(dbPort, alphaTenantId, hash)).toBe(null)
+
+    // the team's revocation: every live one of theirs in the team, each audited
+    for (const label of ['one', 'two']) {
+        await insertPersonalToken(dbPort, {
+            tenantId: alphaTenantId,
+            orgId,
+            userId,
+            label,
+            hash: hashOf(`${label}-${stamp}`),
+            expiresAt: new Date(Date.now() + 86_400_000),
+            audit: { actorUserId: userId },
+        })
+    }
+    const revoked = await revokePersonalTokensInTeam(dbPort, {
+        tenantId: alphaTenantId,
+        orgId,
+        userId,
+        reason: 'member-removed',
+        by: { actorUserId: `tok-manager-${stamp}` },
+    })
+    expect(revoked).toBe(2)
+    const reasons = await db
+        .selectFrom('personal_tokens')
+        .select('revoked_reason')
+        .where('user_id', '=', userId)
+        .where('label', 'in', ['one', 'two'])
+        .execute()
+    expect(JSON.stringify(reasons.map((r) => r.revoked_reason))).toBe(
+        JSON.stringify(['member-removed', 'member-removed']),
+    )
+
+    // no mint while an erasure of the person runs
+    const [erasure] = await db
+        .insertInto('personal_data_requests')
+        .values({
+            tenant_id: alphaTenantId,
+            kind: 'erase',
+            state: 'running',
+            subject_user_id: userId,
+            subject_emails: [`${userId}@example.test`],
+            requested_by: userId,
+        })
+        .returning('id')
+        .execute()
+    const erasing = await insertPersonalToken(dbPort, {
+        tenantId: alphaTenantId,
+        orgId,
+        userId,
+        label: 'late',
+        hash: hashOf(`late-${stamp}`),
+        expiresAt: null,
+        audit: { actorUserId: userId },
+    })
+    expect(erasing).toBe('erasing')
+    await db.updateTable('personal_data_requests').set({ state: 'cancelled' }).where('id', '=', erasure!.id).execute()
+}
+
+async function thrown(work: () => Promise<unknown>): Promise<string> {
+    try {
+        await work()
+        return ''
+    } catch (error) {
+        return String(error instanceof Error ? error.message : error)
+    }
+}

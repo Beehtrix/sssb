@@ -546,3 +546,17 @@ for the entries, each reopened in about three transactions of its own.
 - **Measured.** At a million rows and a thousand entries, on an idle laptop: 5 one-second ticks, 4 for the scan and one
   for every entry (docs/build-notes.md, 2026-12-18). The RDS Data API, where each statement is a round trip, is
   unmeasured: about ten round trips a batch.
+
+## Addendum (2026-12-18): personal API tokens (safeinsights/sssb#108)
+
+Migration 0039 adds a framework table that names people, `personal_tokens`: one row per personal API token, holding
+the person it acts as, the team it acts in, its label, a SHA-256 of the token (never the token), and when it was made,
+expires, was last used and was revoked, and why. The decisions above apply to it as they do to the people directory:
+
+- **Erasure.** The rows are purely the person's own, so `sssb_erase_person` deletes them, revoked or not, in every
+  team. 0039 replaces the function from 0028's body with that statement added, filtering the tenant explicitly, and
+  reports it as `personal_tokens` in the counts. With the rows gone, no token of theirs verifies.
+- **Export.** Decision 6's copy gains a framework section, `personalTokens`: label, team, and the dates and reason,
+  filed by team. The hash and the row's id are left out (the id is a credential's, which the activity section leaves
+  out too).
+- **Replay.** Decision 7's candidates gain `personal_tokens.user_id`, so a restored token identifies its person.

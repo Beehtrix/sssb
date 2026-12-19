@@ -246,6 +246,26 @@ describe('removeMemberDELETE', () => {
         )
     })
 
+    test("the removed member's personal API tokens in this team are revoked, and theirs in another team kept", async () => {
+        await resetTeam()
+        const { fakeDb } = await import('../adapters/fake/db')
+        const { tenantIdForSlug } = await import('../db/tenant-lookup')
+        const { orgIdForSlug } = await import('../db/org-lookup')
+        const { issuePersonalToken, listOwnPersonalTokens } = await import('./personal-tokens')
+        const harbor = (await tenantIdForSlug(fakeDb, 'harbor'))!
+        const depot = (await orgIdForSlug(fakeDb, harbor, 'depot'))!
+        const annex = (await orgIdForSlug(fakeDb, harbor, 'annex'))!
+        const mint = (orgId: string, label: string) =>
+            issuePersonalToken({ tenantId: harbor, orgId, userId: 'fixture-hand', label, expiresAt: null })
+        const here = await mint(depot, 'depot cli')
+        const there = await mint(annex, 'annex cli')
+        await signInAs('fixture-lead')
+        expect((await remove('fixture-hand')).status).toBe(204)
+        const byId = new Map((await listOwnPersonalTokens(harbor, 'fixture-hand')).map((t) => [t.id, t]))
+        expect(byId.get(here.row.id)?.revokedReason).toBe('member-removed')
+        expect(byId.get(there.row.id)?.revokedAt).toBeNull()
+    })
+
     test("staff cannot remove an admin, nor anyone themselves, and either is a missing member's answer", async () => {
         await resetTeam()
         await signInAs('fixture-hand')

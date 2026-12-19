@@ -344,6 +344,26 @@ interface PeopleDirectoryTable {
     last_seen_at: ColumnType<Date | string, Date | string | undefined, Date | string>
 }
 
+/** A personal API token (migration 0039, safeinsights/sssb#108): its hash, never the token. */
+interface PersonalTokensTable {
+    id: Generated<string>
+    tenant_id: string
+    /** The team the token acts in, in the row's own tenant. */
+    org_id: string
+    /** The person it acts as: never empty, never holding a `:` (CHECK). */
+    user_id: string
+    /** What the person called it: 1 to 100 characters (CHECK). */
+    label: string
+    /** SHA-256 of the whole token, as 64 lowercase hex digits (CHECK), unique across tenants. */
+    token_hash: string
+    created_at: ColumnType<Date | string, Date | string | undefined, never>
+    expires_at: ColumnType<Date | string | null, Date | string | null | undefined, never>
+    last_used_at: ColumnType<Date | string | null, Date | string | null | undefined, Date | string | null>
+    revoked_at: ColumnType<Date | string | null, Date | string | null | undefined, Date | string | null>
+    /** `owner`, `standing` or `member-removed`, set with `revoked_at` (CHECK). */
+    revoked_reason: ColumnType<string | null, string | null | undefined, string | null>
+}
+
 interface ServiceKeysTable {
     id: Generated<string>
     tenant_id: string
@@ -375,6 +395,7 @@ export interface DB extends AppTables {
     agreement_acceptances: AgreementAcceptancesTable
     personal_data_requests: PersonalDataRequestsTable
     people_directory: PeopleDirectoryTable
+    personal_tokens: PersonalTokensTable
     personal_data_replay_scans: PersonalDataReplayScansTable
     personal_data_replay_targets: PersonalDataReplayTargetsTable
     webhook_replay_claims: WebhookReplayClaimsTable
