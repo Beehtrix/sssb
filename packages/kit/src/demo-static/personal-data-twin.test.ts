@@ -408,6 +408,7 @@ describe('a copy', () => {
         ],
         jobs: [],
         inbound: [],
+        tokens: [],
         directory: [
             {
                 personId: 'team-member',

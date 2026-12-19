@@ -23,6 +23,7 @@ import { DemoBanner } from '../components/demo-banner'
 import { NotificationBell, type NotificationItem } from '../components/notifications/notification-bell'
 import { NotificationPrefsSection } from '../components/notifications/notification-prefs-section'
 import { OrgScreen, type OrgMember } from '../components/org-screen'
+import { PersonalTokensSection } from '../components/personal-tokens/personal-tokens-section'
 import { YourDataSection } from '../components/personal-data/your-data-section'
 import { ProfileScreen } from '../components/profile-screen'
 import { ThemeProvider, type ThemeProviderProps } from '../components/theme-provider'
@@ -295,15 +296,18 @@ export function DemoShell({
     // The demo has no server to answer a step-up, so the sensitive action's call answers it here.
     const stepUp = useSecondFactorStepUp(world.secondFactorClient, { securityHref: `#/${securityRoute}` })
     /** The twin of a route that asks for a recent second factor before it grants something: refused rejects. */
-    const granting = async (grant: () => unknown) => {
+    const steppedUp = async <T,>(action: () => T | Promise<T>): Promise<T> => {
+        let done: { value: T } | null = null
         const answered = await stepUp.run(async () => {
             const asked = world.stepUpNeeded(GRANT_STEP_UP_MINUTES)
             if (asked) return Response.json({ error: 'second-factor-step-up', ...asked }, { status: 403 })
-            await grant()
+            done = { value: await action() }
             return new Response(null, { status: 204 })
         })
-        if (!answered.ok) throw new Error('a recent second factor was not proved')
+        if (!answered.ok || done === null) throw new Error('a recent second factor was not proved')
+        return (done as { value: T }).value
     }
+    const granting = (grant: () => unknown) => steppedUp(grant).then(() => undefined)
     const [asked, setAsked] = useState({ personId: '', route: 'dashboard' })
     // Where this person was going: never where somebody else was.
     const destination = asked.personId === personId ? asked.route : 'dashboard'
@@ -452,6 +456,12 @@ export function DemoShell({
                                 onCancelErase={pd.cancelErase}
                             />
                         ) : null}
+                        <PersonalTokensSection
+                            tokens={world.personalTokens.list()}
+                            // A token outlives the session, so a mint asks for a recent second factor, as the server's does.
+                            onMint={(input) => steppedUp(() => world.personalTokens.mint(input))}
+                            onRevoke={async (id) => world.personalTokens.revoke(id)}
+                        />
                     </>
                 }
                 {...options}
