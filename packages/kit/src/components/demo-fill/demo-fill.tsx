@@ -3,7 +3,7 @@
 import { useContext } from 'react'
 import { DemoFillContext, type DemoFillProps } from './context'
 
-export type { DemoFillProps, DemoSecret, DemoSecretKind } from './context'
+export type { DemoFillProps, DemoSecret } from './context'
 
 /**
  * A demo's "fill it in" control for a secret field: in a simulated world (`pnpm dev`, a hosted demo, the static demo),
