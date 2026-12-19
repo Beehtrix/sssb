@@ -553,8 +553,9 @@ describe('fake storage', () => {
         const get = (url: string): Request => new Request(`http://localhost${url}`)
         const errorOf = async (response: Response | null): Promise<unknown> =>
             response ? ((await response.json()) as { error: string }).error : null
-        const lifetimeOf = (url: string): number =>
-            Number(new URL(`http://localhost${url}`).searchParams.get('expires')) - Math.floor(Date.now() / 1000)
+        // Seconds from `mintedAt` (read before the mint) to the link's expiry; the mint may cross one whole second.
+        const lifetimeOf = (url: string, mintedAt: number): number =>
+            Number(new URL(`http://localhost${url}`).searchParams.get('expires')) - Math.floor(mintedAt / 1000)
 
         afterEach(() => {
             vi.useRealTimers()
@@ -570,8 +571,11 @@ describe('fake storage', () => {
 
         test('lives 900 seconds unless the caller says otherwise, as the real adapter does', async () => {
             const { fakeStorage } = await import('./storage')
-            expect(lifetimeOf(await fakeStorage.getSignedDownloadUrl(KEY))).toBe(900)
-            expect(lifetimeOf(await fakeStorage.getSignedDownloadUrl(KEY, 300))).toBe(300)
+            const before = Date.now()
+            expect(lifetimeOf(await fakeStorage.getSignedDownloadUrl(KEY), before)).toBeGreaterThanOrEqual(900)
+            expect(lifetimeOf(await fakeStorage.getSignedDownloadUrl(KEY), before)).toBeLessThanOrEqual(901)
+            expect(lifetimeOf(await fakeStorage.getSignedDownloadUrl(KEY, 300), before)).toBeGreaterThanOrEqual(300)
+            expect(lifetimeOf(await fakeStorage.getSignedDownloadUrl(KEY, 300), before)).toBeLessThanOrEqual(301)
         })
 
         test('a valid link passes, and keeps passing until its expiry', async () => {
@@ -623,7 +627,7 @@ describe('fake storage', () => {
             expect(refuseUnsignedDownload(new Request(junk), KEY)?.status).toBe(403)
         })
 
-        test("an upload target's signature is not a download link's", async () => {
+        test("an upload target's signature is not a download link's, even for a key built to collide", async () => {
             const { fakeStorage, refuseUnsignedDownload } = await import('./storage')
             const target = postTarget(
                 await fakeStorage.createUploadTarget(KEY, { contentType: 'text/plain', maxBytes: 5 }),
@@ -633,6 +637,9 @@ describe('fake storage', () => {
                 signature: target.fields['signature']!,
             })
             expect(refuseUnsignedDownload(get(`/api/storage/x?${query}`), KEY)?.status).toBe(403)
+            // An upload signs `key\ncontent-type\nmax-bytes\nexpires`; a download of the key `key\ncontent-type\nmax-bytes`
+            // signs the same string. Only a signing key of its own for downloads keeps the two apart.
+            expect(refuseUnsignedDownload(get(`/api/storage/x?${query}`), `${KEY}\ntext/plain\n5`)?.status).toBe(403)
         })
 
         test('refuses a lifetime that is not above zero, or past the 7 days S3 allows', async () => {

@@ -9,13 +9,13 @@ whoever has its path.
 
 - **The link is `?expires=<unix seconds>&signature=<hex>`**, the HMAC over `key\nexpires`. The expiry is inside the
   signature, so editing it fails the signature, and is judged after it, so the time trusted is the one that was signed.
-  `expiresInSeconds` defaults to 900, as the real adapter's does; a value that is not above zero throws, as an S3
-  presigner refuses one.
+  `expiresInSeconds` defaults to 900, as the real adapter's does; a value that is not above zero, or above 604,800 (the 7 days SigV4 allows a presigned
+  GET, which the real adapter's presigner refuses), throws, so the fake mints no link the real one would not.
 - **The key is a subkey of the upload secret**, `HMAC(upload-secret, 'download-url')`, not the secret itself. The
   brief said to reuse the upload signing "with the same secret"; the secret is the same file, and the label keeps the
   two kinds of signature apart. Signing `key\nexpires` with the raw secret could collide with an upload target's
-  `key\ncontent-type\nmax-bytes\nexpires` for a key that holds newlines. A test pins that an upload signature is no
-  download signature.
+  `key\ncontent-type\nmax-bytes\nexpires` for a key that holds newlines. A test builds that colliding key and pins that
+  an upload signature is no download signature.
 - **The check is a kit helper**, `refuseUnsignedDownload(request, key)` in `@sssb/kit/adapters/fake/storage` (already a
   published subpath, so no `exports` change), returning the 403 or `null`. The showcase's route keeps its simulated-mode
   404 first, which is what its authorization exemption's gate reads, then calls the helper. The starter has no such

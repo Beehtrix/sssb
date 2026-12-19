@@ -59,7 +59,9 @@ describe('GET /api/storage/[...key] (fake presigned-GET twin)', () => {
     test('403 on a tampered signature, and on a link minted for another key', async () => {
         await fakeStorage.put(KEY, 'hello world', 'text/plain')
         const url = await fakeStorage.getSignedDownloadUrl(KEY)
-        expect((await download(url.replace(/signature=[0-9a-f]/, 'signature=0'))).status).toBe(403)
+        // Change the LAST character to another hex digit, so the edit is never a no-op.
+        const last = url.slice(-1) === '0' ? '1' : '0'
+        expect((await download(`${url.slice(0, -1)}${last}`)).status).toBe(403)
         const other = await fakeStorage.getSignedDownloadUrl('attachments/tenant-other/uuid-abc/secret.txt')
         const swapped = `/api/storage/${KEY}${other.slice(other.indexOf('?'))}`
         expect((await download(swapped)).status).toBe(403)
