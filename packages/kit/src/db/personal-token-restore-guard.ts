@@ -4,7 +4,7 @@ import type { DbPort } from '../ports/db'
 
 /**
  * The restore guard's database half (`personal_token_restore_guard`, `personal_tokens.revocation_noted`, migration
- * 0042, safeinsights/sssb#991). Internal: ../server-lib/personal-token-restore-guard.ts is the only caller, and it
+ * 0044, safeinsights/sssb#991). Internal: ../server-lib/personal-token-restore-guard.ts is the only caller, and it
  * keeps the storage half.
  */
 
@@ -24,8 +24,8 @@ export type RestoreGuardStep =
  * One step of the guard in the tenant, in one transaction with the tenant's counter row locked (made at 0 when missing).
  * `stored` is the counter storage holds, or null for none.
  *
- * A missing row reads as 0 whatever storage holds, so a restore to a backup taken before 0042, or before the tenant's
- * first step, is detected. So is anything else that loses the rows while storage keeps its objects (0042 rolled back and
+ * A missing row reads as 0 whatever storage holds, so a restore to a backup taken before 0044, or before the tenant's
+ * first step, is detected. So is anything else that loses the rows while storage keeps its objects (0044 rolled back and
  * run again, a database rebuilt beside the bucket): every live token is revoked, which is the safe answer. Clear
  * `personal-data-log/personal-tokens/` in storage alongside such a deliberate reset to avoid it.
  *

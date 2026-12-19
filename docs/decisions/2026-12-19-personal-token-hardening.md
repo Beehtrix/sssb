@@ -3,7 +3,7 @@
 2026-12-19 · `fix/token-hardening` · safeinsights/sssb#991, #1009, #987, #1011, #985
 
 Five holes in the personal API tokens of safeinsights/sssb#108, each closed where the token is judged, with one
-migration (0042) for the state they need.
+migration (0044) for the state they need.
 
 - **A restore revokes every live token in the tenant once it is detected (#991), rather than replaying a log of
   revocations.** A restore brings back each token revoked since the backup, and only a record kept outside the
@@ -15,7 +15,7 @@ migration (0042) for the state they need.
   every live token in the tenant (reason `restore`), so every person mints again. That costs little extra, since
   every token minted after the backup is already gone with its row, and it needs no listing.
 
-    Detection is a counter held in two places: a row per tenant (`personal_token_restore_guard.beat`, 0042) and an
+    Detection is a counter held in two places: a row per tenant (`personal_token_restore_guard.beat`, 0044) and an
     object in storage (`personal-data-log/personal-tokens/<tenant id>.json`, MAC'd under `ERASURE_LOG_KEY` like an
     erasure entry). On each tick, `runPersonalTokenRestoreGuard` locks the tenant's row. It notes every revocation not
     yet noted (`personal_tokens.revocation_noted`). If any were noted, it moves the counter on by one and commits, and
@@ -48,9 +48,9 @@ migration (0042) for the state they need.
   exception goes in then.
 
 - **A token minted without a second factor is revoked once the deployment requires one of its person (#985).**
-  `personal_tokens.second_factor` (0042) records whether the minting session had passed a second factor. For a
+  `personal_tokens.second_factor` (0044) records whether the minting session had passed a second factor. For a
   command-line login, the approving session's answer is kept on the code (`cli_login_codes.second_factor`) until
-  the trade. Every token minted before 0042 reads `false`. On use, SSSB's verifier asks the port's new
+  the trade. Every token minted before 0044 reads `false`. On use, SSSB's verifier asks the port's new
   `secondFactorCoversMember` whether the deployment requires a factor of the token's person. The port judges them
   the way it judges a session: the token's team and their role there, plus each of their other bound teams in the
   tenant. An answer of "yes" for an unmarked token refuses it and revokes it (reason `second-factor`), so the

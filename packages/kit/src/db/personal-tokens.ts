@@ -12,7 +12,7 @@ import type { DB } from './schema'
  */
 
 /**
- * Why a token stopped: the CHECK's list (0039, and 0042's `restore` and `second-factor`). `restore`: a database restore
+ * Why a token stopped: the CHECK's list (0039, and 0044's `restore` and `second-factor`). `restore`: a database restore
  * was detected, and every live token of the tenant was revoked (../server-lib/personal-token-restore-guard.ts);
  * `second-factor`: minted without a second factor, and the deployment now requires one of its person.
  */
@@ -44,7 +44,7 @@ export interface PersonalTokenOwner {
 export interface LivePersonalToken extends PersonalTokenOwner {
     /** When it was minted (the row's `created_at`), as an ISO string. */
     createdAt: string
-    /** Whether the minting session had passed a second factor (0042); `false` for every token minted before it. */
+    /** Whether the minting session had passed a second factor (0044); `false` for every token minted before it. */
     secondFactor: boolean
 }
 

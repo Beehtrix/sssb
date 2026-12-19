@@ -10,7 +10,7 @@ import { checkErasureLogKey, ERASURE_LOG_PREFIX, type ErasureLogDeps } from './e
  * THE RESTORE GUARD for personal API tokens (safeinsights/sssb#991; `docs/decisions/2026-12-19-personal-token-hardening.md`
  * in SSSB's repository). A database restore brings back every token revoked since the backup was taken, live again.
  * Nothing in the restored database can say so, so the guard keeps a counter in two places: a row per tenant
- * (`personal_token_restore_guard.beat`, migration 0042) and an object in storage, beside the erasure log, which a
+ * (`personal_token_restore_guard.beat`, migration 0044) and an object in storage, beside the erasure log, which a
  * database restore does not touch.
  *
  * On each tick, per tenant (../db/personal-token-restore-guard.ts `stepRestoreGuard`): every revocation not yet noted

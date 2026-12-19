@@ -245,7 +245,7 @@ describe('the restore guard', () => {
         expect(JSON.parse(store.objects.get(restoreGuardObjectKey(harbor))!)).toMatchObject({ beat: 0 })
     })
 
-    test('rows lost beside a kept bucket (0042 run again, a rebuilt database) read as a restore: every token is revoked', async () => {
+    test('rows lost beside a kept bucket (0044 run again, a rebuilt database) read as a restore: every token is revoked', async () => {
         const world = await load(base)
         const store = memoryStore()
         const token = await mint(world)

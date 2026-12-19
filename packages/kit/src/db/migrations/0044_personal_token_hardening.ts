@@ -1,9 +1,31 @@
 import { type Kysely, sql } from 'kysely'
 
+/** 0043's decide-once trigger function, with `extra` conditions: a decided device login stays as it was decided. */
+const decideOnce = (extra: string) => `
+        CREATE OR REPLACE FUNCTION public.sssb_device_logins_decide_once() RETURNS trigger
+        LANGUAGE plpgsql
+        SET search_path = pg_catalog, pg_temp
+        AS $fn$
+        BEGIN
+            IF (OLD.approved_at IS NOT NULL OR OLD.denied_at IS NOT NULL)
+               AND (NEW.approved_at IS DISTINCT FROM OLD.approved_at
+                    OR NEW.denied_at IS DISTINCT FROM OLD.denied_at
+                    OR NEW.user_id IS DISTINCT FROM OLD.user_id
+                    OR NEW.org_id IS DISTINCT FROM OLD.org_id
+                    OR NEW.token_label IS DISTINCT FROM OLD.token_label
+                    OR NEW.expires_in_days IS DISTINCT FROM OLD.expires_in_days${extra}) THEN
+                RAISE EXCEPTION 'device_logins: a decided request stays decided'
+                    USING ERRCODE = 'check_violation';
+            END IF;
+            RETURN NEW;
+        END
+        $fn$
+`
+
 /** 0039's list of why a token stopped. */
 const REASONS_0039 = "'owner', 'standing', 'member-removed'"
 /** This migration's: a restore detected (`restore`), and a token minted without a second factor its person now needs. */
-const REASONS_0042 = "'owner', 'standing', 'member-removed', 'restore', 'second-factor'"
+const REASONS_0044 = "'owner', 'standing', 'member-removed', 'restore', 'second-factor'"
 
 /**
  * Personal API tokens, hardened (safeinsights/sssb#991, #985; `docs/decisions/2026-12-19-personal-token-hardening.md`
@@ -21,6 +43,11 @@ const REASONS_0042 = "'owner', 'standing', 'member-removed', 'restore', 'second-
  *
  * ── `cli_login_codes` ───────────────────────────────────────────────────────────────────────────────────────────
  * - `second_factor`: the approving session's answer, kept until the trade issues the token with it. Set at insert.
+ *
+ * ── `device_logins` (0043) ──────────────────────────────────────────────────────────────────────────────────────
+ * - `second_factor`: the approving session's answer, written with the approval (`app_user` gets UPDATE of it) and kept
+ *   until the poll issues the token with it; only an approved request holds `true` (CHECK). 0043's trigger function is
+ *   replaced to keep it as decided, like the rest of the decision.
  *
  * ── `personal_token_restore_guard` ──────────────────────────────────────────────────────────────────────────────
  * One row per tenant: `beat`, the counter the guard moves on each tick that noted a revocation. The guard writes it to
@@ -40,7 +67,7 @@ export async function up(db: Kysely<unknown>): Promise<void> {
         .raw(
             `ALTER TABLE public.personal_tokens ADD CONSTRAINT personal_tokens_revoked_check CHECK (
                 (revoked_at IS NULL) = (revoked_reason IS NULL)
-                AND (revoked_reason IS NULL OR revoked_reason IN (${REASONS_0042})))`,
+                AND (revoked_reason IS NULL OR revoked_reason IN (${REASONS_0044})))`,
         )
         .execute(db)
     await sql`GRANT UPDATE (revocation_noted) ON public.personal_tokens TO app_user`.execute(db)
@@ -51,6 +78,16 @@ export async function up(db: Kysely<unknown>): Promise<void> {
     `.execute(db)
 
     await sql`ALTER TABLE public.cli_login_codes ADD COLUMN second_factor boolean NOT NULL DEFAULT false`.execute(db)
+
+    await sql`
+        ALTER TABLE public.device_logins
+            ADD COLUMN second_factor boolean NOT NULL DEFAULT false
+            CONSTRAINT device_logins_second_factor_check CHECK (NOT second_factor OR approved_at IS NOT NULL)
+    `.execute(db)
+    await sql`GRANT UPDATE (second_factor) ON public.device_logins TO app_user`.execute(db)
+    await sql
+        .raw(decideOnce('\n                    OR NEW.second_factor IS DISTINCT FROM OLD.second_factor'))
+        .execute(db)
 
     await sql`
         CREATE TABLE public.personal_token_restore_guard (
@@ -73,6 +110,9 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 
 export async function down(db: Kysely<unknown>): Promise<void> {
     await sql`DROP TABLE public.personal_token_restore_guard`.execute(db)
+    await sql.raw(decideOnce('')).execute(db)
+    await sql`REVOKE UPDATE (second_factor) ON public.device_logins FROM app_user`.execute(db)
+    await sql`ALTER TABLE public.device_logins DROP COLUMN second_factor`.execute(db)
     await sql`ALTER TABLE public.cli_login_codes DROP COLUMN second_factor`.execute(db)
     // 0039's list has neither new reason: such tokens read `standing` (they stopped for a reason of SSSB's), with the
     // trigger that keeps a revoked token as it is set aside for that one statement.

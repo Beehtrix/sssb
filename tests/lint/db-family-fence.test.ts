@@ -68,7 +68,8 @@ const MIGRATIONS = [
     '0039_personal_tokens',
     '0040_cli_login_codes',
     '0041_audit_sign_ins',
-    '0042_personal_token_hardening',
+    '0043_device_logins',
+    '0044_personal_token_hardening',
 ]
 
 /** The Postgres family's own modules, relative to `packages/kit/src`, each with why it is the family's. */
@@ -84,6 +85,7 @@ const POSTGRES_FAMILY: Readonly<Record<string, string>> = {
     ),
     'db/rls-proofs.ts': "the framework's half of the family's isolation proofs",
     'db/personal-data-proofs.ts': "the framework's half of the family's isolation proofs: its personal-data section",
+    'db/device-logins-proofs.ts': "the framework's half of the family's isolation proofs: the device login's",
     'db/cli-login-codes-proofs.ts':
         "the framework's half of the family's isolation proofs: the command-line login codes'",
     'db/personal-tokens-proofs.ts': "the framework's half of the family's isolation proofs: the personal tokens'",

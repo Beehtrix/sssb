@@ -2,13 +2,13 @@
 '@sssb/kit': minor
 ---
 
-### Framework migration 0042: personal tokens' second-factor mark and restore guard
+### Framework migration 0044: personal tokens' second-factor mark and restore guard
 
 **Kind.** migration
 
 **Action.** required
 
-**What changed.** Migration 0042 adds two columns to `personal_tokens`: `second_factor` and `revocation_noted`, with a
+**What changed.** Migration 0044 adds two columns to `personal_tokens`: `second_factor` and `revocation_noted`, with a
 partial index `personal_tokens_unnoted_idx`. `revoked_reason` gains `restore` and `second-factor`. It adds
 `cli_login_codes.second_factor`, and creates `personal_token_restore_guard`, a tenant-scoped table under the standard
 policy. Every existing token reads `second_factor = false`: nothing recorded whether its session had passed a second

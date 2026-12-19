@@ -19,7 +19,7 @@ import { runWithTenant } from './with-tenant'
  *   own tenant's id (the foreign key is the pair);
  * - `app_user` may UPDATE only the use and the revocation: never the person, the team, the tenant, the label, the hash,
  *   the expiry or when it was made; a revoked token stays revoked (the trigger); and it may not DELETE (the person's
- *   erasure deletes through `sssb_erase_person`); of 0042's columns, only whether the restore guard noted a
+ *   erasure deletes through `sssb_erase_person`); of 0044's columns, only whether the restore guard noted a
  *   revocation (`revocation_noted`), never the second-factor mark;
  * - deleting a team deletes its tokens;
  * - the CHECKs: no empty id and no id with a `:`, a label of 1 to 100 characters with something printable, a hash of 64
@@ -27,7 +27,7 @@ import { runWithTenant } from './with-tenant'
  *   or neither, from the list;
  * - the store's own statements (./personal-tokens.ts), through the port as `app_user`: a mint with its audit row, the
  *   lookup by hash that finds only a live token of its own tenant, the revocations, and the erasure guard;
- * - the restore guard's counter (`personal_token_restore_guard`, 0042): isolated by tenant, its tenant never moved, no
+ * - the restore guard's counter (`personal_token_restore_guard`, 0044): isolated by tenant, its tenant never moved, no
  *   DELETE, and never below zero; its step (./personal-token-restore-guard.ts) through the port as `app_user`.
  *
  * Its erasure is proved with the eraser's (./personal-data-proofs.ts).
@@ -202,7 +202,7 @@ export const personalTokensProofs: RlsProofSuite = async (context) => {
     await proveRestoreGuard(context, alphaOrg!.id, stamp)
 }
 
-/** The restore guard's counter (0042), and its step through the port. */
+/** The restore guard's counter (0044), and its step through the port. */
 async function proveRestoreGuard(context: RlsProofContext, alphaOrgId: string, stamp: string): Promise<void> {
     const { db, appDb, dbPort: port, expect, alphaTenantId, demoTenantId } = context
     // Its step as app_user: it makes the tenant's row, notes a revocation, and moves the counter on.

@@ -217,7 +217,7 @@ export function PersonalTokensSection({
                                                             <Text size="sm">{t('revokeConfirm')}</Text>
                                                             <Button
                                                                 size="compact-sm"
-                                                                color="red.8"
+                                                                color="red"
                                                                 disabled={busy}
                                                                 data-testid="personal-tokens-revoke-yes"
                                                                 onClick={() => void revoke(row.id)}
@@ -238,7 +238,7 @@ export function PersonalTokensSection({
                                                         <Button
                                                             size="compact-sm"
                                                             variant="light"
-                                                            color="red.8"
+                                                            color="red"
                                                             disabled={busy}
                                                             aria-label={t('revokeAria', { label: row.label })}
                                                             data-testid="personal-tokens-revoke"

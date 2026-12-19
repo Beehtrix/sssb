@@ -5,10 +5,12 @@ import { useSearchParams } from 'next/navigation'
 import { Suspense } from 'react'
 import { useStepUp } from '@sssb/kit/components/auth/step-up'
 import { CliLoginApproval } from '@sssb/kit/components/cli-login/cli-login-approval'
+import { useKitFetch } from '@sssb/kit/components/kit-fetch'
 
 function Approval({ locale, simulated, team }: { locale: string; simulated: boolean; team: string }) {
     const search = useSearchParams().toString()
     const { run, dialog } = useStepUp({ simulated, locale })
+    const kitFetch = useKitFetch()
     return (
         <>
             <CliLoginApproval
@@ -16,7 +18,7 @@ function Approval({ locale, simulated, team }: { locale: string; simulated: bool
                 search={search}
                 onApprove={async (input) => {
                     const response = await run(() =>
-                        fetch('/api/cli-login/approve', {
+                        kitFetch('/api/cli-login/approve', {
                             method: 'POST',
                             headers: { 'content-type': 'application/json' },
                             body: JSON.stringify(input),
