@@ -1,5 +1,20 @@
 # @sssb/create
 
+## 0.35.0
+
+### Minor Changes
+
+- `sssb package-server` and `sssb check-server` build and check the server's deployable zip
+- `walkTour` and the tour bar's settled signal: tour specs read a step's misses once they are all in
+
+### Patch Changes
+
+- `config/params.ts` declares how long the audit trail is kept
+- `config/params.ts` declares the server's time limit
+- The generated `workspace-checks` job times out after 20 minutes
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.35.0/docs/releases/v0.35.0.md
+
 ## 0.34.0
 
 No changes in this release.

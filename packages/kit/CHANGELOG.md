@@ -1,5 +1,34 @@
 # @sssb/kit
 
+## 0.35.0
+
+### Minor Changes
+
+- The audit list pages with Previous and Next, and keeps its page in the URL
+- The audit list groups sign-ins, and shows failed ones only when asked
+- `auditListSubjectFor` and `canReadAuditList` are async, and the server seam may name the list's subject
+- The audit list offers SSSB's own writers in its "Who" filter, and an unlabelled writer reads "System"
+- Framework migration 0038 adds the audit purge's function and an index on the trail
+- `params.audit.retentionDays`: the scheduled tick purges audit rows older than a period you set
+- Framework migration 0041 adds two partial indexes on the audit trail for its sign-in rows
+- A command-line login: a CLI gets a personal API token from the person's browser
+- Framework migration 0040 adds `cli_login_codes`, the one-time codes of a command-line login
+- `kitFetch` rides out a slow or failing read, not only a 503
+- Personal API tokens, minted from the profile and taken by `requirePersonCaller`
+- Framework migration 0039 adds `personal_tokens`, the store for personal API tokens
+- A longer server timeout is one parameter, and the tick's windows follow it
+- `walkTour` and the tour bar's settled signal: tour specs read a step's misses once they are all in
+
+### Patch Changes
+
+- The audit list says how an actor came: a badge for an API token, a service key or an email
+- The audit trail records sign-ins: a session's first request in a team, and a refused personal API token
+- `kitFetch` answers a retried read's response with its body still readable
+- SSSB's menus pass axe when open, and the notification bell is a dialog
+- A team's `sign-in.failed` rows are capped, and a long-dead or left token's refusals are not recorded
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.35.0/docs/releases/v0.35.0.md
+
 ## 0.34.0
 
 ### Minor Changes
