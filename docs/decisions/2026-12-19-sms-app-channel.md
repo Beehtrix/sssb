@@ -27,9 +27,11 @@ dropped it, with `notifyMember` reporting it handed off.
   after the response, and logs a failure there), never silent.
 - **A conformance check, `sms-channel`,** fails an app that lists `'sms'` and whose server seam exports no
   `smsChannel` function. A seam that cannot load under Vitest (one that imports its registry, and so `server-only`) is
-  read from its source, which must export the name; the parser is the one the `audit-seam` check used, moved to
-  `packages/kit/src/testing/conformance/server-seam-source.ts`. No suite option stands in for the channel, unlike the
-  audit list's subject: the check only asks that it exists, which the source says.
+  read from its source, which must export the name itself (an `export { … }` naming it, an exported function, or an
+  exported `const`). The reader is strict, where the `audit-seam` check's is lenient (there a name that may be exported
+  fails, here one that surely is passes), and both live in
+  `packages/kit/src/testing/conformance/server-seam-source.ts`, with the files a seam may be. No suite option stands in
+  for the channel, unlike the audit list's subject: the check only asks that it exists, which the source says.
 - **The showcase lists `'sms'` and opts the check out**, with its reason: it shows SMS in the simulated world and is
   deployed nowhere. Supplying a stand-in channel would have passed the check while sending nothing, which is the drop
   this removes. SSSB's fixture lists `'sms'` and exports a recording stand-in, so the kit's own tests keep fanning out

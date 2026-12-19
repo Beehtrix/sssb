@@ -27,7 +27,8 @@ export interface SmsMessage {
 
 /**
  * An SMS channel: sends one message, and throws when it was not sent. The fan-out (`./notify.ts`) runs it after the
- * response, so a throw is logged (`SSSB deferred work "notify-sms:<kind>" failed`), never answered to anyone. The type
+ * response, so in a deployment a throw is a line in the server's log (`SSSB deferred work "notify-sms:<kind>" failed`),
+ * never an answer to anyone. The type
  * of the server-only seam's `smsChannel`.
  */
 export type SmsChannel = (message: SmsMessage) => Promise<void>

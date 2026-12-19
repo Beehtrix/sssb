@@ -48,11 +48,13 @@ import twilio from 'twilio'
 import { params } from '../../../config/params'
 import { phoneNumberOf } from './phone-numbers'
 
-const client = twilio(process.env['TWILIO_ACCOUNT_SID'], process.env['TWILIO_AUTH_TOKEN'])
+// Built at the first send, not when the module loads: a process without the secrets (a job build) loads it unharmed.
+let client: ReturnType<typeof twilio> | undefined
 
 export async function sendTwilioSms(message: SmsMessage): Promise<void> {
     const to = await phoneNumberOf(message.recipientUserId)
-    if (!to) throw new Error(`no phone number for ${message.recipientUserId}`)
+    if (!to) throw new Error(`no verified phone number for ${message.recipientUserId}`)
+    client ??= twilio(process.env['TWILIO_ACCOUNT_SID'], process.env['TWILIO_AUTH_TOKEN'])
     await client.messages.create({ to, body: message.body, messagingServiceSid: params.twilio.messagingServiceSid })
 }
 ```
@@ -90,7 +92,7 @@ Add `twilio` to the vendors the lint bans outside `adapters/real/`, in the app's
 `phoneNumberOf` is yours. Two places hold one:
 
 - **The identity provider's account.** A Clerk user's verified phone number, read with Clerk's Backend API in another
-  module of `adapters/real/` (`clerkClient().users.getUser(id)`, then the primary phone number, only when its
+  module of `adapters/real/` (`(await clerkClient()).users.getUser(id)`, then the primary phone number, only when its
   verification status is `verified`). The person manages it in their Clerk account.
 - **A table of your own**, with a profile field the person sets. Read it inside `withTenant` with the tenant the
   person belongs to, which your channel finds from its own data: `SmsMessage` names no tenant.
