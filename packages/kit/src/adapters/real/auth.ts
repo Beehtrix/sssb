@@ -22,8 +22,6 @@ import type {
     MemberStanding,
     OrgRef,
     ProfileUpdate,
-    SecondFactorSweepPage,
-    SecondFactorSweepRead,
 } from '../../ports/auth'
 import { AuthRequiredError, ForbiddenError } from '../../ports/errors'
 import { authSettings } from '../auth-tenancy'
@@ -34,14 +32,6 @@ import {
     type ProviderAccounts,
     type ProviderIdentitySource,
 } from '../configured-auth'
-import {
-    needsSecondFactorsRecord,
-    recordUnseenSecondFactors,
-    sessionPredatesSecondFactor,
-    storedSeen,
-    SECOND_FACTORS_SEEN_KEY,
-    type SecondFactorsSeenDeps,
-} from './second-factors-seen'
 import { assertClerkKeylessClosed } from './clerk-keyless'
 
 /**
@@ -62,12 +52,8 @@ import { assertClerkKeylessClosed } from './clerk-keyless'
  * verified the token; the person's account (`currentUser()`) and their memberships
  * (`users.getOrganizationMembershipList`, a page per 100 orgs) are Backend API calls. Each is read at most once per
  * server render (`requestReads`), however many layouts, pages and components ask, so reading the signed-in person
- * costs a render at most two calls (more only for a person in over 100 orgs) and `listMyOrgs` adds none. For a person
- * with a second factor, the session's start (`sessions.getSession`) is a third, made once per session on each server,
- * since it never changes, and their factors are written to the account's private metadata when one is added or removed
- * (./second-factors-seen.ts, which also keeps, per server, a minute's back-off after a failed read or write). Every other
- * call (a team's members, another person's account or standing, an invitation) is made each time it is asked. Nothing
- * else outlives the request: a role change, a
+ * costs a render at most two calls (more only for a person in over 100 orgs) and `listMyOrgs` adds none. Every other
+ * call (a team's members, another person's account or standing, an invitation) is made each time it is asked. Nothing outlives the request: a role change, a
  * removal from an org or a ban shows on the next one (a banned account is read as no one, though its session token
  * still verifies until it lapses). A route handler is not a render, and reads on each call.
  */
@@ -221,8 +207,6 @@ type UserMembership = Awaited<
 interface PersonReads {
     user?: Promise<ClerkUser>
     memberships?: Promise<UserMembership[]>
-    /** `AuthUser.sessionPredatesSecondFactor`, as a spread: once per request, so a render records the factors once. */
-    secondFactorsSeen?: Promise<{ sessionPredatesSecondFactor?: boolean }>
 }
 
 /**
@@ -262,43 +246,6 @@ function once<K extends keyof PersonReads>(
 /** The signed-in person's Clerk account, once per request. */
 function signedInAccount(userId: string): Promise<ClerkUser> {
     return once(userId, 'user', () => currentUser())
-}
-
-/** What ./second-factors-seen.ts asks of Clerk: the account's private metadata, and a session's start. */
-const secondFactorsSeenDeps: SecondFactorsSeenDeps = {
-    now: () => Date.now(),
-    async writeSeen(userId, seen) {
-        const client = await guardedClient()
-        // Merged into the private metadata (Clerk deep-merges it, and `null` removes the key: @clerk/backend's
-        // `updateUserMetadata`). Both values in the record are scalars (`storedSeen`), so a merge into a record already
-        // there replaces both.
-        await client.users.updateUserMetadata(userId, {
-            privateMetadata: { [SECOND_FACTORS_SEEN_KEY]: storedSeen(seen) },
-        })
-    },
-    async readSession(sessionId) {
-        const client = await guardedClient()
-        return client.sessions.getSession(sessionId)
-    },
-    warn: (message) => console.warn(message),
-}
-
-/**
- * Whether this session began before a second factor now on the account was first seen
- * (`AuthUser.sessionPredatesSecondFactor`, safeinsights/sssb#806), as a spread, once per request: left out for an
- * account with no factor. It takes the account's read, so it can run beside the membership read.
- */
-function secondFactorsFreshness(
-    userId: string,
-    sessionId: string | null | undefined,
-    account: Promise<ClerkUser>,
-): Promise<{ sessionPredatesSecondFactor?: boolean }> {
-    return once(userId, 'secondFactorsSeen', async () => {
-        const user = await account
-        if (!user || user.banned) return {}
-        const predates = await sessionPredatesSecondFactor(user, sessionId, secondFactorsSeenDeps)
-        return predates === undefined ? {} : { sessionPredatesSecondFactor: predates }
-    })
 }
 
 /** Every org membership of the signed-in person, once per request. */
@@ -353,15 +300,6 @@ function forgetOrganizationId(slug: string): void {
 }
 
 const isNotFound = (error: unknown): boolean => isClerkAPIResponseError(error) && error.status === 404
-
-/**
- * A Clerk answer about one account that asking again will not change: a request it cannot take for this account (400,
- * 413, 422) or an account that is gone (404, 410). The sweep skips such an account rather than stop on it for good
- * (safeinsights/sssb#956). Anything else stops the page for a later tick: a rate limit (429), a timeout, Clerk's own
- * error, no answer, and the key's or the instance's refusals (401, 402, 403), which say nothing about the account.
- */
-const refusedForGood = (error: unknown): boolean =>
-    isClerkAPIResponseError(error) && [400, 404, 410, 413, 422].includes(error.status)
 
 /**
  * The org's id, or null when Clerk has no org by that slug: the personal-data methods skip it, and `listMembers`
@@ -555,52 +493,11 @@ export const clerkAccounts: ProviderAccounts = {
 const clerkAccountMethods = () => accountMethods(clerkAccounts, authSettings())
 
 export const realAuth: AuthPort = {
-    /**
-     * One page of the one-time sweep (safeinsights/sssb#956): the instance's users oldest first, from `offset`, each
-     * recorded as `recordUnseenSecondFactors` (./second-factors-seen.ts) says, one at a time, until `keepGoing` says the
-     * tick's time is up. An account the list says needs a record is read again first, fresh: a factor removed since the
-     * list was read must not be recorded as seen, or a session begun after the sweep could later add its own of that
-     * kind and pass. A call that fails for a while (a rate limit, Clerk's own error, the network) ends the page there, by
-     * throwing, so a later tick starts at that account again; one Clerk refuses for good (`refusedForGood`) skips the
-     * account with a warning, which is then recorded when it is first read, as before the sweep, so one account cannot
-     * hold the sweep forever. Every user of the instance is read, another product's on a shared instance included: the
-     * record is under SSSB's own key, and a person of that product who comes to this app later is then already recorded.
-     */
-    async sweepSecondFactorsSeen({ offset, limit, keepGoing }: SecondFactorSweepPage): Promise<SecondFactorSweepRead> {
-        const client = await guardedClient()
-        const { data } = await client.users.getUserListWithoutCount({ orderBy: '+created_at', offset, limit })
-        let read = 0
-        let recorded = 0
-        for (const listed of data) {
-            if (!keepGoing()) break
-            if (needsSecondFactorsRecord(listed)) {
-                try {
-                    const user = await client.users.getUser(listed.id)
-                    if (await recordUnseenSecondFactors(user, secondFactorsSeenDeps)) recorded += 1
-                } catch (error) {
-                    if (!refusedForGood(error)) throw error
-                    console.warn(
-                        `SSSB auth: the second-factor sweep skipped ${listed.id}, which Clerk refused (${
-                            isClerkAPIResponseError(error) ? error.status : ''
-                        })`,
-                    )
-                }
-            }
-            read += 1
-        }
-        return { read, recorded, last: read === data.length && data.length < limit }
-    },
-
     async getCurrentUser(): Promise<AuthUser | null> {
-        const { userId, sessionId, factorVerificationAge } = await sessionAuth()
+        const { userId, factorVerificationAge } = await sessionAuth()
         if (!userId) return null
         // Both reads at once, each shared with the rest of the request.
-        const account = signedInAccount(userId)
-        const [user, memberships, freshness] = await Promise.all([
-            account,
-            myMemberships(userId),
-            secondFactorsFreshness(userId, sessionId, account),
-        ])
+        const [user, memberships] = await Promise.all([signedInAccount(userId), myMemberships(userId)])
         // A banned account is signed out from the next request on: banning ends its sessions, but a session token
         // already issued verifies until it lapses.
         if (!user || user.banned) return null
@@ -628,7 +525,6 @@ export const realAuth: AuthPort = {
             // Whether THIS session passed a second factor: the session token's `fva`, read locally, never what the
             // account has set up. Its `-1` (none in this session) and anything malformed leave it out.
             ...sessionSecondFactorOf(factorVerificationAge),
-            ...freshness,
             role,
             locale,
             ...timeZoneFrom(metadata),
@@ -911,12 +807,10 @@ export const realAuth: AuthPort = {
 export const clerkIdentitySource: ProviderIdentitySource = {
     accounts: clerkAccounts,
     async current() {
-        const { userId, sessionId, factorVerificationAge } = await sessionAuth()
+        const { userId, factorVerificationAge } = await sessionAuth()
         if (!userId) return null
-        const account = signedInAccount(userId)
-        const user = await account
+        const user = await signedInAccount(userId)
         if (!user || user.banned) return null
-        const freshness = await secondFactorsFreshness(userId, sessionId, account)
         return {
             id: userId,
             name: user.fullName ?? user.primaryEmailAddress?.emailAddress ?? userId,
@@ -924,7 +818,6 @@ export const clerkIdentitySource: ProviderIdentitySource = {
             emailVerified: primaryEmailVerified(user),
             secondFactor: secondFactorOf(user),
             ...sessionSecondFactorOf(factorVerificationAge),
-            ...freshness,
             locale: localeFrom(user.publicMetadata),
             ...timeZoneFrom(user.publicMetadata),
             tenantClaim: tenantClaim(user.publicMetadata),
