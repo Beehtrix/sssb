@@ -683,7 +683,6 @@
         "title": "Personal API tokens",
         "hint": "A token lets a command-line tool act as you. Send it in the {header} request header.",
         "labelLabel": "What is it for?",
-        "labelHint": "A name you will recognise, such as the tool or machine",
         "expiryLabel": "Expires",
         "expiryDays": "After {days, plural, one {# day} other {# days}}",
         "expiryNever": "Never",
@@ -724,7 +723,7 @@
         "errors": {
             "invalid-label": "Give the token a name of up to 100 characters.",
             "invalid-expiry": "Choose how long the token lasts.",
-            "too-many": "You have too many active tokens. Revoke one first.",
+            "too-many": "You have too many tokens. Revoke one, or try again tomorrow.",
             "erasing": "Tokens can't be made while your data is being erased.",
             "failed": "That did not work, and nothing changed. Try again.",
             "revokeFailed": "The token could not be revoked. Try again."

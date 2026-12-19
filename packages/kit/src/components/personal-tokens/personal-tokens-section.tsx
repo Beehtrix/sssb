@@ -119,7 +119,6 @@ export function PersonalTokensSection({
                     <Group align="flex-end" gap="sm">
                         <TextInput
                             label={t('labelLabel')}
-                            description={t('labelHint')}
                             value={label}
                             maxLength={LABEL_MAX}
                             required

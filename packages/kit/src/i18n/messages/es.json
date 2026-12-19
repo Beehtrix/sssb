@@ -683,7 +683,6 @@
         "title": "Tokens de API personales",
         "hint": "Un token permite que una herramienta de línea de comandos actúe como usted. Envíelo en el encabezado de solicitud {header}.",
         "labelLabel": "¿Para qué sirve?",
-        "labelHint": "Un nombre que reconozca, como la herramienta o el equipo",
         "expiryLabel": "Caduca",
         "expiryDays": "Tras {days, plural, one {# día} other {# días}}",
         "expiryNever": "Nunca",
@@ -724,7 +723,7 @@
         "errors": {
             "invalid-label": "Dé al token un nombre de hasta 100 caracteres.",
             "invalid-expiry": "Elija cuánto dura el token.",
-            "too-many": "Tiene demasiados tokens activos. Revoque uno primero.",
+            "too-many": "Tienes demasiados tokens. Revoca uno o vuelve a intentarlo mañana.",
             "erasing": "No se pueden crear tokens mientras se borran sus datos.",
             "failed": "No funcionó y nada cambió. Inténtelo de nuevo.",
             "revokeFailed": "No se pudo revocar el token. Inténtelo de nuevo."
