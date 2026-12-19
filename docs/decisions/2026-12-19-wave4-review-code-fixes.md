@@ -30,3 +30,12 @@
   `changeset-required` (GitHub Actions) is met by the new workflow unchanged; no setting changed.
   `tests/tooling/app-checks-workflow.test.ts` fails a workflow a push starts that reports the name, and
   `docs/ci-checks.md` maps the new workflow.
+- **The starter's three copy-of-data specs already follow the declared storage** (`tests/e2e/profile.spec.ts`,
+  `tests/e2e/second-factor-required.spec.ts`, `tests/demo-static/page-frame.spec.ts`, rewritten in #1071); what was
+  missing is the note for an app generated before it, whose copies fail once it exports `ports`. Seen red: 0.36.0's
+  versions of the three, run against this starter, fail (two e2e tests and one static-demo test), and this release's
+  pass. A `scaffold` changeset for `@sssb/create` names them; the remove-items patches touch none of them.
+- **Stale text corrected:** the generated cutover checklist names `config/ports.ts` beside `config/params.ts` (the port
+  rows moved there in #1071); `OrgTenant`'s comment no longer says every adapter ignores the tenant (Clerk's invitation
+  carries it); and the personal-data transition's comment says `updated_at` is `family.currentTime()`, which is the
+  world clock in a simulated world.
