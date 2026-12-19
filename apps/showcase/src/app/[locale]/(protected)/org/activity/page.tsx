@@ -22,8 +22,8 @@ export default async function ActivityPage({
     const user = await auth.getCurrentUser()
     if (!user) redirect(`/${locale}${auth.signInPath()}`)
     // A person who may not read the trail goes back to the team's page, which they may open.
-    if (!canReadAuditList(user)) redirect(`/${locale}/org`)
-    authorize(user, user.orgSlug, 'read', auditListSubjectFor(user))
+    if (!(await canReadAuditList(user))) redirect(`/${locale}/org`)
+    authorize(user, user.orgSlug, 'read', await auditListSubjectFor(user))
     const parsed = parseAuditListQuery(await searchParams)
     // A URL the list cannot read is replaced by the plain one, so the address never claims filters it is not applying.
     if (parsed.kind === 'invalid') redirect(`/${locale}/org/activity`)

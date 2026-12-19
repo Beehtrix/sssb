@@ -787,7 +787,7 @@ SSSB's demonstration app (`apps/showcase/src/app/api/audit/route.ts`):
 export async function GET(request: Request): Promise<Response> {
     return withPortErrors(request, async () => {
         const user = await auth.requireUser()
-        authorize(user, user.orgSlug, 'read', auditListSubjectFor(user))
+        authorize(user, user.orgSlug, 'read', await auditListSubjectFor(user))
         const params = new URL(request.url).searchParams
         const cursor = parseDbKeysetCursor(params.get('cursor'))
         if (cursor.kind === 'invalid') return Response.json({ error: 'invalid-cursor' }, { status: 400 })
@@ -823,7 +823,7 @@ migration 0029 adds `audit_events_org_at_id_idx`. Each page of a search reads th
 may match, and a search that finds few rows walks most of it, so on a very long trail search is slow.
 
 To show rows some other way, a page reads its org's rows of `audit_events` itself, inside `db.withTenant()`, after
-`authorize(user, user.orgSlug, 'read', auditListSubjectFor(user))` (or a narrower subject of your own), never
+`authorize(user, user.orgSlug, 'read', await auditListSubjectFor(user))` (or a narrower subject of your own), never
 `Membership` or `Org`, which every member may read. It leaves out `PERSONAL_COPY_AUDIT_ACTIONS`
 (`@sssb/kit/core/audit`), as the list does: a person's copy of their own data is theirs alone. It makes each row one
 line, who did what to which, with `describeAuditEvent(t, row, actors)` from `@sssb/kit/core/audit`.

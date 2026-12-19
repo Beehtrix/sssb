@@ -3,7 +3,8 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import type { Transaction } from 'kysely'
 import { authSettings } from '../adapters/auth-tenancy'
 import { abilityActorFromUser, authorize } from '../authz/authorize'
-import { type AbilityAction, type AbilitySubject, BASE_SUBJECT_TYPES, defineAbilitiesFor } from '../core/abilities'
+import { serverSeam } from '../adapters/server-seam'
+import { type AbilityAction, type AbilitySubject, defineAbilitiesFor } from '../core/abilities'
 import {
     type AuditActors,
     type AuditTranslator,
@@ -17,7 +18,6 @@ import {
     type AuditListItem,
     type AuditListQuery,
     type AuditListRow,
-    type AuditListSubjectOf,
     type AuditRowExtra,
     type AuditRowFilter,
     type AuditRowSearch,
@@ -42,59 +42,42 @@ import type { AuthPort, AuthUser } from '../ports/auth'
 import type { DbPort } from '../ports/db'
 import { NotFoundError } from '../ports/errors'
 import { loadAuditActors } from './audit-actors'
+import { judgeAuditListSubject } from './audit-list-subject'
 
 /**
  * Who may read a team's audit trail as a list (safeinsights/sssb#473), and the scope the list's query reads in.
  *
  * - **The subject.** SSSB's `AuditEvent` on the session's own org: its admins and staff may read it, operators through
  *   the staff org, and nobody else (`@sssb/kit/core/abilities`). Under a fixed org source every person is `none` or
- *   `restricted` and `AuditEvent` admits no one, so the app names a subject of its OWN on the audit seam
- *   (`auditListSubject`, `AuditListSubjectOf` in `@sssb/kit/core/audit-list`), which its `appAbilityRules` grant to
- *   its own admins. It is one export, read here, so the route, the page and everything the list asks of later all
+ *   `restricted` and `AuditEvent` admits no one, so the app names a subject of its OWN, `auditListSubject`, on the audit
+ *   seam (`AuditListSubjectOf` in `@sssb/kit/core/audit-list`) or on the server-only seam
+ *   (`ServerAuditListSubjectOf`), which its `appAbilityRules` grant to its own admins. It is one export, read here, so the route, the page and everything the list asks of later all
  *   authorize the same subject; never an argument a caller could vary.
  * - **The scope.** Only {@link authorizeAuditList} mints the scope `@sssb/kit/db/audit-list` reads in, after it
  *   authorized, from the SESSION's tenant and org: never an org a request names.
  */
 
-const BASE_SUBJECTS: ReadonlySet<string> = new Set(BASE_SUBJECT_TYPES)
-
 /**
- * The subject a person's read of the list is authorized on: the audit seam's `auditListSubject(user)` when the app
- * exports one, else `AuditEvent` on the session's org. Throws when the app's names one of SSSB's subjects other than
- * `AuditEvent`: a subject anyone may read (`Notification` with the reader as owner, say) would open the trail to all.
+ * The subject a person's read of the list is authorized on: the app's `auditListSubject(user)` when it exports one, from
+ * the audit seam (`src/app-config/audit.ts`) or the server-only seam (`src/app-config/server.ts`, which may read the
+ * deployment's parameters or the database and answer with a promise), else `AuditEvent` on the session's org. Throws
+ * when both seams export one ("export it from one seam"), and when the app's names one of SSSB's subjects other than
+ * `AuditEvent`: a subject anyone may read (`Notification` with the reader as owner, say) would open the trail to all. A
+ * server seam that fails to load throws too, so the list is refused rather than read on a subject the app did not name.
  */
-export function auditListSubjectFor(user: AuthUser): AbilitySubject {
-    const named =
-        'auditListSubject' in auditSeam ? (auditSeam as Record<string, unknown>)['auditListSubject'] : undefined
-    if (named === undefined) return { type: 'AuditEvent', orgId: user.orgSlug }
-    if (typeof named !== 'function')
-        throw new Error("SSSB: the audit seam's auditListSubject is not a function of the session's user")
-    // Typed for the app; judged here as whatever it returns, since a cast or plain JavaScript reaches this too.
-    const subject: unknown = (named as AuditListSubjectOf)(user)
-    const type = typeof subject === 'object' && subject !== null ? (subject as { type?: unknown }).type : undefined
-    if (typeof type !== 'string')
-        throw new Error("SSSB: the audit seam's auditListSubject returned no subject (an object with a type)")
-    const proto: unknown = Object.getPrototypeOf(subject)
-    if (proto !== Object.prototype && proto !== null)
-        throw new Error(
-            "SSSB: the audit seam's auditListSubject returned a class instance: return a plain object, whose fields are its own",
-        )
-    if (BASE_SUBJECTS.has(type) && type !== 'AuditEvent')
-        throw new Error(
-            `SSSB: the audit seam's auditListSubject names ${type}, one of SSSB's own subjects: name one of the app's, which its appAbilityRules grant to its admins`,
-        )
-    // A copy with the type just judged, so a getter cannot answer one type here and another to `authorize`.
-    return { ...(subject as AbilitySubject), type } as AbilitySubject
+export async function auditListSubjectFor(user: AuthUser): Promise<AbilitySubject> {
+    return judgeAuditListSubject({ audit: auditSeam, server: await serverSeam() }, user)
 }
 
 /**
- * Whether the person may read their org's audit trail, without throwing: for a page that sends a person who may not
- * elsewhere, and a link that is offered only to those who may. The same subject as {@link authorizeAuditList}
- * (`auditListSubjectFor`, the app's own under a fixed org source), so the two never disagree. It authorizes nothing: a
- * page that shows the trail calls `authorize(user, user.orgSlug, 'read', auditListSubjectFor(user))` on its own path.
+ * Whether the person may read their org's audit trail, without throwing for a refusal: for a page that sends a person
+ * who may not elsewhere, and a link that is offered only to those who may. The same subject as
+ * {@link authorizeAuditList} (`auditListSubjectFor`, the app's own under a fixed org source), so the two never disagree.
+ * It authorizes nothing: a page that shows the trail calls
+ * `authorize(user, user.orgSlug, 'read', await auditListSubjectFor(user))` on its own path.
  */
-export function canReadAuditList(user: AuthUser): boolean {
-    return defineAbilitiesFor(abilityActorFromUser(user, user.orgSlug)).can('read', auditListSubjectFor(user))
+export async function canReadAuditList(user: AuthUser): Promise<boolean> {
+    return defineAbilitiesFor(abilityActorFromUser(user, user.orgSlug)).can('read', await auditListSubjectFor(user))
 }
 
 /**
@@ -102,11 +85,11 @@ export function canReadAuditList(user: AuthUser): boolean {
  * org, resolved from the session, with the person as its actor. A refusal is `authorize`'s `ForbiddenError`; an org
  * with no row is a `NotFoundError`, after the refusal, so nobody learns whether an org exists that they may not read.
  *
- * A route's own handler still calls `authorize(user, user.orgSlug, 'read', auditListSubjectFor(user))` on its path, as
+ * A route's own handler still calls `authorize(user, user.orgSlug, 'read', await auditListSubjectFor(user))` on its path, as
  * the authorization scan asks of every handler; this checks again, so the scope can never be had without it.
  */
 export async function authorizeAuditList(deps: { db: DbPort }, user: AuthUser): Promise<AuditListScope> {
-    authorize(user, user.orgSlug, 'read', auditListSubjectFor(user))
+    authorize(user, user.orgSlug, 'read', await auditListSubjectFor(user))
     const tenantId = await tenantIdForSlug(deps.db, user.tenantSlug)
     const orgId = tenantId === null ? null : await orgIdForSlug(deps.db, tenantId, user.orgSlug)
     if (tenantId === null || orgId === null) throw new NotFoundError()

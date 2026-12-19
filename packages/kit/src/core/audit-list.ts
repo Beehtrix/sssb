@@ -525,6 +525,19 @@ export function toAuditListItems(
 export type AuditListSubjectOf = (user: AuthUser) => AbilitySubject & { type: AppSubjectType | 'AuditEvent' }
 
 /**
+ * The same export on the server-only seam (`src/app-config/server.ts`), which may read the deployment's parameters or
+ * the database, and so may answer with a promise: name the app's admins from its own data. Export it from one seam:
+ * both is refused when the list is read.
+ *
+ *     export const auditListSubject: ServerAuditListSubjectOf = async (user) => ({ type: 'Desk', orgId: user.orgSlug })
+ */
+export type ServerAuditListSubjectOf = (
+    user: AuthUser,
+) =>
+    | (AbilitySubject & { type: AppSubjectType | 'AuditEvent' })
+    | Promise<AbilitySubject & { type: AppSubjectType | 'AuditEvent' }>
+
+/**
  * `text` for matching: lower-cased in the reader's locale first (so a Turkish `İ` is an `i`), then its Latin accents
  * dropped (U+0300 to U+036F, after decomposing), and composed again. Marks that are letters' own in other scripts (a
  * dakuten, a Devanagari vowel sign) are kept.

@@ -12,8 +12,8 @@ import { auditVerbGroupProblems, seamAuditVerbGroups } from '../../core/audit-li
 import { composeMessages, type MessageTree } from '../../i18n/messages'
 import type { AuthUser } from '../../ports/auth'
 import { ForbiddenError } from '../../ports/errors'
-import { auditListSubjectFor } from '../../server-lib/audit-list'
-import type { CheckImpl } from './types'
+import { type AuditListSubjectSeams, judgeAuditListSubject } from '../../server-lib/audit-list-subject'
+import type { CheckContext, CheckImpl } from './types'
 
 /**
  * `audit-seam`: the audit list's optional seam exports (`src/app-config/audit.ts`, safeinsights/sssb#473) do what the
@@ -25,7 +25,8 @@ import type { CheckImpl } from './types'
  *   by its dots as next-intl reads a key (`visit.created` is `{ "auditActions": { "visit": { "created": … } } }`; a
  *   key with the dot in it never resolves), safeinsights/sssb#850. The verbs are read from the seam's type with
  *   TypeScript, since the type is all the seam holds of them;
- * - `auditListSubject`: never one of SSSB's subjects but `AuditEvent`, and refusing a person with no grant of the app's:
+ * - `auditListSubject`, from the audit seam or the server-only seam (`src/app-config/server.ts`), never both: never one
+ *   of SSSB's subjects but `AuditEvent`, and refusing a person with no grant of the app's:
  *   a person of role `none`, and a `restricted` one too unless the app's `params.auth.orgSource` is `provider` (so
  *   also when it is absent, mistyped or cannot be read), since a fixed org source places every person of the identity
  *   provider so; each in an org of nobody's, and in the app's `params.auth.homeOrgSlug` with the role the source gives
@@ -50,7 +51,8 @@ export const auditSeam: CheckImpl = {
             expect(problems, "reading AppAuditAction from the app's audit seam").toEqual([])
             expect(auditVerbLabelProblems(verbs, await composedCatalogs())).toEqual([])
         },
-        "the app's auditListSubject admits no one the app has not granted": async ({ appDir }) => {
+        "the app's auditListSubject admits no one the app has not granted": async (context) => {
+            const { appDir } = context
             const file = path.join(appDir, 'config/params.ts')
             const loaded = existsSync(file) ? ((await import(/* @vite-ignore */ file)) as ParamsModule) : {}
             const auth = loaded.params?.auth
@@ -64,7 +66,8 @@ export const auditSeam: CheckImpl = {
                 typeof auth?.homeOrgSlug === 'string' && auth.homeOrgSlug !== ''
                     ? [{ orgSlug: auth.homeOrgSlug, role: homeRole }]
                     : []
-            expect(outsiderAdmissions(auditListSubjectFor, roles, homes)).toEqual([])
+            const seams = await listSubjectSeams(context)
+            expect(await outsiderAdmissions((user) => judgeAuditListSubject(seams, user), roles, homes)).toEqual([])
         },
     },
 }
@@ -84,6 +87,24 @@ async function composedCatalogs(): Promise<Record<string, MessageTree>> {
             ),
         ),
     )
+}
+
+/**
+ * The seams the list's subject is read from, as the server reads them: the audit seam, and the server-only seam when it
+ * loads. An app's server seam often imports its registry, and so `server-only`, which refuses to load under Vitest:
+ * then the suite's `auditListSubject` option stands in for its export when the app passes one, and otherwise the audit
+ * seam's export is judged alone.
+ */
+async function listSubjectSeams(context: CheckContext): Promise<AuditListSubjectSeams> {
+    const audit: unknown = await import('@sssb/app-config/audit')
+    let server: unknown
+    try {
+        server = await import('@sssb/app-config/server')
+    } catch {
+        const given = context.auditListSubject
+        server = given === undefined ? undefined : { auditListSubject: given.value }
+    }
+    return { audit, server }
 }
 
 /**
@@ -262,21 +283,21 @@ const NOBODYS_ORG = 'sssb-conformance-home'
 /**
  * Who, with no grant of the app's, the list's subject admits, one line each; empty when it admits none: each of `roles`
  * (by default `none` and `restricted`) placed in an org of nobody's, and each of `homes` (the app's home org under a
- * fixed org source, with the role that source gives). `subjectFor` is `auditListSubjectFor`, which refuses an app
- * subject that names one of SSSB's.
+ * fixed org source, with the role that source gives). `subjectFor` is the list's judgement of the app's seams
+ * (`auditListSubjectFor`'s), which refuses an app subject that names one of SSSB's, or is exported from both seams.
  */
-export function outsiderAdmissions(
-    subjectFor: (user: AuthUser) => AbilitySubject,
+export async function outsiderAdmissions(
+    subjectFor: (user: AuthUser) => AbilitySubject | Promise<AbilitySubject>,
     roles: readonly OutsiderRole[] = OUTSIDER_ROLES,
     homes: readonly { orgSlug: string; role: OutsiderRole }[] = [],
-): string[] {
+): Promise<string[]> {
     const admitted: string[] = []
     const placed = [...roles.map((role) => ({ role, orgSlug: NOBODYS_ORG })), ...homes]
     for (const { role, orgSlug } of placed) {
         const user = outsider(role, orgSlug)
         let subject: AbilitySubject
         try {
-            subject = subjectFor(user)
+            subject = await subjectFor(user)
         } catch (error) {
             admitted.push(`auditListSubject is refused: ${error instanceof Error ? error.message : String(error)}`)
             continue

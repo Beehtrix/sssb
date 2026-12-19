@@ -53,13 +53,18 @@ Read this before touching team management, member roles, or anything that shows 
   post to those paths.
 
 - A team's audit trail shown as a list is read on `AuditEvent`: the team's admins and staff, operators through the
-  staff org, and nobody else. Its route calls `authorize(user, user.orgSlug, 'read', auditListSubjectFor(user))`
-  (`@sssb/kit/server-lib/audit-list`) on its own path before it reads anything; its page sends a person
-  `canReadAuditList(user)` refuses elsewhere, then authorizes the same. Under a fixed org source `AuditEvent` admits no
-  one: export `auditListSubject` from `src/app-config/audit.ts`, returning a subject of your own that your rules grant
-  to your admins (the fixed-org-source rule in the authorization topic), never one of SSSB's. The conformance suite's `audit-seam` check fails one that
-  admits a stranger: of role `none`, or `restricted` unless the org source is `provider`, in an org of nobody's, and of
-  the source's `defaultRole` in your home org. Your `AppSubjectType` names no subject of SSSB's, or the kit does not compile. Under a fixed org source
+  staff org, and nobody else. Its route calls
+  `authorize(user, user.orgSlug, 'read', await auditListSubjectFor(user))` (`@sssb/kit/server-lib/audit-list`; both
+  helpers are async) on its own path before it reads anything; its page sends a person `await canReadAuditList(user)`
+  refuses elsewhere, then authorizes the same. Under a fixed org source `AuditEvent` admits no one: export
+  `auditListSubject`, returning a subject of your own that your rules grant to your admins (the fixed-org-source rule in
+  the authorization topic), never one of SSSB's, from ONE seam: `src/app-config/audit.ts` (`AuditListSubjectOf`), or the
+  server-only `src/app-config/server.ts` (`ServerAuditListSubjectOf`, which may answer with a promise, so it can name
+  your admins from your deployment's parameters or your own data). Both is refused when the list is read. The
+  conformance suite's `audit-seam` check fails one that admits a stranger: of role `none`, or `restricted` unless the
+  org source is `provider`, in an org of nobody's, and of the source's `defaultRole` in your home org. Where your server
+  seam cannot load under Vitest (it imports your registry, and so `server-only`), pass the suite the same function over
+  your fakes, `conformanceSuite({ appDir, auditListSubject })`, or the check judges the audit seam's alone. Your `AppSubjectType` names no subject of SSSB's, or the kit does not compile. Under a fixed org source
   the list names people only from your `appPeople` reader (passed to `loadAuditPage`) or a `peopleDirectoryRecords`
   rule: with neither, every actor is "Someone" and the actor filter is hidden. The list passes `authorizedByApp`
   itself.
@@ -87,7 +92,7 @@ Read this before touching team management, member roles, or anything that shows 
   `src/app-config/messages.ts`.
 - The list never shows the rows of a person's copy of their own data (`PERSONAL_COPY_AUDIT_ACTIONS`,
   `@sssb/kit/core/audit`). Any other surface that reads `audit_events` leaves them out too, and authorizes on
-  `auditListSubjectFor(user)` or a narrower subject, never `Membership` or `Org`, which every member may read.
+  `await auditListSubjectFor(user)` or a narrower subject, never `Membership` or `Org`, which every member may read.
 - The list's detail lines and links are your hooks, which your route passes to `loadAuditPage` (`details`, by verb, for
   your own verbs only, SSSB's keeping their own; `subjectSearch`; and `appPeople` if you keep people of your own), never
   exports of a seam module, which the static demo bundles. A hook is handed rows an erasure did not touch, never their

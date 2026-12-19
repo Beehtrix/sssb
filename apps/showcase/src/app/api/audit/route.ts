@@ -25,7 +25,7 @@ import { withPortErrors } from '../respond'
 export async function GET(request: Request): Promise<Response> {
     return withPortErrors(request, async () => {
         const user = await auth.requireUser()
-        authorize(user, user.orgSlug, 'read', auditListSubjectFor(user))
+        authorize(user, user.orgSlug, 'read', await auditListSubjectFor(user))
         const params = new URL(request.url).searchParams
         const cursor = parseDbKeysetCursor(params.get('cursor'))
         if (cursor.kind === 'invalid') return Response.json({ error: 'invalid-cursor' }, { status: 400 })

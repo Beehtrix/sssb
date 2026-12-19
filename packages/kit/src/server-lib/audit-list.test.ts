@@ -87,7 +87,7 @@ describe('canReadAuditList', () => {
                 () => true,
                 () => false,
             )
-            expect(canReadAuditList(reader), role).toBe(admitted)
+            expect(await canReadAuditList(reader), role).toBe(admitted)
         }
     })
 
@@ -99,7 +99,7 @@ describe('canReadAuditList', () => {
         try {
             const { canReadAuditList } = await import('./audit-list')
             // The fixture's Docket admits any member with standing, where AuditEvent admits admins and staff only.
-            expect(canReadAuditList(user({ role: 'member' }))).toBe(true)
+            expect(await canReadAuditList(user({ role: 'member' }))).toBe(true)
         } finally {
             vi.doUnmock('@sssb/app-config/audit')
             vi.resetModules()
@@ -107,35 +107,80 @@ describe('canReadAuditList', () => {
     })
 })
 
-describe("the subject the list is read on: the audit seam's auditListSubject", () => {
+describe("the subject the list is read on: the app's auditListSubject", () => {
     afterEach(() => {
         vi.doUnmock('@sssb/app-config/audit')
+        vi.doUnmock('@sssb/app-config/server')
         vi.resetModules()
     })
 
+    /** The list's module over an audit seam exporting `auditListSubject`, and the fixture's own server seam. */
     async function withSeam(auditListSubject: unknown) {
         vi.doMock('@sssb/app-config/audit', () => ({ auditListSubject }))
         return import('./audit-list')
     }
 
+    /** The list's module over a server seam exporting `auditListSubject`, and the fixture's own audit seam. */
+    async function withServerSeam(auditListSubject: unknown) {
+        vi.doMock('@sssb/app-config/server', () => ({ auditListSubject }))
+        return import('./audit-list')
+    }
+
     it("is SSSB's AuditEvent on the session's org when the app exports none", async () => {
         const { auditListSubjectFor } = await import('./audit-list')
-        expect(auditListSubjectFor(user({}))).toEqual({ type: 'AuditEvent', orgId: 'depot' })
+        expect(await auditListSubjectFor(user({}))).toEqual({ type: 'AuditEvent', orgId: 'depot' })
     })
 
     it("is the app's own subject when it exports one", async () => {
         const { auditListSubjectFor } = await withSeam((u: AuthUser) => ({ type: 'Docket', orgId: u.orgSlug }))
-        expect(auditListSubjectFor(user({}))).toEqual({ type: 'Docket', orgId: 'depot' })
+        expect(await auditListSubjectFor(user({}))).toEqual({ type: 'Docket', orgId: 'depot' })
     })
 
-    it("refuses one that names one of SSSB's other subjects, which anyone may read", async () => {
-        const { auditListSubjectFor, authorizeAuditList } = await withSeam((u: AuthUser) => ({
-            type: 'Notification',
-            ownerId: u.id,
+    it("is the server seam's subject when that seam exports one, answered now or with a promise", async () => {
+        const now = await withServerSeam((u: AuthUser) => ({ type: 'Docket', orgId: u.orgSlug }))
+        expect(await now.auditListSubjectFor(user({}))).toEqual({ type: 'Docket', orgId: 'depot' })
+        vi.resetModules()
+        // A server seam may read its deployment's parameters or the database before it answers.
+        const later = await withServerSeam(async (u: AuthUser) => ({ type: 'Docket', orgId: u.orgSlug }))
+        expect(await later.auditListSubjectFor(user({}))).toEqual({ type: 'Docket', orgId: 'depot' })
+        expect(await later.canReadAuditList(user({ role: 'member' }))).toBe(true)
+    })
+
+    it('refuses an app that exports it from both seams', async () => {
+        vi.doMock('@sssb/app-config/server', () => ({
+            auditListSubject: (u: AuthUser) => ({ type: 'Docket', orgId: u.orgSlug }),
         }))
-        expect(() => auditListSubjectFor(user({ role: 'none' }))).toThrow(/names Notification, one of SSSB's own/)
+        const { auditListSubjectFor, authorizeAuditList } = await withSeam((u: AuthUser) => ({
+            type: 'Docket',
+            orgId: u.orgSlug,
+        }))
+        await expect(auditListSubjectFor(user({}))).rejects.toThrow(/export it from one seam/)
+        const { db } = await deps()
+        await expect(authorizeAuditList({ db }, user({}))).rejects.toThrow(/export it from one seam/)
+    })
+
+    it('refuses the read when the server seam fails to load, rather than reading on a subject the app did not name', async () => {
+        vi.doMock('@sssb/app-config/server', () => {
+            throw new Error('the server seam could not load')
+        })
+        const { auditListSubjectFor } = await import('./audit-list')
+        await expect(auditListSubjectFor(user({}))).rejects.toThrow()
+    })
+
+    it("refuses one that names one of SSSB's other subjects, which anyone may read, from either seam", async () => {
+        const notification = (u: AuthUser) => ({ type: 'Notification', ownerId: u.id })
+        const { auditListSubjectFor, authorizeAuditList } = await withSeam(notification)
+        await expect(auditListSubjectFor(user({ role: 'none' }))).rejects.toThrow(
+            /audit seam's auditListSubject names Notification, one of SSSB's own/,
+        )
         const { db } = await deps()
         await expect(authorizeAuditList({ db }, user({ role: 'none' }))).rejects.toThrow(/one of SSSB's own/)
+        vi.doUnmock('@sssb/app-config/audit')
+        vi.resetModules()
+        const server = await withServerSeam(async (u: AuthUser) => notification(u))
+        await expect(server.auditListSubjectFor(user({ role: 'none' }))).rejects.toThrow(
+            /server-only seam's auditListSubject names Notification, one of SSSB's own/,
+        )
     })
 
     it('refuses a class instance, whose fields a copy would not keep', async () => {
@@ -146,16 +191,19 @@ describe("the subject the list is read on: the audit seam's auditListSubject", (
             }
         }
         const { auditListSubjectFor } = await withSeam(() => new Desk())
-        expect(() => auditListSubjectFor(user({}))).toThrow(/class instance/)
+        await expect(auditListSubjectFor(user({}))).rejects.toThrow(/class instance/)
     })
 
     it('refuses an export that is not a function, or a function that returns no subject', async () => {
-        expect(() => vi.isMockFunction).not.toThrow()
         const notFunction = await withSeam({ type: 'Docket' })
-        expect(() => notFunction.auditListSubjectFor(user({}))).toThrow(/not a function/)
+        await expect(notFunction.auditListSubjectFor(user({}))).rejects.toThrow(/not a function/)
         vi.doUnmock('@sssb/app-config/audit')
         vi.resetModules()
         const noSubject = await withSeam(() => null)
-        expect(() => noSubject.auditListSubjectFor(user({}))).toThrow(/returned no subject/)
+        await expect(noSubject.auditListSubjectFor(user({}))).rejects.toThrow(/returned no subject/)
+        vi.doUnmock('@sssb/app-config/audit')
+        vi.resetModules()
+        const noServerSubject = await withServerSeam(async () => undefined)
+        await expect(noServerSubject.auditListSubjectFor(user({}))).rejects.toThrow(/returned no subject/)
     })
 })
