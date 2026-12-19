@@ -21,6 +21,41 @@ const SERVER_SEAM_FILES = ['src/app-config', 'app-config'].flatMap((root) =>
 )
 
 /**
+ * Whether the server seam's source, parsed with TypeScript, surely exports a value named `exportName`, judged strictly
+ * so an export that may be missing does not count: an `export { … }` clause (a re-export included, not `export type`)
+ * naming it, an exported function declaration of that name, or an exported `const` of that name with an initialiser.
+ * Nothing else counts: an `export * from '…'`, a destructured binding, a `let`, and the CommonJS forms may or may not
+ * carry it. The value it names is not read. Every file the module can resolve to is read.
+ */
+export function serverSeamSurelyExports(appDir: string, exportName: string): boolean {
+    return SERVER_SEAM_FILES.filter((relative) => existsSync(path.join(appDir, relative))).some((relative) => {
+        const file = path.join(appDir, relative)
+        const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
+        return source.statements.some((statement) => {
+            if (ts.isExportDeclaration(statement)) {
+                const clause = statement.exportClause
+                return (
+                    !statement.isTypeOnly &&
+                    clause !== undefined &&
+                    ts.isNamedExports(clause) &&
+                    clause.elements.some((e) => !e.isTypeOnly && e.name.text === exportName)
+                )
+            }
+            const exported =
+                ts.canHaveModifiers(statement) &&
+                ts.getModifiers(statement)?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)
+            if (!exported) return false
+            if (ts.isFunctionDeclaration(statement)) return statement.name?.text === exportName
+            if (!ts.isVariableStatement(statement)) return false
+            if ((statement.declarationList.flags & ts.NodeFlags.Const) === 0) return false
+            return statement.declarationList.declarations.some(
+                (d) => ts.isIdentifier(d.name) && d.name.text === exportName && d.initializer !== undefined,
+            )
+        })
+    })
+}
+
+/**
  * Whether the server seam's source, parsed with TypeScript, may export `name`, judged conservatively so an export
  * cannot go unjudged: a top-level `export` declaring it, an `export { … }` clause naming it (a re-export from
  * another module included), an `export * from '…'` (which may carry it; `export * as ns` does not), and a destructured

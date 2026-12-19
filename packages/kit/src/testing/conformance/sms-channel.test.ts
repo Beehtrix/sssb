@@ -37,6 +37,8 @@ afterEach(() => {
 
 describe('the sms-channel check', () => {
     it("passes the fixture, which lists 'sms' and exports smsChannel", async () => {
+        const { notificationChannels } = await import('@sssb/app-config/notifications')
+        expect(notificationChannels).toContain('sms')
         await expect(Promise.resolve(run())).resolves.toBeUndefined()
     })
 
@@ -56,9 +58,23 @@ describe('the sms-channel check', () => {
             "import { twilioChannel } from '../adapters/index'\nexport const smsChannel = twilioChannel\n",
         )
         await expect(Promise.resolve(run(named))).resolves.toBeUndefined()
-        // A comment that mentions the name is not an export.
-        const none = appWithServerSeam('// smsChannel: none yet\nexport const appContext = {}\n')
-        await expect(Promise.resolve(run(none))).rejects.toThrow(/exports no smsChannel/)
+        const declared = appWithServerSeam('export async function smsChannel() {}\n')
+        await expect(Promise.resolve(run(declared))).resolves.toBeUndefined()
+        // None of these says the seam exports a channel: a comment, a type, a re-export of everything, a destructured
+        // binding, a `let` that may be unset, and the CommonJS forms.
+        for (const source of [
+            '// smsChannel: none yet\nexport const appContext = {}\n',
+            "export type { smsChannel } from '../adapters/index'\n",
+            "export { type smsChannel } from '../adapters/index'\n",
+            "export * from '../adapters/index'\n",
+            "import { registry } from '../adapters/index'\nexport const { smsChannel } = registry\n",
+            'export let smsChannel\n',
+            'exports.smsChannel = () => {}\n',
+        ]) {
+            await expect(Promise.resolve(run(appWithServerSeam(source))), source).rejects.toThrow(
+                /exports no smsChannel/,
+            )
+        }
     })
 
     it('passes an app that delivers no SMS, whatever its server seam says', async () => {

@@ -1,6 +1,6 @@
 import { expect } from 'vitest'
 import { NOTIFICATION_CHANNELS_IN_USE } from '../../core/notifications'
-import { serverSeamMayExport } from './server-seam-source'
+import { serverSeamSurelyExports } from './server-seam-source'
 import type { CheckImpl } from './types'
 
 /**
@@ -10,7 +10,8 @@ import type { CheckImpl } from './types'
  * every message deployed. The app delivers SMS when its notifications seam lists `'sms'` in `notificationChannels`
  * (`NOTIFICATION_CHANNELS_IN_USE`; the default leaves it out). Its server seam then exports `smsChannel` as a function;
  * a seam that cannot load under Vitest (one that imports its registry, and so `server-only`) is read from its source,
- * which must export the name. An app that offers SMS on purpose with no deployment behind it (a demonstration) opts the
+ * which must export the name itself: `export { smsChannel } from '../adapters/index'`, an exported function, or an
+ * exported `const` (an `export *` or a destructured binding cannot say). An app that offers SMS on purpose with no deployment behind it (a demonstration) opts the
  * check out with its reason.
  */
 export const smsChannel: CheckImpl = {
@@ -25,12 +26,13 @@ export const smsChannel: CheckImpl = {
             }
             const supplied =
                 seam === null
-                    ? serverSeamMayExport(appDir, 'smsChannel')
+                    ? serverSeamSurelyExports(appDir, 'smsChannel')
                     : typeof (Object.hasOwn(seam, 'smsChannel') ? seam['smsChannel'] : undefined) === 'function'
             expect(
                 supplied,
                 "notificationChannels (src/app-config/notifications.ts) lists 'sms', and the server-only seam " +
-                    '(src/app-config/server.ts) exports no smsChannel function, so a deployment would offer SMS and ' +
+                    '(src/app-config/server.ts) exports no smsChannel function (or, where the seam cannot load under Vitest, does not ' +
+                    'export it by name), so a deployment would offer SMS and ' +
                     "send none: export your SMS adapter's send function there as smsChannel (SSSB's SMS recipe), take " +
                     "'sms' out of notificationChannels, or opt this check out with a reason",
             ).toBe(true)
