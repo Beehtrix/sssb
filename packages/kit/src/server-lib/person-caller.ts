@@ -53,10 +53,10 @@ import { personalTokens } from './personal-tokens'
  * The person's standing is read on every call, for both: a token caller's through `abilityActorFromCredential`
  * (removed or demoted, they are judged as they are now), a session's through the session. A token caller's actor
  * never wields `manageAll`, and reaches a session-only subject only where the app's `nonSessionAdministration` widens
- * it to the token's kind (@sssb/kit/core/abilities). What is NOT re-read for a token caller is which tenant the
- * person's account names: the auth port reads a member's standing by org, and no port call reads another account's
- * tenant, so a person whose account moves to another tenant keeps a token bound to an org of the old one for as long
- * as their membership of that org stands. Revoke a person's tokens when they leave a tenant.
+ * it to the token's kind (@sssb/kit/core/abilities). SSSB's configured auth port also holds the person's account to
+ * the tenant of the token's org (`getMember`, safeinsights/sssb#987): a person whose account names another tenant now
+ * has no standing in this one's orgs. A token issued before the person's current membership of its org began (one
+ * removed and added again since, where the port says when: `issuedAt`, safeinsights/sssb#1009) is refused too.
  *
  * SSSB's own personal API tokens plug in here as a verifier of their own, `personalTokens`
  * (`@sssb/kit/server-lib/personal-tokens`, safeinsights/sssb#108): `requirePersonCaller(request, personalTokens)`. An
@@ -82,6 +82,12 @@ export interface VerifiedPersonCredential {
      * row's id, never the secret), recorded on the actor and in the audit trail.
      */
     credential: { kind: AppPersonCredentialKind | 'api-token'; id: string }
+    /**
+     * Optional: when the credential was issued (an ISO time). A credential issued before the person's current
+     * membership of the org began (`MemberStanding.memberSince`) is refused as if they were no member: it was issued to
+     * an earlier membership (safeinsights/sssb#1009).
+     */
+    issuedAt?: string
 }
 
 /** The app's verifier for one kind of person credential sent in a header of its own. */
@@ -94,9 +100,10 @@ export interface PersonCredentialVerifier {
      */
     verify(token: string): Promise<VerifiedPersonCredential | null>
     /**
-     * Optional: told when a token verified but its person is no longer a member of the org it is bound to, just before
-     * the caller is refused (401). A verifier over a store revokes the token here, so its owner's list says why it
-     * stopped. What it throws is swallowed: the refusal stands either way.
+     * Optional: told when a token verified but its person is no longer a member of the org it is bound to, or the
+     * token was issued before their current membership began (`issuedAt`), just before the caller is refused (401). A
+     * verifier over a store revokes the token here, so its owner's list says why it stopped. What it throws is
+     * swallowed: the refusal stands either way.
      */
     standingLost?(credential: VerifiedPersonCredential): Promise<void>
 }
@@ -169,7 +176,12 @@ async function tokenCaller(token: string, verifier: PersonCredentialVerifier): P
     // The org is read from one row, within the credential's tenant: a token bound to an org that is gone is dead.
     const org = await orgIdentityForId(db, tenantId, orgId)
     if (!org) throw new AuthRequiredError()
-    const actor = await abilityActorFromCredential(auth, { userId, org, credential })
+    const actor = await abilityActorFromCredential(auth, {
+        userId,
+        org,
+        credential,
+        ...(verified.issuedAt === undefined ? {} : { issuedAt: verified.issuedAt }),
+    })
     if (!actor) {
         // No longer a member of the token's org: the verifier may revoke it. Its failure changes nothing here.
         try {

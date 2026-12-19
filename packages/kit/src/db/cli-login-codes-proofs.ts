@@ -201,6 +201,7 @@ async function proveStore(
         redirectUri: 'http://127.0.0.1:53682/callback',
         label: 'laptop',
         expiresInDays: 30,
+        secondFactor: false,
         lifetimeMs: 5 * 60 * 1_000,
     })
     const hash = hashOf(`store-${stamp}`)

@@ -32,7 +32,7 @@ export async function orgBindingsForSlugs(
     db: DbPort,
     orgSlugs: readonly string[],
     tenantSlug?: string,
-): Promise<{ id: string; tenantId: string; slug: string; providerOrgId: string | null }[]> {
+): Promise<{ id: string; tenantId: string; tenantSlug: string; slug: string; providerOrgId: string | null }[]> {
     if (orgSlugs.length === 0) return []
     await db.ready()
     let query = db
@@ -42,6 +42,7 @@ export async function orgBindingsForSlugs(
         .select([
             'organizations.id as id',
             'organizations.tenant_id as tenant_id',
+            'tenants.slug as tenant_slug',
             'organizations.slug as slug',
             'organizations.provider_org_id as provider_org_id',
         ])
@@ -51,6 +52,7 @@ export async function orgBindingsForSlugs(
     return rows.map((row) => ({
         id: row.id,
         tenantId: row.tenant_id,
+        tenantSlug: row.tenant_slug,
         slug: row.slug,
         providerOrgId: row.provider_org_id,
     }))

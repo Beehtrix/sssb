@@ -249,6 +249,12 @@ export interface ProviderIdentitySource {
 export interface OrgBinding {
     id: string
     tenantId: string
+    /**
+     * The slug of the row's tenant: what a multi tenancy's `getMember` holds the account's tenant claim to
+     * (safeinsights/sssb#987). SSSB's rows always say; optional so that a stand-in written before it existed still
+     * type-checks, and a row that does not say gives a credential no standing under a multi tenancy.
+     */
+    tenantSlug?: string
     slug: string
     /** The identity provider's id for the organization the row stands for; null while the row is unbound. */
     providerOrgId: string | null
@@ -611,7 +617,10 @@ export function configuredAuth(
      * - they hold standing in the operator org, whose manage-all reaches every team, the covered ones included;
      * - the app's rule answers anything but `false` for any of those placements.
      */
-    const requiresSecondFactor = async (user: AuthUser, orgs: () => Promise<OrgRef[]>): Promise<boolean> => {
+    const requiresSecondFactor = async (
+        user: Pick<AuthUser, 'id' | 'tenantSlug' | 'orgSlug' | 'role'>,
+        orgs: () => Promise<Pick<OrgRef, 'slug' | 'role'>[]>,
+    ): Promise<boolean> => {
         if (secondFactor.kind === 'off') return false
         if (secondFactor.kind === 'all') return true
         const placements: { orgSlug: string; role: AuthUser['role'] }[] = [{ orgSlug: user.orgSlug, role: user.role }]
@@ -840,14 +849,23 @@ export function configuredAuth(
         async getMember(orgSlug: string, userId: string, tenant?: OrgTenant): Promise<MemberStanding | null> {
             if (!fixed) {
                 // The provider's organizations: its own membership first, so a non-member costs what it always did,
-                // then the tenant guard (a single tenancy's: a multi tenancy admits every claim), then the binding.
+                // then the tenant guard (a single tenancy's), then the binding.
                 const standing = await base.getMember(orgSlug, userId)
                 if (!standing) return null
                 if (tenancy.kind === 'single') {
                     const account = await source.account(userId)
                     if (!account || !admitted(account.tenantClaim)) return null
                 }
-                return (await bound(orgSlug, standing.providerOrgId, scopeOf(tenant), userId)) ? standing : null
+                const row = await bound(orgSlug, standing.providerOrgId, scopeOf(tenant), userId)
+                if (!row) return null
+                // A multi tenancy's: the account must claim the tenant whose team this is, as its session would
+                // (safeinsights/sssb#987). A person whose claim moved to another tenant acts there, so a credential of
+                // theirs bound to a team of this one has no standing here, though the provider still lists them in it.
+                if (tenancy.kind === 'multi') {
+                    const account = await source.account(userId)
+                    if (!account || row.tenantSlug === undefined || account.tenantClaim !== row.tenantSlug) return null
+                }
+                return standing
             }
             if (orgSlug !== fixed.homeOrgSlug || scopeOf(tenant) === null) return null
             // A tenant named by id must be the configured one: the home org's row read in both says so. Its slug is
@@ -955,6 +973,30 @@ export function configuredAuth(
             const resolved = await resolve()
             if (!resolved) return false
             return resolved.pending || (await requiresSecondFactor(resolved.user, resolved.orgs))
+        },
+
+        async secondFactorCoversAccount(tenantSlug: string, userId: string): Promise<boolean> {
+            if (secondFactor.kind === 'off') return false
+            if (secondFactor.kind === 'all') return true
+            if (fixed) {
+                return requiresSecondFactor(
+                    { id: userId, tenantSlug, orgSlug: fixed.homeOrgSlug, role: fixed.role },
+                    async () => [],
+                )
+            }
+            // Every team of theirs whose row in the tenant is bound to the provider organization holding its slug, with
+            // their role there: the placements a session of theirs would be judged at.
+            const bound = await boundSlugs(await source.accounts.orgsOf(userId), scopeOf({ tenantSlug }))
+            const placements: Pick<OrgRef, 'slug' | 'role'>[] = []
+            for (const slug of bound) {
+                const standing = await base.getMember(slug, userId)
+                if (standing) placements.push({ slug, role: standing.role })
+            }
+            const first = placements[0]
+            if (!first) return false
+            return requiresSecondFactor({ id: userId, tenantSlug, orgSlug: first.slug, role: first.role }, async () =>
+                placements.slice(1),
+            )
         },
 
         async pendingSecondFactor(): Promise<PendingPerson | null> {
