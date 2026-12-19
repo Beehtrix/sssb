@@ -1,6 +1,6 @@
 'use client'
 
-import { Box, Button, Checkbox, Group, NativeSelect, Stack, Text, TextInput, Textarea } from '@mantine/core'
+import { Box, Button, Group, NativeSelect, Stack, Switch, Text, TextInput, Textarea } from '@mantine/core'
 import { useLocale, useTranslations } from 'next-intl'
 import { useState } from 'react'
 import { chipStyle } from './people-app'
@@ -171,7 +171,7 @@ export function InboundApp({ inbound, orgs, people, handlers, domain, onCompose 
                         value={body}
                         onChange={(event) => setBody(event.currentTarget.value)}
                     />
-                    <Checkbox
+                    <Switch
                         size="xs"
                         data-testid="inbound-compose-authenticated"
                         label={t('inboundAuthenticatedLabel')}
