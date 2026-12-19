@@ -301,7 +301,18 @@ export async function lookUpDeviceLogin(
  */
 export async function decideDeviceLogin(
     person: DeviceLoginPerson,
-    input: { userCode: unknown; approve: boolean; label?: unknown; expiresInDays?: unknown },
+    input: {
+        userCode: unknown
+        approve: boolean
+        label?: unknown
+        expiresInDays?: unknown
+        /**
+         * Whether the approving session had passed a second factor of a person who has one set up
+         * (`sessionPassedOwnSecondFactor(user)`, `@sssb/kit/core/second-factor`): the token the poll issues carries it,
+         * and one without it is revoked once the deployment requires a second factor of its person. Absent: `false`.
+         */
+        secondFactor?: boolean
+    },
 ): Promise<boolean> {
     if (
         !UUID.test(person.tenantId) ||
@@ -333,6 +344,7 @@ export async function decideDeviceLogin(
         userId: person.userId,
         tokenLabel: label,
         expiresInDays: days,
+        secondFactor: input.secondFactor === true,
     })
 }
 
@@ -400,6 +412,7 @@ export async function pollDeviceLogin(input: {
                 expiresAt:
                     polled.expiresInDays === null ? null : new Date(Date.now() + polled.expiresInDays * 86_400_000),
                 credential: { kind: 'session', id: null },
+                secondFactor: polled.secondFactor,
                 via: VIA,
             })
             return { issued }

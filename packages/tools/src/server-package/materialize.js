@@ -35,8 +35,11 @@ import path from 'node:path'
 /** How deep a placement may be: a dependency cycle between two versions of each package would otherwise nest forever. */
 const MAX_DEPTH = 96
 
-/** The name of a dotenv file: `.env`, or `.env.` and anything (`.env.local`, `.env.production`). */
-const DOTENV = /^\.env(?:\..*)?$/s
+/**
+ * The name of a dotenv file: `.env`, or `.env.` and anything (`.env.local`, `.env.production`), in any letter case: on
+ * a file system that ignores case (macOS's, Windows's) a file spelled `.Env.local` is the one Next's loader opens.
+ */
+export const DOTENV = /^\.env(?:\..*)?$/is
 
 /** A refusal the command prints without a stack. */
 export class MaterializeError extends Error {}

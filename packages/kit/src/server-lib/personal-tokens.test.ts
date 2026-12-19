@@ -15,12 +15,18 @@ afterAll(() => {
 })
 
 const standing: { member: MemberStanding | null; listed: Membership[] } = { member: null, listed: [] }
+/** What the port answers when asked whether the deployment requires a second factor of a token's person. */
+const coverage = { asked: [] as string[], answer: (): Promise<boolean> => Promise.resolve(false) }
 vi.mock('../adapters/index', async () => ({
     db: (await import('../adapters/fake/db')).fakeDb,
     auth: {
         requireUser: () => Promise.reject(new AuthRequiredError()),
         getMember: () => Promise.resolve(standing.member),
         listMembers: () => Promise.resolve(standing.listed),
+        secondFactorCoversAccount: (tenantSlug: string, userId: string) => {
+            coverage.asked.push(`${tenantSlug} ${userId}`)
+            return coverage.answer()
+        },
     },
 }))
 
@@ -47,6 +53,8 @@ beforeEach(async () => {
     // The team's member list, as the identity provider gives it: someone else, never this case's person.
     standing.listed = [{ id: 'fixture-lead', name: null, email: 'lead@example.test', role: 'admin', status: 'active' }]
     who = `tok-person-${++n}`
+    coverage.asked = []
+    coverage.answer = () => Promise.resolve(false)
 })
 
 const DAY = 86_400_000
@@ -235,6 +243,113 @@ describe('a token at a route (requirePersonCaller with personalTokens)', () => {
         // Back in the team, the token stays revoked.
         standing.member = { role: 'member', restricted: false } as MemberStanding
         await expect(requirePersonCaller(call(first.token), personalTokens)).rejects.toBeInstanceOf(AuthRequiredError)
+    })
+
+    test('a token minted before its person was removed and added again is refused, and only it is revoked (#1009)', async () => {
+        const old = await issue({ label: 'old' })
+        const other = await issue({ label: 'other' })
+        // Taken out of the team at the identity provider and added back: the membership began after the tokens.
+        const listedAgain = {
+            id: who,
+            name: null,
+            email: `${who}@example.test`,
+            role: 'member' as const,
+            status: 'active' as const,
+        }
+        standing.listed = [listedAgain]
+        standing.member = {
+            role: 'member',
+            restricted: false,
+            memberSince: new Date(Date.now() + 10 * 60_000).toISOString(),
+        } as MemberStanding
+        await expect(requirePersonCaller(call(old.token), personalTokens)).rejects.toBeInstanceOf(AuthRequiredError)
+        const listed = await tokens.listOwnPersonalTokens(harbor, who)
+        expect(Object.fromEntries(listed.map((t) => [t.label, t.revokedReason]))).toEqual({
+            old: 'standing',
+            other: null,
+        })
+        // The other stops on its own use, as it was minted before the membership too.
+        await expect(requirePersonCaller(call(other.token), personalTokens)).rejects.toBeInstanceOf(AuthRequiredError)
+        expect((await tokens.listOwnPersonalTokens(harbor, who)).every((t) => t.revokedReason === 'standing')).toBe(
+            true,
+        )
+    })
+
+    test('a membership said to begin within five minutes after a token is taken for the same one (clock skew)', async () => {
+        const { token } = await issue()
+        standing.member = {
+            role: 'member',
+            restricted: false,
+            memberSince: new Date(Date.now() + 2 * 60_000).toISOString(),
+        } as MemberStanding
+        expect((await requirePersonCaller(call(token), personalTokens)).actor.userId).toBe(who)
+    })
+
+    test('a token minted without a second factor is refused and revoked once one is required of its person (#985)', async () => {
+        const { token } = await issue()
+        expect((await requirePersonCaller(call(token), personalTokens)).actor.userId).toBe(who)
+        expect(coverage.asked).toEqual([`harbor ${who}`])
+        // Not required: remembered for a while, so the provider is not asked on every use.
+        await requirePersonCaller(call(token), personalTokens)
+        expect(coverage.asked).toHaveLength(1)
+
+        coverage.answer = () => Promise.resolve(true)
+        who = `${who}-covered`
+        const covered = await issue({ label: 'covered' })
+        await expect(requirePersonCaller(call(covered.token), personalTokens)).rejects.toBeInstanceOf(AuthRequiredError)
+        expect((await tokens.listOwnPersonalTokens(harbor, who)).map((t) => t.revokedReason)).toEqual(['second-factor'])
+        const audit = await fakeDb
+            .getDb()
+            .selectFrom('audit_events')
+            .select(['actor_user_id', 'detail'])
+            .where('action', '=', 'personal-token.revoked')
+            .where('subject_id', '=', covered.row.id)
+            .execute()
+        expect(audit).toEqual([
+            { actor_user_id: 'system:personal-tokens', detail: { owner: who, reason: 'second-factor' } },
+        ])
+    })
+
+    test('a token minted with a second factor is never asked about', async () => {
+        coverage.answer = () => Promise.resolve(true)
+        const { token } = await issue({ secondFactor: true })
+        expect((await requirePersonCaller(call(token), personalTokens)).actor.userId).toBe(who)
+        expect(coverage.asked).toEqual([])
+    })
+
+    test('a coverage read that fails refuses the call and revokes nothing', async () => {
+        coverage.answer = () => Promise.reject(new Error('provider down'))
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+        const { token } = await issue()
+        await expect(requirePersonCaller(call(token), personalTokens)).rejects.toBeInstanceOf(AuthRequiredError)
+        expect((await tokens.listOwnPersonalTokens(harbor, who)).map((t) => t.revokedAt)).toEqual([null])
+        expect(errors).toHaveBeenCalledWith(expect.stringMatching(/second factor was not judged/))
+        errors.mockRestore()
+    })
+
+    test('a recent "not required" answer stands while the provider cannot answer, for fifteen minutes', async () => {
+        const { token } = await issue()
+        const start = Date.now()
+        const clock = vi.spyOn(Date, 'now')
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+        try {
+            clock.mockReturnValue(start)
+            expect((await requirePersonCaller(call(token), personalTokens)).actor.userId).toBe(who)
+            coverage.answer = () => Promise.reject(new Error('throttled'))
+            clock.mockReturnValue(start + 14 * 60_000)
+            expect((await requirePersonCaller(call(token), personalTokens)).actor.userId).toBe(who)
+            // A failed ask waits a minute before the next: the provider is not asked on every use while it fails.
+            const asked = coverage.asked.length
+            clock.mockReturnValue(start + 14 * 60_000 + 30_000)
+            expect((await requirePersonCaller(call(token), personalTokens)).actor.userId).toBe(who)
+            expect(coverage.asked).toHaveLength(asked)
+            clock.mockReturnValue(start + 16 * 60_000)
+            await expect(requirePersonCaller(call(token), personalTokens)).rejects.toBeInstanceOf(AuthRequiredError)
+            expect((await tokens.listOwnPersonalTokens(harbor, who)).map((t) => t.revokedAt)).toEqual([null])
+        } finally {
+            clock.mockRestore()
+            errors.mockRestore()
+        }
     })
 
     test("an app's verifier may not claim SSSB's api-token kind", async () => {

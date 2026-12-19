@@ -306,6 +306,31 @@ describe('every API route handler is authorized', () => {
         }
     })
 
+    it("takes a calls gate's pinned callee only in a shape a call can match (safeinsights/sssb#1001)", () => {
+        const calls = (callee: unknown) => isGate({ kind: 'calls', callees: [callee] })
+        expect(calls({ kitFile: 'src/adapters/index.ts', name: 'auth', member: 'updateProfile' })).toBe(true)
+        expect(calls({ kitFile: 'src/server-lib/cli-login.ts', name: 'redeemCliLoginCode', reach: 're-export' })).toBe(
+            true,
+        )
+        // A subpath, a key's `#`, no source extension, a `..`, an unknown field, a blank reach, a non-identifier: never.
+        for (const bad of [
+            { kitFile: '@sssb/kit/adapters/index', name: 'auth' },
+            { kitFile: 'src/a.ts#x', name: 'auth' },
+            { kitFile: 'src/adapters/index', name: 'auth' },
+            { kitFile: 'src/../evil.ts', name: 'auth' },
+            { kitFile: 'src/adapters/index.ts', name: 'auth', depot: true },
+            { kitFile: 'src/adapters/index.ts', name: 'auth', reach: ' ' },
+            { kitFile: 'src/adapters/index.ts', name: 'auth.updateProfile' },
+            [],
+        ]) {
+            expect(calls(bad), JSON.stringify(bad)).toBe(false)
+        }
+        // A wrapper is named, never pinned.
+        expect(isGate({ kind: 'wrapped-by', callees: [{ kitFile: 'src/adapters/index.ts', name: 'auth' }] })).toBe(
+            false,
+        )
+    })
+
     it('has no stale exact exemptions (each is backed by a judged route in the fixture tree)', () => {
         // Checked against the FIXTURE, not an app: see the note above ROOTS. An entry with no
         // fixture file behind it is either dead or an exemption nobody is prepared to demonstrate.

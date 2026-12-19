@@ -69,6 +69,7 @@ const MIGRATIONS = [
     '0040_cli_login_codes',
     '0041_audit_sign_ins',
     '0043_device_logins',
+    '0044_personal_token_hardening',
     '0045_login_sweep',
 ]
 

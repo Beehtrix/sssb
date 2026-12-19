@@ -246,6 +246,7 @@ const row = (overrides: Partial<AuditListRow>): AuditListRow => ({
     subjectType: 'Ticket',
     subjectId: 'ticket-1',
     detail: null,
+    credentialKind: null,
     ...overrides,
 })
 

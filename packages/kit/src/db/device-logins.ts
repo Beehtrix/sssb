@@ -121,7 +121,15 @@ export async function findWaitingDeviceLogin(
 
 /** The person's decision. */
 export type DeviceLoginDecision =
-    | { approve: true; orgId: string; userId: string; tokenLabel: string; expiresInDays: number | null }
+    | {
+          approve: true
+          orgId: string
+          userId: string
+          tokenLabel: string
+          expiresInDays: number | null
+          /** Whether the approving session had passed a second factor: the token the poll issues carries it. */
+          secondFactor: boolean
+      }
     | { approve: false; userId: string; orgId: string }
 
 /**
@@ -143,6 +151,7 @@ export async function decideDeviceLogin(
                   user_id: decision.userId,
                   token_label: decision.tokenLabel,
                   expires_in_days: decision.expiresInDays,
+                  second_factor: decision.secondFactor,
               }
             : { denied_at: family.currentTime() }
         const row = await trx
@@ -241,6 +250,7 @@ export type DevicePoll =
           userId: string
           tokenLabel: string
           expiresInDays: number | null
+          secondFactor: boolean
       }
 
 /** The most a poll's interval grows to on `slow_down`, in seconds. */
@@ -270,6 +280,7 @@ export async function pollDeviceLoginRow(db: DbPort, tenantId: string, deviceHas
                 'user_id',
                 'token_label',
                 'expires_in_days',
+                'second_factor',
                 'approved_at',
                 'denied_at',
                 eb('expires_at', '<=', family.currentTime()).as('expired'),
@@ -299,6 +310,7 @@ export async function pollDeviceLoginRow(db: DbPort, tenantId: string, deviceHas
                 userId: row.user_id,
                 tokenLabel: row.token_label,
                 expiresInDays: row.expires_in_days,
+                secondFactor: row.second_factor === true,
             }
         }
         const now = new Date(row.now).getTime()

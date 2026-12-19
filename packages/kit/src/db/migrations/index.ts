@@ -38,6 +38,7 @@ import * as m0039 from './0039_personal_tokens'
 import * as m0040 from './0040_cli_login_codes'
 import * as m0041 from './0041_audit_sign_ins'
 import * as m0043 from './0043_device_logins'
+import * as m0044 from './0044_personal_token_hardening'
 import * as m0045 from './0045_login_sweep'
 
 /**
@@ -95,6 +96,7 @@ export const frameworkMigrations: Record<string, Migration> = {
     '0040_cli_login_codes': m0040,
     '0041_audit_sign_ins': m0041,
     '0043_device_logins': m0043,
+    '0044_personal_token_hardening': m0044,
     '0045_login_sweep': m0045,
 }
 
