@@ -125,3 +125,14 @@ describe('the bell’s dialog and the keyboard', () => {
         expect(document.activeElement?.getAttribute('data-testid')).toBe('notification-bell')
     })
 })
+
+describe('the bell’s feed and the keyboard', () => {
+    it('can be scrolled from the keyboard: its scroll area is focusable and named by the title', async () => {
+        const page = await open(MENUS[1]![1], '[data-testid="notification-bell"]')
+        const dialog = page.querySelector<HTMLElement>('[role="dialog"]')!
+        const viewport = dialog.querySelector<HTMLElement>('[tabindex="0"]')
+        expect(viewport, 'a focusable viewport').not.toBeNull()
+        const title = dialog.getAttribute('aria-labelledby')!
+        expect(viewport!.getAttribute('aria-labelledby')).toBe(title)
+    })
+})

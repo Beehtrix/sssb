@@ -137,7 +137,7 @@ export function NotificationBell({
     // A popover, not a menu: its rows are a feed to read, not actions to choose, and a `role="menu"` may hold only menu
     // items (axe's aria-required-children, safeinsights/sssb#990). The dropdown is a dialog named by its title.
     return (
-        // Focus moves into the dialog on open and back to the bell on close (Escape, a click outside), as the menu's did.
+        // Focus moves into the dialog on open and back to the bell on close (Escape, a click outside).
         <Popover position="bottom-end" width={360} onOpen={onOpen} shadow="md" trapFocus returnFocus>
             <Popover.Target>
                 <UnstyledButton
@@ -185,7 +185,12 @@ export function NotificationBell({
                         {t('empty')}
                     </Text>
                 ) : (
-                    <ScrollArea.Autosize mah={360} type="auto">
+                    // Focusable and named, so a keyboard can scroll a long feed whose rows hold no link.
+                    <ScrollArea.Autosize
+                        mah={360}
+                        type="auto"
+                        viewportProps={{ tabIndex: 0, 'aria-labelledby': titleId }}
+                    >
                         <Stack gap={0}>
                             {items.map((item) => {
                                 const copy = notificationCopy(item.kind, item.payload, { locale, timeZone })

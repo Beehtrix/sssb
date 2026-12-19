@@ -15,6 +15,14 @@ inside the dropdown's `role="menu"` unless `withInitialFocusPlaceholder` is fals
   (`aria-labelledby`). It traps focus and returns it, as the menu did: focus moves into the dialog on open, and back to
   the bell on Escape. The rows were never menu items, so nothing a screen reader offered is lost. The trigger, the
   test ids and `onOpen` are unchanged.
+- **Without the placeholder, an opened menu focuses its first item**, on a mouse open too, so that item shows its
+  hover shade. That is the WAI-ARIA menu pattern, and arrow keys still move between items. Kept. The Opus review noted
+  that a held Enter on the trigger can repeat into that item, Sign out when an app offers no Profile or Security.
+  The showcase's e2e axe scan of the open popovers (`apps/showcase/tests/e2e/a11y.spec.ts`) now runs every rule but
+  `region`, the bell included; the seed gives that person no notices, so it scans the empty bell, and the component
+  test scans one with rows.
+- **The bell's feed scrolls from the keyboard.** Its scroll viewport is focusable and named by the title. Most notices
+  render no link, so before this a long feed could not be scrolled without a pointer (an existing gap the review found).
 - **Pinned by `packages/kit/src/components/menus-a11y.test.tsx`**, which opens each of the three, runs axe on the page,
   and checks that axe evaluated the rule (`aria-required-children` for a menu, `aria-dialog-name` for the dialog). It
   uses `MantineProvider env="test"`, since under jsdom a transition leaves the dropdown `display: none`, which axe skips
