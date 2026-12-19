@@ -25,6 +25,14 @@ const state = vi.hoisted(() => ({
     /** The database the tick is handed, when a test wants another than the fake one. */
     db: undefined as unknown,
 }))
+/** What the app's server-only seam (`src/app-config/server.ts`) declares as `auditRetentionDays`, for a case to set. */
+const seam = vi.hoisted(() => ({ days: undefined as unknown }))
+vi.mock('@sssb/app-config/server', async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    get auditRetentionDays() {
+        return seam.days
+    },
+}))
 vi.mock('../adapters/index', async () => {
     const { fakeDb } = await import('../adapters/fake/db')
     const jobs: JobsPort = {
@@ -1071,6 +1079,58 @@ describe("the scheduled tick's audit purge", () => {
         expect(result.auditRetention?.deleted).toBeGreaterThanOrEqual(1)
         expect(await stillThere(old)).toBe(false)
         expect(await stillThere(recent)).toBe(true)
+    })
+
+    test('in a simulated world, ages rows out by the period the server-only seam declares as the world clock advances; with none declared, purges nothing', async () => {
+        const { advanceClockMs, resetClock } = await import('../adapters/fake/clock')
+        const { runScheduledTick } = await import('./scheduled-tick')
+        vi.spyOn(console, 'info').mockImplementation(() => {})
+        resetClock()
+        try {
+            const id = await oldRow(10)
+            // No period declared: nothing ages out, whatever the clock says.
+            seam.days = undefined
+            advanceClockMs(60 * DAY_MS)
+            expect(await runScheduledTick()).not.toHaveProperty('auditRetention')
+            expect(await stillThere(id)).toBe(true)
+            // A period declared: the row, now 70 days old on the world clock, is past 30 days and goes; one made after is kept.
+            seam.days = 30
+            const recent = await oldRow(1)
+            const result = await runScheduledTick()
+            expect(result.auditRetention).toMatchObject({ retentionDays: 30, tenantsFailed: 0 })
+            expect(await stillThere(id)).toBe(false)
+            expect(await stillThere(recent)).toBe(true)
+        } finally {
+            seam.days = undefined
+            resetClock()
+        }
+    })
+
+    test('a seam period that is not a whole number of days from 30 to 36500 purges nothing, and says so as an error', async () => {
+        seam.days = 7
+        const id = await oldRow(400)
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+        const { runScheduledTick } = await import('./scheduled-tick')
+        expect(await runScheduledTick()).not.toHaveProperty('auditRetention')
+        expect(error.mock.calls.flat().join('\n')).toContain(
+            "no audit purge: the server-only seam's auditRetentionDays must be",
+        )
+        expect(await stillThere(id)).toBe(true)
+        seam.days = undefined
+    })
+
+    test('in real mode the seam is never read: only AUDIT_RETENTION_DAYS decides', async () => {
+        state.simulated = false
+        seam.days = 30
+        try {
+            const id = await oldRow(400)
+            const { runScheduledTick } = await import('./scheduled-tick')
+            expect(await runScheduledTick()).not.toHaveProperty('auditRetention')
+            expect(await stillThere(id)).toBe(true)
+        } finally {
+            state.simulated = true
+            seam.days = undefined
+        }
     })
 
     test('a period that does not parse purges nothing, says so as an error, and the tick answers as it would have', async () => {
