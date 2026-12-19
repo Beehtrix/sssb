@@ -386,7 +386,7 @@ export interface KitCallee {
 }
 
 /** The key a pinned callee is recorded under in `HandlerFacts.kitCalls`: `src/adapters/index.ts#auth.updateProfile`. */
-export function kitCalleeKey(callee: KitCallee): string {
+function kitCalleeKey(callee: KitCallee): string {
     return `${callee.kitFile}#${callee.member === undefined ? callee.name : `${callee.name}.${callee.member}`}`
 }
 

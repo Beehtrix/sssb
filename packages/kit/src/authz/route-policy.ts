@@ -271,7 +271,7 @@ const IDENTIFIER = /^[A-Za-z_$][\w$]*$/
  * A `calls` gate's pinned callee (./route-scan.ts `KitCallee`): `kitFile` a path in the kit's package directory as
  * `isPin` allows one (`src/adapters/index.ts`), `name` an identifier, and `member`, when present, one too.
  */
-export function isKitCallee(callee: unknown): callee is KitCallee {
+function isKitCallee(callee: unknown): callee is KitCallee {
     if (typeof callee !== 'object' || callee === null) return false
     const { kitFile, name, member } = callee as Record<string, unknown>
     return (
