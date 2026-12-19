@@ -255,7 +255,10 @@ const directMkdtemp = {
 // (`!canReadAuditList(user)`, `!ok`) or as a stored value's ternary, and a promise is always truthy, so a page
 // written `if (!canReadAuditList(user)) redirect(…)` never redirects and shows a screen that then fails. The type
 // cannot be made to refuse `!`, and the preset has no type-aware linting, so this rule reads the call: it must be
-// awaited or returned, directly or through a `then`/`catch`/`finally` chain or a Promise.all/allSettled/race/any of it.
+// awaited or returned, directly or through a `then`/`catch`/`finally` chain or a Promise.all/allSettled/race/any of it,
+// or read with React's `use` (imported from `react`). Started early in a `const`, it passes when every read of the
+// `const` is consumed so (`const p = canReadAuditList(u); …; return (await p) && other`), and fails when any read
+// tests it as a value or none reads it.
 //
 // The callee is followed to its import (a scope lookup, so a local of the same name is no finding): the named import
 // under any local name, or the member of a namespace import. Deliberately narrow, like sssb/no-direct-mkdtemp: a call
@@ -279,13 +282,32 @@ function importBindingOf(sourceCode, node, name) {
     return null
 }
 
+/** Whether `callee` is React's `use`: the named import from `react`, or `use` on its namespace or default import. */
+function isReactUse(sourceCode, callee, call) {
+    if (callee.type === 'Identifier') {
+        const binding = importBindingOf(sourceCode, call, callee.name)
+        if (binding?.type !== 'ImportSpecifier' || binding.parent.source.value !== 'react') return false
+        return (binding.imported.name ?? binding.imported.value) === 'use'
+    }
+    if (callee.type === 'MemberExpression' && !callee.computed && callee.object.type === 'Identifier') {
+        if (callee.property.name !== 'use') return false
+        const binding = importBindingOf(sourceCode, call, callee.object.name)
+        return (
+            (binding?.type === 'ImportNamespaceSpecifier' || binding?.type === 'ImportDefaultSpecifier') &&
+            binding.parent.source.value === 'react'
+        )
+    }
+    return false
+}
+
 /**
- * Whether a promise-returning expression at `node` is consumed as one: awaited, returned, or an arrow's body. A
- * `then`/`catch`/`finally` call, and a `Promise.all/allSettled/race/any` of it, make another promise, so that one is
- * judged in its turn (`!check(u).catch(f)` is as truthy as `!check(u)`). A value passed through a conditional, a
- * logical operator's right side or a sequence's last expression, or an optional call, is judged where it ends up.
+ * Whether a promise-returning expression at `node` is consumed as one: awaited, returned, an arrow's body, or React's
+ * `use`'s argument. A `then`/`catch`/`finally` call, and a `Promise.all/allSettled/race/any` of it, make another
+ * promise, so that one is judged in its turn (`!check(u).catch(f)` is as truthy as `!check(u)`). A value passed through
+ * a conditional, a logical operator's right side or a sequence's last expression, or an optional call, is judged where
+ * it ends up; one stored in a `const`, at each read of the `const` (every one consumed, and at least one).
  */
-function isConsumedAsPromise(node) {
+function isConsumedAsPromise(node, sourceCode) {
     let child = node
     for (;;) {
         const parent = child.parent
@@ -306,6 +328,17 @@ function isConsumedAsPromise(node) {
             return true
         case 'ArrowFunctionExpression':
             return parent.body === child
+        case 'CallExpression':
+            return parent.arguments[0] === child && isReactUse(sourceCode, parent.callee, parent)
+        case 'VariableDeclarator': {
+            if (parent.init !== child || parent.id.type !== 'Identifier' || parent.parent?.kind !== 'const')
+                return false
+            const reads = sourceCode
+                .getDeclaredVariables(parent)
+                .flatMap((variable) => variable.references)
+                .filter((reference) => reference.isRead())
+            return reads.length > 0 && reads.every((reference) => isConsumedAsPromise(reference.identifier, sourceCode))
+        }
         case 'MemberExpression':
             return (
                 parent.object === child &&
@@ -313,7 +346,7 @@ function isConsumedAsPromise(node) {
                 PROMISE_CHAIN.has(parent.property.name) &&
                 parent.parent?.type === 'CallExpression' &&
                 parent.parent.callee === parent &&
-                isConsumedAsPromise(parent.parent)
+                isConsumedAsPromise(parent.parent, sourceCode)
             )
         case 'ArrayExpression': {
             const call = parent.parent
@@ -325,7 +358,7 @@ function isConsumedAsPromise(node) {
                 call.callee.object.type === 'Identifier' &&
                 call.callee.object.name === 'Promise' &&
                 PROMISE_COMBINATORS.has(call.callee.property.name) &&
-                isConsumedAsPromise(call)
+                isConsumedAsPromise(call, sourceCode)
             )
         }
         default:
@@ -366,7 +399,7 @@ const awaitAuditListCheck = {
         return {
             CallExpression(node) {
                 const name = checkOf(node.callee, node)
-                if (name !== null && !isConsumedAsPromise(node))
+                if (name !== null && !isConsumedAsPromise(node, sourceCode))
                     context.report({ node, messageId: 'unawaited', data: { name } })
             },
         }

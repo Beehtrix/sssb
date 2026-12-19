@@ -44,6 +44,23 @@ ruleTester.run('sssb/await-audit-list-check', rule, {
         { code: `${IMPORT}async function f(u) { return !(await canReadAuditList?.(u)) }` },
         { code: `${IMPORT}async function f(u) { return (await Promise.all([canReadAuditList(u), 1]))[0] }` },
         { code: `${IMPORT}async function f(u) { return await canReadAuditList(u).catch(() => false) }` },
+        // started early in a const, and every read of it consumed as a promise later (safeinsights/sssb#1038's review)
+        {
+            code: `${IMPORT}async function f(u) { const p = canReadAuditList(u); const o = await g(); return (await p) && o }`,
+        },
+        { code: `${IMPORT}async function f(u) { const p = canReadAuditList(u); await Promise.all([p, g()]) }` },
+        { code: `${IMPORT}async function f(u) { const p = canReadAuditList(u); const q = p; return await q }` },
+        { code: `${IMPORT}async function f(u) { const p = canReadAuditList(u); return p.then((ok) => ok) }` },
+        // React's `use`, which a sync server component reads a promise with
+        {
+            code: `import { use } from 'react'\n${IMPORT}export function Page({ u }) { return use(canReadAuditList(u)) ? 1 : 2 }`,
+        },
+        {
+            code: `import * as React from 'react'\n${IMPORT}export function Page({ u }) { return React.use(canReadAuditList(u)) }`,
+        },
+        {
+            code: `import React from 'react'\n${IMPORT}export function Page({ u }) { const ok = React.use(canReadAuditList(u)); return ok }`,
+        },
         // under another local name, and through a namespace
         {
             code: "import { canReadAuditList as can } from '@sssb/kit/server-lib/audit-list'\nasync function f(u) { return await can(u) }",
@@ -80,6 +97,22 @@ ruleTester.run('sssb/await-audit-list-check', rule, {
         { code: `${IMPORT}export const g = (user) => redirectIf(canReadAuditList(user))`, errors: unawaited() },
         { code: `${IMPORT}export function f(user) { canReadAuditList(user) }`, errors: unawaited() },
         { code: `${IMPORT}export const g = (user) => \`\${canReadAuditList(user)}\``, errors: unawaited() },
+        // a const read once as a promise and once as a value, or never read; a `let`, which can be changed
+        {
+            code: `${IMPORT}async function f(u) { const p = canReadAuditList(u); await p; return p ? 1 : 2 }`,
+            errors: unawaited(),
+        },
+        { code: `${IMPORT}async function f(u) { const p = canReadAuditList(u) }`, errors: unawaited() },
+        { code: `${IMPORT}async function f(u) { let p = canReadAuditList(u); return await p }`, errors: unawaited() },
+        // a `use` that is not React's
+        {
+            code: `${IMPORT}const use = (x) => x\nexport const g = (u) => !use(canReadAuditList(u))`,
+            errors: unawaited(),
+        },
+        {
+            code: `import { use } from './mine'\n${IMPORT}export const g = (u) => use(canReadAuditList(u))`,
+            errors: unawaited(),
+        },
         // an array that is not a Promise combinator's argument
         { code: `${IMPORT}export const g = (user) => [canReadAuditList(user)].every(Boolean)`, errors: unawaited() },
         { code: `${IMPORT}export const g = (user) => other.all([canReadAuditList(user)])`, errors: unawaited() },
