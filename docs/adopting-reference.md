@@ -1771,7 +1771,7 @@ its own link back to the app (`homeHref`), for a session pending a second factor
 
 - **Simulated mode** needs nothing: the page runs the screen (`@sssb/kit/components/auth/security-screen`) over the Simulator's routes under `pnpm dev`. The static demo does not use the page or the routes: its shell renders the same screen over the world's in-memory client (`DemoShell`'s `security` route). A person who sets one up is then asked for a code when
   they sign in through the picker, and the Simulator's People tab shows the code their app would give. Each code field
-  also carries the demo fill, a button that types it (`@sssb/kit/components/demo-fill`).
+  also carries the demo fill, a stand-in for their authenticator app that fills it (`@sssb/kit/components/demo-fill`).
 - **Real mode** loads `RealPendingSecurityScreen` (`@sssb/kit/adapters/real/pending-security-screen`, which wraps
   `RealSecurityScreen`) with `import()`, under `RealAuthProviders`, and needs the Clerk instance's authenticator-app and backup-code multi-factor strategies turned
   on. It has run only with Clerk faked; cutover row `auth-dev` lists the live walk and what to note.

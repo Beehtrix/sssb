@@ -388,8 +388,10 @@ Three boundary rules keep Simulator honest. **Feedback stays inside Simulator** 
 render as a notice overlay anchored to the panel's bottom edge (absolute, so a notice never shifts the
 panel's own scroll), with a pulsing pill badge when collapsed, never as app-level toasts, and product copy
 never references the panel (it ships in real mode, where Simulator doesn't exist). One narrow exception speaks in the
-product's pane: the demo fill, a button beside a secret field, labelled as the demo's and naming no panel, that types
-what the simulated person would type there (`@sssb/kit/components/demo-fill`; `docs/decisions/2026-12-19-demo-fill.md`). **Real builds ship zero
+product's pane: the demo fill, beside a secret field, a stand-in for the product the person would keep the secret in
+(their authenticator app, their password manager) that says it is the demo's, outside the app, and names no panel
+(`@sssb/kit/components/demo-fill`; `docs/decisions/2026-12-19-demo-fill.md`,
+`docs/decisions/2026-12-19-demo-fill-app-secrets.md`). **Real builds ship zero
 Simulator client code** — the layout dynamic-imports the panel's host only in simulated mode (the
 `/api/simulator/*` handlers still compile into the server artifact; their first-line 404 gate is the
 containment there). **The components stay router-agnostic and vendor-free** — which is exactly what made the
