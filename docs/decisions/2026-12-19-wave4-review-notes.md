@@ -11,8 +11,9 @@ its feature still ships. None of the changesets had been released, so they were 
   for the browser), SSSB's template on a throw or a blank answer, and `actionUrl` absolute `http:` or `https:` without
   credentials. The bullet went in a rewrite of the SMS bullet that replaced it whole; no decision removed it. Every
   clause was checked against `core/notifications.ts`, `server-lib/notify.ts` and the static demo's twins at the branch
-  head. It sits in the topic, so the core's budget is untouched, and `docs/adopting-reference.md` now points at the topic
-  instead of a "UI" section the guide no longer has.
+  head. It sits in the topic, so the core's budget is untouched, and `docs/adopting-reference.md` now points at the topic.
+  Its old pointer, the guide's "UI" section, missed: the core still has that section, but the rule lives in the
+  `notifications` topic, which the core's topic table names for notification emails.
 - **Action required, and a minor, where doing nothing breaks.** `pglite-int8-as-pg` (a count read as a number now fails
   in dev and in unit tests; To adopt says `Number(...)` and the string type), `simulated-reverification` (a spec that
   sets up an authenticator more than 10 minutes after its sign-in fails; the step is Fill AND `confirm-identity-submit`,
@@ -27,12 +28,14 @@ its feature still ships. None of the changesets had been released, so they were 
   since the generated app has no glue and a server layout cannot pass functions) and puts the required check in its
   title. `handler-cannot-invite` says that `sendOrgInvite`, or the imported `auth` port, from a handler still works in
   dev under a multi tenancy and still fails deployed.
-- **Revoking a tenant claim** follows the code branch's mark: the auth port writes the claim and
-  `sssbTenantClaimedAt:<claim key>` in the account's private metadata in one call, and never claims a marked account
-  from an invitation again. So a claim it wrote is revoked by writing `''`, deleting the key (Clerk's merge deletes a key
-  set `null`), or removing the membership, and only removing the mark too lets an invitation claim again. A claim
-  without the mark (one written by hand, the only kind before this release) is revoked by `''` or by removing the
-  membership: with neither key nor mark, an invitation that carried a tenant to the membership claims the account. The
+- **Revoking a tenant claim** follows the code branch's mark, `sssbTenantClaimedAt:<claim key>` in the account's
+  private metadata: written with any claim the auth port writes, and backfilled when the person is next signed in for
+  a claim the account holds (any value, `''` included) beside a membership an invitation made. A marked account is
+  never claimed from an invitation again, so its claim is revoked by writing `''`, deleting the key (Clerk's merge
+  deletes a key set `null`) or removing the membership. An account not signed in since it accepted has no mark yet:
+  only `''` or removing the membership holds, and a deleted key is written back once, then marked. Only removing the
+  mark lets an invitation claim again. No account from before this release is affected, since no released version
+  wrote `invitedTenantSlug`. A marked account invited again lands in no team, with one warning per process. The
   changeset and the `auth-tenancy` row say so, and the changeset says the step lives in SSSB's checklist (a generated
   workspace's names rows only).
 - **The clock.** The guide's clock bullet and the "where simulated mode differs" table now list what stays on real
