@@ -128,14 +128,15 @@ async function fileUnclaimed(tenantId: string, to: string, id: string): Promise<
     return filed.id
 }
 
-/** Moves a row's claim well past `INBOUND_RUN_IN_FLIGHT_MS`, as a provider's later retry finds it. */
-async function ageClaim(tenantId: string, id: string): Promise<void> {
+/** Moves a row's claim well past `INBOUND_RUN_IN_FLIGHT_MS` (or `ageMs` back), as a provider's later retry finds it. */
+async function ageClaim(tenantId: string, id: string, ageMs?: number): Promise<void> {
     const { fakeDb } = await import('../adapters/fake/db')
     const { INBOUND_RUN_IN_FLIGHT_MS } = await import('./intake')
+    const age = ageMs ?? 5 * INBOUND_RUN_IN_FLIGHT_MS
     await fakeDb.withTenant(tenantId, (trx) =>
         trx
             .updateTable('inbound_emails')
-            .set({ handler_started_at: new Date(Date.now() - 5 * INBOUND_RUN_IN_FLIGHT_MS).toISOString() })
+            .set({ handler_started_at: new Date(Date.now() - age).toISOString() })
             .where('id', '=', id)
             .execute(),
     )
@@ -415,6 +416,43 @@ describe('intakeInboundEmail: a redelivered message', () => {
         const [row] = await rowsFor(tenantId, [done.id!])
         expect(row).toMatchObject({ status: 'handled', error: null })
         expect((await trailFor(tenantId, done.id!)).map((event) => event.detail)).toEqual([{ outcome: 'handled' }])
+    })
+
+    test("under a longer server limit, a claim is in flight for that limit plus the clocks' room (#951)", async () => {
+        const { inboundRunInFlightMs, INBOUND_RUN_IN_FLIGHT_MS } = await import('./intake')
+        expect(inboundRunInFlightMs(30_000)).toBe(INBOUND_RUN_IN_FLIGHT_MS)
+        expect(inboundRunInFlightMs(120_000)).toBe(210_000)
+        expect(inboundRunInFlightMs(180_000)).toBe(270_000)
+
+        const { fakeDb } = await import('../adapters/fake/db')
+        const { fakeAuth } = await import('../adapters/fake/auth')
+        const { intakeInboundEmail, InboundRunInFlightError } = await import('./intake')
+        const tenantId = await harbor()
+        const db = flakyDb(fakeDb)
+        let runs = 0
+        await register(SLUG, async () => {
+            runs += 1
+            db.down = true
+            return { status: 'handled', actorUserId: 'fixture-lead' }
+        })
+        const input = { to: TO, from: ADA, senderVerdict: SIGNED, subject: 's', bodyText: 'b', messageId: messageId() }
+        const first = await intakeInboundEmail(db, fakeAuth, input)
+        db.down = false
+        // Claimed 150 seconds ago: lost under a 30-second server, still possibly running under a 180-second one.
+        await ageClaim(tenantId, first.id!, 150_000)
+        process.env['SERVER_TIMEOUT_SECONDS'] = '180'
+        try {
+            await expect(intakeInboundEmail(db, fakeAuth, input)).rejects.toBeInstanceOf(InboundRunInFlightError)
+        } finally {
+            delete process.env['SERVER_TIMEOUT_SECONDS']
+        }
+        const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+        try {
+            expect(await intakeInboundEmail(db, fakeAuth, input)).toMatchObject({ status: 'failed', duplicate: true })
+        } finally {
+            logged.mockRestore()
+        }
+        expect(runs).toBe(1)
     })
 
     test('a first delivery that filed the message and never called its handler: the redelivery runs it, once', async () => {

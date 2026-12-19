@@ -159,6 +159,40 @@ describe('webhook emission + drain', () => {
         ])
     })
 
+    test('a delivery claimed in a longer tick is next due later by as much, so an overlapping tick does not send it again (#951)', async () => {
+        const { fakeDb } = await import('../adapters/fake/db')
+        const { createEndpoint, enqueueWebhookEvent, runDueDeliveries, listDeliveriesForWorld } =
+            await import('./webhooks')
+        const { setEndpointFailing, fakeDispatchWebhook } = await import('../adapters/fake/webhooks')
+        const { tenantId, orgId } = await ids('harbor', 'depot')
+        const { id: endpointId } = await createEndpoint(fakeDb, {
+            tenantId,
+            orgId,
+            url: 'https://slow-tick.example.test/hook',
+            eventKinds: ['docket.filed'],
+            secret: 'whsec_slow_tick',
+            createdBy: 'test',
+        })
+        setEndpointFailing(endpointId, true)
+        await enqueueWebhookEvent(
+            fakeDb,
+            { tenantId, orgId, kind: 'docket.filed', payload: { docketId: 'd2', label: 'l', orgId } },
+            T0,
+        )
+        const only = async () => (await listDeliveriesForWorld(fakeDb)).filter((d) => d.endpointId === endpointId)[0]!
+        expect(
+            (await runDueDeliveries(fakeDb, T0, fakeDispatchWebhook, undefined, { leaseExtraMs: 90_000 })).failed,
+        ).toBe(1)
+        expect(new Date((await only()).nextAttemptAt).getTime()).toBe(T0.getTime() + backoffDelayMs(1) + 90_000)
+        // Past the backoff alone, not yet due.
+        const early = await runDueDeliveries(
+            fakeDb,
+            new Date(T0.getTime() + backoffDelayMs(1) + 1_000),
+            fakeDispatchWebhook,
+        )
+        expect(early.delivered + early.failed + early.dead).toBe(0)
+    })
+
     test('a delivery that runs out of attempts is recorded dead, with its event, endpoint and attempts', async () => {
         const { fakeDb } = await import('../adapters/fake/db')
         const { createEndpoint, enqueueWebhookEvent, runDueDeliveries, listDeliveriesForWorld } =

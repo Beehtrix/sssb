@@ -501,6 +501,8 @@ jobs:
     # What SSSB's workflow does not run: dead code (knip) and duplication (jscpd).
     workspace-checks:
         runs-on: ubuntu-latest
+        # A hung step (a cache restore, an install) fails here instead of riding GitHub's six-hour default.
+        timeout-minutes: 20
         permissions:
             contents: read
         steps:
