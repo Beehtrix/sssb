@@ -95,7 +95,7 @@ export interface DeliveryDrainOptions {
      * How much later than its backoff a claimed delivery is next due (safeinsights/sssb#951): the scheduled tick passes
      * its server's limit less 30 seconds, since `now` is read once at the tick's start and a delivery claimed late in a
      * longer tick would otherwise be due again, to a tick that overlaps it, while its POST is still under way. Absent,
-     * none.
+     * none: the Simulator's controls, its other caller, run under no server limit.
      */
     leaseExtraMs?: number
 }

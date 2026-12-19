@@ -3,6 +3,8 @@ import type { Transaction } from 'kysely'
 import { staffOrgSlug } from '@sssb/app-config/abilities'
 import { personalData } from '@sssb/app-config/personal-data'
 import { appContext, warnSeamFailed } from '../adapters/server-seam'
+import { deploymentServerTimeoutMs } from '../adapters/server-timeout'
+import { SERVER_TIMEOUT_DEFAULT_MS } from '../core/server-timeout'
 import type { AppContext } from '../core/app-context'
 import type { Credential } from '../core/abilities'
 import { DEFAULT_LOCALE, isLocale, type Locale } from '../core/locale'
@@ -318,8 +320,21 @@ export const ERASURE_STUCK_AFTER_MS = 24 * 60 * 60_000
  */
 const STUCK_REPORT_MIN_MS = 1_000
 
-/** Whether `since` (epoch milliseconds) is no more than `PERSONAL_DATA_ANNOUNCE_GRACE_MS` before `now`. */
-const inGrace = (since: number, now: Date): boolean => since >= now.getTime() - PERSONAL_DATA_ANNOUNCE_GRACE_MS
+/**
+ * The announce grace under a server whose limit is `serverTimeoutMs`: `PERSONAL_DATA_ANNOUNCE_GRACE_MS`, or the limit
+ * plus 30 seconds when that is longer (safeinsights/sssb#951), so a call a longer limit lets go on announcing is still
+ * taken for the one announcing it.
+ */
+export function announceGraceMs(serverTimeoutMs: number): number {
+    return Math.max(PERSONAL_DATA_ANNOUNCE_GRACE_MS, serverTimeoutMs + ANNOUNCE_ROOM_MS)
+}
+
+/** The room the grace leaves past the server's limit: what a minute leaves past 30 seconds. */
+const ANNOUNCE_ROOM_MS = PERSONAL_DATA_ANNOUNCE_GRACE_MS - SERVER_TIMEOUT_DEFAULT_MS
+
+/** Whether `since` (epoch milliseconds) is within the announce grace (`announceGraceMs`) before `now`. */
+const inGrace = (since: number, now: Date): boolean =>
+    since >= now.getTime() - announceGraceMs(deploymentServerTimeoutMs())
 
 /** At most this many member lists are asked of the provider at once, however many teams the tenant has. */
 const MEMBER_LISTS_AT_ONCE = 4
@@ -1282,11 +1297,19 @@ function isDue(request: PersonalDataRequest, now: Date): boolean {
 const backoff = (now: Date, attempts: number): Date => new Date(now.getTime() + backoffDelayMs(attempts))
 
 /**
+ * How much longer than its backoff a run's claim (and an ended export's cleanup run) is put off: `deps.leaseExtraMs`,
+ * else the deployment's server limit less 30 seconds (`SERVER_TIMEOUT_SECONDS`, safeinsights/sssb#951), so a run a route
+ * starts after its response is held as long as the tick's are; none under a 30-second server.
+ */
+const leaseExtraMs = (deps: Pick<PersonalDataRunDeps, 'leaseExtraMs'>): number =>
+    Math.max(0, deps.leaseExtraMs ?? deploymentServerTimeoutMs() - SERVER_TIMEOUT_DEFAULT_MS)
+
+/**
  * Until when a run claims a request: the backoff of one more failure (a run cut off by the server's limit runs again
- * then), later by `deps.leaseExtraMs` under a server whose limit is longer than 30 seconds (safeinsights/sssb#951).
+ * then), later by `leaseExtraMs` under a server whose limit is longer than 30 seconds (safeinsights/sssb#951).
  */
 const claimLease = (now: Date, attempts: number, deps: Pick<PersonalDataRunDeps, 'leaseExtraMs'>): Date =>
-    new Date(backoff(now, attempts).getTime() + Math.max(0, deps.leaseExtraMs ?? 0))
+    new Date(backoff(now, attempts).getTime() + leaseExtraMs(deps))
 
 /**
  * Removes a finished export's copy from storage. Nothing to do when the deployment has no storage: it holds no copy.
@@ -1307,7 +1330,8 @@ async function deleteCopy(storage: StoragePort | null | undefined, key: string):
 export { PERSONAL_DATA_EXPORT_SETTLE_MS, PERSONAL_DATA_EXPORT_TTL_MS }
 
 /** When an export moved to an end (`cancelled`, `expired`) first runs its cleanup: the first backoff, 1 minute. */
-const cleanupAt = (now: Date): Date => backoff(now, 1)
+const cleanupAt = (now: Date, deps: Pick<PersonalDataRunDeps, 'leaseExtraMs'>): Date =>
+    new Date(backoff(now, 1).getTime() + leaseExtraMs(deps))
 
 /** Every object under an export's prefix. None when the deployment has no storage: it holds no copy. */
 async function listCopies(
@@ -1397,7 +1421,7 @@ async function dropExports(
                         {
                             from: each.state,
                             to,
-                            fields: { nextRunAt: cleanupAt(now), lastError: null },
+                            fields: { nextRunAt: cleanupAt(now, deps), lastError: null },
                             completedAt: now,
                         },
                         (trx, ended) =>
@@ -2626,7 +2650,7 @@ async function runExportRequest(
     ): Promise<PersonalDataRequest | null> => {
         const moved = await update(
             to,
-            { nextRunAt: to === 'blocked' ? retry : cleanupAt(now), ...fields },
+            { nextRunAt: to === 'blocked' ? retry : cleanupAt(now, deps), ...fields },
             false,
             alongside,
         )

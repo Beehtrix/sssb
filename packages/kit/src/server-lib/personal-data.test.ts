@@ -1281,6 +1281,13 @@ describe('runPersonalDataRequest', () => {
         expect(await reread(request.id)).toMatchObject({ state: 'settling', attempts: 0 })
     })
 
+    it('takes the announce grace past a longer server limit, a minute at 30 seconds (#951)', async () => {
+        const { announceGraceMs } = await import('./personal-data')
+        expect(announceGraceMs(30_000)).toBe(PERSONAL_DATA_ANNOUNCE_GRACE_MS)
+        expect(announceGraceMs(120_000)).toBe(150_000)
+        expect(announceGraceMs(180_000)).toBe(210_000)
+    })
+
     it('releases a run past its deadline before it reads the person, spending no attempt, and the next run finishes it', async () => {
         const { request } = await operatorRequest(person, zero)
         auth.calls.length = 0
