@@ -11,7 +11,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
  * only to capture what each init passes it; `@sentry/core` is the real one `@sentry/nextjs` installs.
  */
 const init = vi.fn()
-vi.mock('@sentry/nextjs', () => ({ init, captureRouterTransitionStart: vi.fn() }))
+vi.mock('@sentry/nextjs', () => ({ init, getClient: () => undefined, captureRouterTransitionStart: vi.fn() }))
 
 const { initServerSentry } = await import('./init')
 const { initClientSentry } = await import('./client')

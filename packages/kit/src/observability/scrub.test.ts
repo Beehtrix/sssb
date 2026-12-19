@@ -1,5 +1,13 @@
 import { describe, expect, test } from 'vitest'
-import { COLLECTED_HEADERS, scrubEvent, scrubSpan } from './scrub'
+import {
+    COLLECTED_HEADERS,
+    scrubDsc,
+    scrubEvent,
+    scrubSession,
+    scrubSpan,
+    scrubTelemetry,
+    withoutQueries,
+} from './scrub'
 
 // Every credential header an app's request can carry: SSSB's own, an app verifier's (`x-fixture-credential`), and a
 // provider's webhook signature (`x-fixture-signature`).
@@ -22,7 +30,7 @@ describe('scrubEvent', () => {
                 query_string: 'returnTo=/x',
                 headers: { ...CREDENTIAL_HEADERS, accept: 'text/html', 'User-Agent': 'fixture-agent/1' },
             },
-            user: { id: 'fixture-lead', email: 'ada@example.test', ip_address: '10.0.0.1' },
+            user: { id: 'fixture-lead', email: 'ada@example.test', ip_address: '10.0.0.1', username: 'ada' },
         })
         expect(event.request?.cookies).toBeUndefined()
         expect(event.request?.query_string).toBeUndefined()
@@ -36,6 +44,119 @@ describe('scrubEvent', () => {
         expect(scrubEvent({ request: { url: 'https://app.test/api/dockets' } }).request?.url).toBe(
             'https://app.test/api/dockets',
         )
+    })
+
+    // Shapes as Sentry 11's browser and Node SDKs write them (seen on the wire, 2026-12-19): fetch and XHR breadcrumbs
+    // carry `url`, navigation ones `from` and `to`, Node's HTTP ones `url` beside `url.query` and `url.fragment`.
+    test("cuts every query and fragment off the breadcrumbs' URLs, and drops their query keys", () => {
+        const event = scrubEvent({
+            transaction: 'GET /en/accept-invite?__clerk_ticket=t',
+            breadcrumbs: [
+                { category: 'fetch', data: { method: 'GET', url: '/api/dockets?cursor=c&token=t', status_code: 200 } },
+                { category: 'xhr', data: { method: 'POST', url: 'api/dockets?code=c' } },
+                { category: 'navigation', data: { from: '/en/accept-invite?__clerk_ticket=t#f', to: '/en/x?state=s' } },
+                {
+                    category: 'http',
+                    data: { url: 'http://127.0.0.1/up', 'url.query': '?X-Amz-Signature=s', 'url.fragment': '#f' },
+                },
+                { category: 'app', message: 'kept as written', data: { note: 'a ? b', link: 'https://h.test/p?k=v' } },
+                {
+                    category: 'console',
+                    message: 'redirect /en/x?state=s',
+                    data: { arguments: ['redirect', '/en/x?state=s'] },
+                },
+                {
+                    category: 'console',
+                    message: 'upload failed [object Object]',
+                    data: {
+                        arguments: ['upload failed', { url: 'https://b.test/k?X-Amz-Signature=s', 'url.query': 'q' }],
+                    },
+                },
+            ],
+            contexts: { nextjs: { request_path: '/en/accept-invite?__clerk_ticket=t', router_kind: 'App Router' } },
+            sdkProcessingMetadata: { dynamicSamplingContext: { trace_id: 't1', transaction: 'GET /en/x?state=s' } },
+        })
+        expect(event.transaction).toBe('GET /en/accept-invite')
+        expect(event.breadcrumbs).toStrictEqual([
+            { category: 'fetch', data: { method: 'GET', url: '/api/dockets', status_code: 200 } },
+            { category: 'xhr', data: { method: 'POST', url: 'api/dockets' } },
+            { category: 'navigation', data: { from: '/en/accept-invite', to: '/en/x' } },
+            { category: 'http', data: { url: 'http://127.0.0.1/up' } },
+            { category: 'app', message: 'kept as written', data: { note: 'a ? b', link: 'https://h.test/p' } },
+            { category: 'console', message: 'redirect /en/x', data: { arguments: ['redirect', '/en/x'] } },
+            {
+                category: 'console',
+                message: 'upload failed [object Object]',
+                data: { arguments: ['upload failed', { url: 'https://b.test/k' }] },
+            },
+        ])
+        expect(event.contexts).toStrictEqual({
+            nextjs: { request_path: '/en/accept-invite', router_kind: 'App Router' },
+        })
+        expect(event.sdkProcessingMetadata).toStrictEqual({
+            dynamicSamplingContext: { trace_id: 't1', transaction: 'GET /en/x' },
+        })
+    })
+
+    test("cuts the query off any path in the error's own text", () => {
+        const event = scrubEvent({
+            message: 'fetch of /x?token=t failed',
+            logentry: { message: 'fetch of %s failed', formatted: 'fetch of /x?token=t failed' },
+            exception: { values: [{ type: 'TypeError', value: 'Failed to parse URL from /x?token=t' }] },
+        })
+        expect(event).toStrictEqual({
+            message: 'fetch of /x failed',
+            logentry: { message: 'fetch of %s failed', formatted: 'fetch of /x failed' },
+            exception: { values: [{ type: 'TypeError', value: 'Failed to parse URL from /x' }] },
+        })
+    })
+
+    // A browser names the page itself as the frame's file for an inline script, query and all.
+    test("cuts the query off every stack frame's file, and walks every other string in the event", () => {
+        const event = scrubEvent({
+            exception: {
+                values: [
+                    {
+                        type: 'Error',
+                        value: 'boom',
+                        stacktrace: {
+                            frames: [
+                                {
+                                    filename: 'app:///en/accept-invite?__clerk_ticket=t',
+                                    abs_path: 'https://app.test/en/accept-invite?__clerk_ticket=t#f',
+                                    function: 'onload',
+                                    lineno: 1,
+                                },
+                            ],
+                        },
+                    },
+                ],
+            },
+            tags: { page: '/en/accept-invite?__clerk_ticket=t' },
+            extra: { link: { href: '/en/x?state=s' } },
+        })
+        expect(event).toStrictEqual({
+            exception: {
+                values: [
+                    {
+                        type: 'Error',
+                        value: 'boom',
+                        stacktrace: {
+                            frames: [
+                                {
+                                    filename: 'app:///en/accept-invite',
+                                    abs_path: 'https://app.test/en/accept-invite',
+                                    function: 'onload',
+                                    lineno: 1,
+                                },
+                            ],
+                        },
+                    },
+                ],
+            },
+            tags: { page: '/en/accept-invite' },
+            extra: { link: { href: '/en/x' } },
+        })
     })
 
     test('passes through events without request/user', () => {
@@ -65,11 +186,70 @@ describe('scrubSpan', () => {
         })
     })
 
-    test("removes the user's email and IP, as scrubEvent does", () => {
+    test("removes the user's email, IP and name, as scrubEvent does", () => {
         const span = scrubSpan({
-            attributes: { 'user.id': 'fixture-lead', 'user.email': 'a@example.test', 'user.ip_address': '10.0.0.1' },
+            attributes: {
+                'user.id': 'fixture-lead',
+                'user.email': 'a@example.test',
+                'user.ip_address': '10.0.0.1',
+                'user.name': 'ada',
+            },
         })
         expect(span.attributes).toStrictEqual({ 'user.id': 'fixture-lead' })
+    })
+
+    // `url.full` and `url.query` from Sentry's HTTP spans and the browser's pageload ones, Next.js's raw `http.target`,
+    // and a URL under a key no list names (the browser's `lcp.url`).
+    test('cuts every query and fragment off its URLs and its name, and drops the query keys', () => {
+        const span = scrubSpan({
+            name: 'GET /en/accept-invite?__clerk_ticket=t',
+            attributes: {
+                'url.full': 'https://app.test/en/accept-invite?__clerk_ticket=t#f',
+                'url.query': '__clerk_ticket=t',
+                'url.fragment': 'f',
+                'http.query': '__clerk_ticket=t',
+                'http.fragment': 'f',
+                'query.__clerk_ticket': 't',
+                'http.target': '/en/accept-invite?__clerk_ticket=t',
+                'http.url': 'http://127.0.0.1/up?code=c',
+                'lcp.url': 'https://bucket.test/k.png?X-Amz-Signature=s',
+                'url.path': '/en/accept-invite',
+                'http.route': '/en/accept-invite',
+                'sentry.op': 'http.server',
+                'db.system': 'postgresql',
+                // Next.js names its fetch spans after the whole URL, and a segment's name lands on every span in it.
+                'next.span_name': 'fetch GET https://bucket.test/k.pdf?X-Amz-Signature=s',
+                'sentry.segment.name': 'fetch GET https://bucket.test/k.pdf?X-Amz-Signature=s',
+                // Text that holds no path keeps its `?` and `#`, a leading `/` or not.
+                'db.statement': "/* c */ SELECT * FROM t WHERE data ? 'k' -- #1",
+                // The cut runs to the next whitespace: a query can hold a raw `"` or backtick, so the rest of the word goes.
+                'app.payload': '{"url":"/p?token=t","n":1}',
+                'app.raw': 'GET /x?q=`a`&t=s next',
+            },
+        })
+        expect(span).toStrictEqual({
+            name: 'GET /en/accept-invite',
+            attributes: {
+                'url.full': 'https://app.test/en/accept-invite',
+                'http.target': '/en/accept-invite',
+                'http.url': 'http://127.0.0.1/up',
+                'lcp.url': 'https://bucket.test/k.png',
+                'url.path': '/en/accept-invite',
+                'http.route': '/en/accept-invite',
+                'sentry.op': 'http.server',
+                'db.system': 'postgresql',
+                'next.span_name': 'fetch GET https://bucket.test/k.pdf',
+                'sentry.segment.name': 'fetch GET https://bucket.test/k.pdf',
+                'db.statement': "/* c */ SELECT * FROM t WHERE data ? 'k' -- #1",
+                'app.payload': '{"url":"/p',
+                'app.raw': 'GET /x next',
+            },
+        })
+    })
+
+    test('cuts a query only off a path in a name, never other text with ? or #', () => {
+        expect(scrubSpan({ name: 'GET https://h.test/p?k=v' }).name).toBe('GET https://h.test/p')
+        expect(scrubSpan({ name: 'render C# sample?' }).name).toBe('render C# sample?')
     })
 
     test('scrubs a span whose attributes are frozen, without throwing', () => {
@@ -81,6 +261,78 @@ describe('scrubSpan', () => {
 
     test('passes through a span without attributes', () => {
         expect(scrubSpan({ name: 'plain' })).toEqual({ name: 'plain' })
+    })
+})
+
+test("scrubDsc cuts the query off the trace context's transaction, and leaves the rest", () => {
+    const dsc = { trace_id: 't1', sample_rate: '0.1', transaction: 'GET /en/accept-invite?__clerk_ticket=t' }
+    scrubDsc(dsc)
+    expect(dsc).toStrictEqual({ trace_id: 't1', sample_rate: '0.1', transaction: 'GET /en/accept-invite' })
+})
+
+describe('withoutQueries', () => {
+    test('cuts each word at its first ? or # after a /', () => {
+        expect(withoutQueries('GET /a?b=1#c then x?y and /p#h and a?b/c?d')).toBe('GET /a then x?y and /p and a?b/c')
+    })
+
+    test('cuts a query with no path before it, and leaves text that only holds a ? or #', () => {
+        expect(withoutQueries('?__clerk_ticket=t invite?state=s #access_token=t')).toBe(' invite ')
+        expect(withoutQueries('why? a ? b C# #1 x?y q=1')).toBe('why? a ? b C# #1 x?y q=1')
+    })
+
+    // It runs on every string Sentry is sent, so a long one must cost time in its length, never its square.
+    test('takes linear time on a long word of slashes with no query', () => {
+        const started = performance.now()
+        for (const hostile of ['/'.repeat(512 * 1024), `?${'a'.repeat(1024)}`.repeat(512)]) {
+            expect(withoutQueries(hostile)).toBe(hostile)
+        }
+        expect(performance.now() - started).toBeLessThan(1000)
+    })
+})
+
+test('scrubTelemetry walks a log or metric and drops the user, parameterized message included', () => {
+    const log = scrubTelemetry({
+        level: 'info',
+        message: Object.assign(new String('fetched /k?X-Amz-Signature=s'), {
+            __sentry_template_string__: 'fetched %s',
+        }),
+        attributes: {
+            'user.id': 'fixture-lead',
+            'user.email': 'a@example.test',
+            'user.name': 'ada',
+            'sentry.message.parameter.0': '/k?X-Amz-Signature=s',
+        },
+    })
+    expect(log).toStrictEqual({
+        level: 'info',
+        message: 'fetched /k',
+        attributes: { 'user.id': 'fixture-lead', 'sentry.message.parameter.0': '/k' },
+    })
+})
+
+test('the walk fails closed: what it cannot read is replaced, and a nested query_string dropped', () => {
+    let deep: Record<string, unknown> = { leaf: '/x?t=s' }
+    for (let i = 0; i < 14; i++) deep = { deep }
+    const event = scrubEvent({
+        extra: {
+            deep,
+            bare: Object.assign(Object.create(null), { link: '/x?t=s' }),
+            nested: { query_string: 't=s', kept: 1 },
+        },
+    }) as { extra: Record<string, unknown> }
+    expect(JSON.stringify(event)).not.toContain('t=s')
+    expect(event.extra['bare']).toBe('[Filtered]')
+    expect(event.extra['nested']).toStrictEqual({ kept: 1 })
+})
+
+describe('scrubSession', () => {
+    test("removes a session's distinct id and IP, and an aggregate's IP", () => {
+        const session = { sid: 's1', did: 'ada@example.test', ipAddress: '10.0.0.1', status: 'ok' }
+        scrubSession(session)
+        expect(session).toStrictEqual({ sid: 's1', status: 'ok' })
+        const aggregates = { attrs: { release: 'r1', ip_address: '{{auto}}' }, aggregates: [] }
+        scrubSession(aggregates)
+        expect(aggregates).toStrictEqual({ attrs: { release: 'r1' }, aggregates: [] })
     })
 })
 

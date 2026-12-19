@@ -263,6 +263,24 @@ vi.mock('@sssb/app-config/tours', () => ({
             ],
         },
         {
+            // #1004: a lit step whose script presses a link, and a Next whose advance takes its time.
+            id: 'linking-lit',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                {
+                    textKey: 'probe.one',
+                    spotlight: '[data-testid="app-go"]',
+                    script: [
+                        ['click', '[data-testid="app-link"]'],
+                        ['click', '[data-testid="app-check"]'],
+                    ],
+                    advance: [['expect', '[data-testid="app-never"]']],
+                },
+                { textKey: 'probe.two' },
+            ],
+        },
+        {
             // #723: Back replays a step whose script presses a link to another document, as the ticket tour's step 4 does on
             // a server host.
             id: 'replay-link',
@@ -437,6 +455,8 @@ const marker = () =>
         idx: number
         replay?: { to: number }
         ran?: { idx: number; done: number; pressed?: boolean; navigated?: boolean }
+        misses?: Array<{ step: number; action: string; target: string }>
+        place?: string
     } | null
 
 /** Wait for the world rather than for a clock: a loaded machine runs the driver's timers late. */
@@ -483,6 +503,8 @@ async function mount(
          * document: `beforeunload` is dispatched before the click returns.
          */
         linkUnloads?: boolean
+        /** Called inside a press on `app-link`, as the browser's `navigate` for its document fires then. */
+        onLink?: () => void
     } = {},
 ): Promise<Mounted> {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -553,6 +575,7 @@ async function mount(
                     href="https://elsewhere.example.test/"
                     onClick={() => {
                         counts.link += 1
+                        options.onLink?.()
                         if (options.linkUnloads) window.dispatchEvent(new Event('beforeunload'))
                     }}
                 >
@@ -1253,6 +1276,142 @@ describe('useTours, a press that reloads the page (safeinsights/sssb#567)', () =
         expect(marker()?.ran).toMatchObject({ idx: 0, done: 1, pressed: true, navigated: true })
         // The document is leaving: the bar still says the tour is driving, so nothing reads this page as at rest.
         expect(byTestId('tour-bar')?.getAttribute('data-driving')).toBe('true')
+    })
+
+    it.each([
+        ['a host whose world lives in the page', {}],
+        ["a server host, after the link's beforeunload", { worldSurvivesReload: true, linkUnloads: true }],
+    ])(
+        "names the press as the step's miss once its page stays, and settles the step, on %s (#1004)",
+        async (_host, options) => {
+            vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
+            cleanups.push(() => vi.useRealTimers())
+            const mounted = await mount(options)
+            await act(async () => {
+                mounted.handle.current.tab!.onStart('linking')
+            })
+            await until(() => marker()?.ran?.navigated === true)
+            await act(() => sleep(300))
+            // Still waiting for the link's document: neither settled nor a miss yet.
+            const settled = () => byTestId('tour-bar')?.getAttribute('data-step-settled') ?? null
+            expect(settled()).toBeNull()
+            expect(stepMisses()).toBe('0')
+            // The wait for an unload runs out with the page still here.
+            await act(async () => {
+                vi.advanceTimersByTime(16_000)
+            })
+            await until(() => settled() === '1')
+            expect(stepMisses()).toBe('1')
+            expect(byTestId('tour-bar')?.getAttribute('data-miss-list')).toBe(
+                'step 1: click [data-testid="app-link"] (its page never left; 1 later action(s) not run)',
+            )
+            // The actions after the press are reported, not run.
+            expect(mounted.counts.check).toBe(0)
+            expect(byTestId('tour-bar')?.getAttribute('data-driving') ?? null).toBeNull()
+        },
+    )
+
+    /** Start `tourId`, wait for its first step's press on the link, then let the wait for the link's document run out. */
+    async function stayAfterLink(tourId: string, options: Parameters<typeof mount>[0] = {}) {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
+        cleanups.push(() => vi.useRealTimers())
+        const mounted = await mount(options)
+        await act(async () => {
+            mounted.handle.current.tab!.onStart(tourId)
+        })
+        await until(() => marker()?.ran?.navigated === true)
+        await act(() => sleep(300))
+        return mounted
+    }
+    const settledOn = () => byTestId('tour-bar')?.getAttribute('data-step-settled') ?? null
+    const runOut = () =>
+        act(async () => {
+            vi.advanceTimersByTime(16_000)
+        })
+
+    it("asks for a lit step's light once its page stays, and settles the step on the light's verdict (#1004)", async () => {
+        const mounted = await stayAfterLink('linking-lit')
+        expect(byTestId('tour-spotlight')?.getAttribute('data-lit') ?? null).toBeNull()
+        await runOut()
+        await until(() => settledOn() === '1')
+        expect(byTestId('tour-spotlight')?.getAttribute('data-lit')).toBe('true')
+        expect(stepMisses()).toBe('1')
+        expect(mounted.counts.check).toBe(0)
+    })
+
+    it('records nothing for the press when Next was pressed during the wait (#1004)', async () => {
+        await stayAfterLink('linking-lit')
+        // The advance waits for a target that never comes: it is still running when the wait for the link runs out.
+        await press('tour-next')
+        await runOut()
+        await act(() => sleep(300))
+        expect(stepMisses()).toBe('0')
+        expect(byTestId('tour-bar')?.getAttribute('data-miss-list') ?? '').not.toContain('its page never left')
+        expect(byTestId('tour-spotlight')?.getAttribute('data-lit') ?? null).toBeNull()
+        // Exit ends the advance still waiting: the driver is the page's, and nothing of it may drive on into the next test.
+        await press('tour-exit')
+        await until(() => !driver.isDriving())
+        expect(driver.isDriving()).toBe(false)
+    })
+
+    /**
+     * A Navigation API whose `navigate` fires inside the link's press, as a browser's does for the link's document, and
+     * one more move the test makes itself (the viewer's reload).
+     */
+    function linkNavigation() {
+        const listeners = new Set<(event: unknown) => void>()
+        Object.defineProperty(window, 'navigation', {
+            value: {
+                addEventListener: (_type: string, listener: (event: unknown) => void) => void listeners.add(listener),
+                removeEventListener: (_type: string, listener: (event: unknown) => void) =>
+                    void listeners.delete(listener),
+            },
+            configurable: true,
+            writable: true,
+        })
+        cleanups.push(() => {
+            delete (window as { navigation?: unknown }).navigation
+        })
+        const fire = (navigationType: 'push' | 'reload', userInitiated: boolean) => {
+            for (const listener of listeners)
+                listener({
+                    navigationType,
+                    userInitiated,
+                    cancelable: false,
+                    destination: { url: 'https://elsewhere.example.test/', key: null },
+                    preventDefault: () => undefined,
+                })
+        }
+        return { onLink: () => fire('push', false), viewerReload: () => act(() => fire('reload', true)) }
+    }
+
+    it('takes the miss back, and carries on after the press, when the page goes after all (#1004)', async () => {
+        const { onLink } = linkNavigation()
+        await stayAfterLink('linking', { onLink })
+        await runOut()
+        await until(() => settledOn() === '1')
+        expect(marker()?.misses).toHaveLength(1)
+        expect(marker()?.place).toBeDefined()
+        // The press's document comes late: the page goes.
+        await act(async () => {
+            window.dispatchEvent(new Event('pagehide'))
+        })
+        expect(marker()?.misses).toEqual([])
+        expect(marker()?.place).toBeUndefined()
+        expect(marker()?.ran).toMatchObject({ idx: 0, done: 1, navigated: true })
+    })
+
+    it('keeps the miss and the place when the page goes by another move, the viewer’s reload (#1004)', async () => {
+        const { onLink, viewerReload } = linkNavigation()
+        await stayAfterLink('linking', { onLink })
+        await runOut()
+        await until(() => settledOn() === '1')
+        viewerReload()
+        await act(async () => {
+            window.dispatchEvent(new Event('pagehide'))
+        })
+        expect(marker()?.misses).toHaveLength(1)
+        expect(marker()?.place).toBeDefined()
     })
 
     it("lets the wait for the link's document go when the engine unmounts, so no state is set after it (#785)", async () => {
