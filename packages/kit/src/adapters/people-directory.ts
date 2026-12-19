@@ -411,7 +411,7 @@ export class RuleThrew extends Error {
 }
 
 /** Whether the database could not take the write at all (no answer in time, a connection or resource error). */
-export function unavailable(error: unknown): boolean {
+function unavailable(error: unknown): boolean {
     if (typeof error !== 'object' || error === null) return true
     const code = (error as { code?: unknown }).code
     return typeof code !== 'string' || !SQLSTATE.test(code) || UNAVAILABLE.test(code)
