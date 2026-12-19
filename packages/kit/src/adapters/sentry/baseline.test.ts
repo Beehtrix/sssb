@@ -71,7 +71,11 @@ describe.each([
     it("scrubs sessions and the trace context on the client's hooks, which neither callback reaches", () => {
         initSentry()
         const hooks = new Map(on.mock.calls as [string, (value: object) => void][])
-        expect([...hooks.keys()].sort()).toStrictEqual(['beforeSendSession', 'createDsc', 'spanEnd'])
+        expect([...hooks.keys()].sort()).toStrictEqual(['beforeSendEvent', 'beforeSendSession', 'createDsc', 'spanEnd'])
+        // An event of another type than an error (feedback) is scrubbed as `beforeSend` scrubs an error.
+        const feedback = { type: 'feedback', request: { url: '/en/x?state=s' }, user: { email: 'a@example.test' } }
+        hooks.get('beforeSendEvent')!(feedback)
+        expect(feedback).toStrictEqual({ type: 'feedback', request: { url: '/en/x' }, user: {} })
         const session = { sid: 's1', did: 'ada@example.test', ipAddress: '10.0.0.1', attrs: { release: 'r1' } }
         hooks.get('beforeSendSession')!(session)
         expect(session).toStrictEqual({ sid: 's1', attrs: { release: 'r1' } })
@@ -93,6 +97,15 @@ describe.each([
         hooks.get('spanEnd')!(root)
         expect(root.name).toBe('GET /en/accept-invite')
         expect(root.attributes).toStrictEqual({ 'sentry.segment.name.source': 'url' })
+    })
+
+    it('scrubs logs and metrics, which 11.x sends with no switch to turn them on', () => {
+        initSentry()
+        const options = init.mock.calls[0]![0]
+        for (const hook of ['beforeSendLog', 'beforeSendMetric']) {
+            const sent = options[hook]({ message: 'at /en/x?state=s', attributes: { 'user.email': 'a@example.test' } })
+            expect(sent).toStrictEqual({ message: 'at /en/x', attributes: {} })
+        }
     })
 
     it('passes init a filter that keeps v10 defaults and drops ones v11 added', () => {

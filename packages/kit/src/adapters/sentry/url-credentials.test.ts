@@ -13,14 +13,19 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
  * a trace of its own, a fetch span shaped as Next.js names one (`fetch GET <url>`, also in `next.span_name`) is the
  * segment, so its name is the trace context's `transaction`, in the span envelope's header and in the `baggage` the
  * fetch sends. Then a root is renamed to its raw target after its child was captured, as `@sentry/nextjs` renames an
- * `/_error` root, and raises an error whose text holds a URL. Last, a user whose email the SDK makes the session's
- * distinct id ends a session. The browser's fields (pageload and navigation URLs, fetch and XHR breadcrumbs, a stack
+ * `/_error` root, and raises an error whose text holds a URL. Last, with a user set whose email the SDK makes the
+ * session's distinct id, it sends a feedback event, a log and a metric (none of which `beforeSend` sees) and ends a
+ * session. The browser's fields (pageload and navigation URLs, fetch and XHR breadcrumbs, a stack
  * frame named after the page) have the same names and shapes; `scrub.test.ts` covers them.
  */
 const SECRET = 'fixture-url-secret'
 const TICKET = `__clerk_ticket=${SECRET}-ticket&cursor=${SECRET}-cursor`
 // Named here, far from any line an error is raised on: Sentry sends the source lines around a frame (`ContextLines`).
 const USER_IP = '192.0.2.7'
+
+// Every kind of envelope item this test may see, each scrubbed by a callback or a hook the init sets (`sessions`, the
+// server's per-request aggregates, by the session hook).
+const KNOWN_ITEMS = ['client_report', 'event', 'feedback', 'log', 'session', 'sessions', 'span', 'trace_metric']
 
 const envelopes: string[] = []
 // The `baggage` header each request to the upstream carried: the trace context, propagated beside the request.
@@ -103,6 +108,11 @@ beforeAll(async () => {
         }),
     )
     Sentry.setUser({ email: `${SECRET}@example.test`, username: `${SECRET}-username`, ip_address: USER_IP })
+    // Each sends the user and the scope's breadcrumbs (the navigation one above) by a path `beforeSend` never sees:
+    // a feedback event, a log and a metric.
+    Sentry.captureFeedback({ message: `stuck on /en/accept-invite?${TICKET}` })
+    Sentry.logger.info(`fetched /fixture-bucket/docket.pdf?X-Amz-Signature=${SECRET}-log`)
+    Sentry.metrics.count('fixture.fetches', 1, { attributes: { url: `/en/x?${TICKET}` } })
     Sentry.startSession()
     Sentry.endSession()
     await Sentry.flush(5000)
@@ -129,7 +139,11 @@ describe('the server init keeps secrets in URLs out of what it sends to Sentry',
     it('sent the spans, the error and the session the request made (the search below is not of nothing)', () => {
         const sent = items()
         const types = new Set(sent.map(([type]) => type))
-        expect([...types]).toEqual(expect.arrayContaining(['span', 'event', 'session']))
+        expect([...types]).toEqual(
+            expect.arrayContaining(['span', 'event', 'session', 'sessions', 'feedback', 'log', 'trace_metric']),
+        )
+        // A new kind of item is a new channel to scrub: this list changes only with the scrubbing.
+        expect([...types].filter((type) => !KNOWN_ITEMS.includes(type))).toStrictEqual([])
         const all = sent.map(([, payload]) => payload).join('\n')
         // The URLs are there, cut at their query: what is gone is only what followed it.
         expect(all).toContain('/en/accept-invite')

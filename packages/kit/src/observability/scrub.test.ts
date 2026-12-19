@@ -1,5 +1,13 @@
 import { describe, expect, test } from 'vitest'
-import { COLLECTED_HEADERS, scrubDsc, scrubEvent, scrubSession, scrubSpan } from './scrub'
+import {
+    COLLECTED_HEADERS,
+    scrubDsc,
+    scrubEvent,
+    scrubSession,
+    scrubSpan,
+    scrubTelemetry,
+    withoutQueries,
+} from './scrub'
 
 // Every credential header an app's request can carry: SSSB's own, an app verifier's (`x-fixture-credential`), and a
 // provider's webhook signature (`x-fixture-signature`).
@@ -260,6 +268,55 @@ test("scrubDsc cuts the query off the trace context's transaction, and leaves th
     const dsc = { trace_id: 't1', sample_rate: '0.1', transaction: 'GET /en/accept-invite?__clerk_ticket=t' }
     scrubDsc(dsc)
     expect(dsc).toStrictEqual({ trace_id: 't1', sample_rate: '0.1', transaction: 'GET /en/accept-invite' })
+})
+
+describe('withoutQueries', () => {
+    test('cuts each word at its first ? or # after a /', () => {
+        expect(withoutQueries('GET /a?b=1#c then x?y and /p#h and a?b/c?d')).toBe('GET /a then x?y and /p and a?b/c')
+    })
+
+    // It runs on every string Sentry is sent, so a long one must cost time in its length, never its square.
+    test('takes linear time on a long word of slashes with no query', () => {
+        const hostile = '/'.repeat(512 * 1024)
+        const started = performance.now()
+        expect(withoutQueries(hostile)).toBe(hostile)
+        expect(performance.now() - started).toBeLessThan(1000)
+    })
+})
+
+test('scrubTelemetry walks a log or metric and drops the user, parameterized message included', () => {
+    const log = scrubTelemetry({
+        level: 'info',
+        message: Object.assign(new String('fetched /k?X-Amz-Signature=s'), {
+            __sentry_template_string__: 'fetched %s',
+        }),
+        attributes: {
+            'user.id': 'fixture-lead',
+            'user.email': 'a@example.test',
+            'user.name': 'ada',
+            'sentry.message.parameter.0': '/k?X-Amz-Signature=s',
+        },
+    })
+    expect(log).toStrictEqual({
+        level: 'info',
+        message: 'fetched /k',
+        attributes: { 'user.id': 'fixture-lead', 'sentry.message.parameter.0': '/k' },
+    })
+})
+
+test('the walk fails closed: what it cannot read is replaced, and a nested query_string dropped', () => {
+    let deep: Record<string, unknown> = { leaf: '/x?t=s' }
+    for (let i = 0; i < 14; i++) deep = { deep }
+    const event = scrubEvent({
+        extra: {
+            deep,
+            bare: Object.assign(Object.create(null), { link: '/x?t=s' }),
+            nested: { query_string: 't=s', kept: 1 },
+        },
+    }) as { extra: Record<string, unknown> }
+    expect(JSON.stringify(event)).not.toContain('t=s')
+    expect(event.extra['bare']).toBe('[Filtered]')
+    expect(event.extra['nested']).toStrictEqual({ kept: 1 })
 })
 
 describe('scrubSession', () => {

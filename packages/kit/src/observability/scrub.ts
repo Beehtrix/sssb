@@ -78,7 +78,7 @@ interface ScrubbableEvent {
 // The keys that hold a query string or a fragment on their own, on a span or in a breadcrumb's data: Sentry's
 // conventions (`@sentry/conventions`) name `url.query`, `url.fragment`, `http.query`, `http.fragment`, and `query`
 // with its per-parameter `query.<key>`.
-const QUERY_KEY = /^(?:url\.query|url\.fragment|http\.query|http\.fragment|query|query\..+)$/
+const QUERY_KEY = /^(?:url\.query|url\.fragment|http\.query|http\.fragment|query|query\..+|query_string)$/
 // The keys that always hold a URL, absolute or relative: a span's `url.full`, `http.url` and Next.js's raw
 // `http.target`; an event's `request.url`; a breadcrumb's `url` (fetch, XHR, Node HTTP) and `from`/`to` (navigation);
 // and a stack frame's `filename` and `abs_path`, which a browser sets to the page's own URL for an inline script.
@@ -88,18 +88,28 @@ const URL_KEY = /^(?:url\.full|http\.url|http\.target|url|from|to|filename|abs_p
 // logged message, an error's text. A word with no `/` before its `?` or `#` is left as written (`a ? b`, `C#`). The cut
 // runs to the next whitespace, whatever is between: a query can hold a raw `"`, `<`, `>` or backtick (a non-browser
 // client sends them), so stopping at one would leave what follows it; what is lost is the rest of a JSON or markup
-// word around a URL. A query with raw whitespace in it keeps what follows the whitespace.
-const PATH_WITH_QUERY = /(\/[^\s?#]*)[?#]\S*/g
+// word around a URL. A query with raw whitespace in it keeps what follows the whitespace, and so does a path with
+// whitespace in its last segment (`/a b?t=…`). One pass over each word, so a long string costs time in its length.
+const WORD = /\S+/g
 
 /** A URL without its query string or fragment. */
 function withoutQuery(url: string): string {
     return url.split(/[?#]/)[0]!
 }
 
-/** Text with the query and fragment cut off every path or URL in it. */
+/** Text with the query and fragment cut off every path or URL in it: each word, at its first `?` or `#` after a `/`. */
 export function withoutQueries(text: string): string {
-    return text.replace(PATH_WITH_QUERY, '$1')
+    return text.replace(WORD, (word) => {
+        const slash = word.indexOf('/')
+        if (slash < 0) return word
+        const cut = word.slice(slash).search(/[?#]/)
+        return cut < 0 ? word : word.slice(0, slash + cut)
+    })
 }
+
+// What the walk puts in place of a value it does not read: one deeper than `MAX_DEPTH`, or an object that is not a
+// plain one (the SDK normalizes events to plain data first, so neither is expected).
+const UNREAD = '[Filtered]'
 
 // Deep enough for a stack frame's `filename` (`exception.values[].stacktrace.frames[].filename`), with room to spare.
 const MAX_DEPTH = 12
@@ -111,9 +121,10 @@ const MAX_DEPTH = 12
  */
 function scrubUrlValue(key: string, value: unknown, depth = 0): unknown {
     if (typeof value === 'string') return URL_KEY.test(key) ? withoutQuery(value) : withoutQueries(value)
-    if (depth >= MAX_DEPTH || value === null || typeof value !== 'object') return value
+    if (value === null || typeof value !== 'object') return value
+    if (depth >= MAX_DEPTH) return UNREAD
     if (Array.isArray(value)) return value.map((item) => scrubUrlValue(key, item, depth + 1))
-    if (Object.getPrototypeOf(value) !== Object.prototype) return value
+    if (Object.getPrototypeOf(value) !== Object.prototype) return UNREAD
     return Object.fromEntries(
         Object.entries(value)
             .filter(([inner]) => !QUERY_KEY.test(inner))
@@ -202,6 +213,24 @@ export function scrubSpan<T extends object>(span: T): T {
     // A link to another span carries attributes of its own.
     const links = (span as { links?: unknown }).links
     if (links !== undefined) scrubbed['links'] = scrubUrlValue('links', links)
+    return scrubbed as T
+}
+
+/**
+ * A log (`beforeSendLog`) or a metric (`beforeSendMetric`). Sentry 11.20 sends `Sentry.logger.*` and `Sentry.metrics.*`
+ * with no switch to turn them on, and copies the user's id, email and name onto each whatever `dataCollection` says
+ * (`captureLogEvent`, `captureMetric`, @sentry/core). Its message and attributes are walked as a span's are, and the
+ * user's email, IP and name dropped. Builds a new one, as `scrubSpan` does.
+ */
+export function scrubTelemetry<T extends object>(item: T): T {
+    const { message, attributes } = item as { message?: unknown; attributes?: Record<string, unknown> }
+    const scrubbed: Record<string, unknown> = { ...(item as Record<string, unknown>) }
+    // A parameterized log message is a `String` object; what is sent is its text.
+    if (typeof message === 'string' || message instanceof String) scrubbed['message'] = withoutQueries(String(message))
+    if (attributes) {
+        const kept = Object.entries(attributes).filter(([key]) => !USER_ATTRIBUTES.includes(key))
+        scrubbed['attributes'] = scrubUrlData(Object.fromEntries(kept))
+    }
     return scrubbed as T
 }
 
