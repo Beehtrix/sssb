@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import path from 'node:path'
 import ts from 'typescript'
 import { expect } from 'vitest'
@@ -13,6 +13,7 @@ import { composeMessages, type MessageTree } from '../../i18n/messages'
 import type { AuthUser } from '../../ports/auth'
 import { ForbiddenError } from '../../ports/errors'
 import { type AuditListSubjectSeams, judgeAuditListSubject } from '../../server-lib/audit-list-subject'
+import { serverSeamMayExport } from './server-seam-source'
 import type { CheckContext, CheckImpl } from './types'
 
 /**
@@ -103,7 +104,7 @@ async function listSubjectSeams(context: CheckContext): Promise<AuditListSubject
         server = await import('@sssb/app-config/server')
     } catch {
         const given = context.auditListSubject
-        if (given === undefined && serverSeamExportsAuditListSubject(context.appDir)) {
+        if (given === undefined && serverSeamMayExport(context.appDir, 'auditListSubject')) {
             throw new Error(
                 'the server seam (src/app-config/server.ts) could not load under Vitest and exports auditListSubject, ' +
                     "so the check cannot judge it: pass the suite's auditListSubject option (the same function, over " +
@@ -113,100 +114,6 @@ async function listSubjectSeams(context: CheckContext): Promise<AuditListSubject
         server = given === undefined ? undefined : { auditListSubject: given.value }
     }
     return { audit, server }
-}
-
-/**
- * Where an app keeps its server-only seam, or the fixture's: every file `@sssb/app-config/server` can resolve to, as a
- * module or a directory's index, in each extension Vite resolves by default, and the CommonJS ones (`.cjs`, `.cts`) a
- * config that lists them resolves too (the alias points at `src/app-config`, or at the fixture's `app-config`).
- */
-const SERVER_SEAM_FILES = ['src/app-config', 'app-config'].flatMap((root) =>
-    ['server', 'server/index'].flatMap((name) =>
-        ['.mjs', '.js', '.cjs', '.mts', '.ts', '.cts', '.jsx', '.tsx'].map(
-            (extension) => `${root}/${name}${extension}`,
-        ),
-    ),
-)
-
-/**
- * Whether the server seam's source, parsed with TypeScript, may export `auditListSubject`, judged conservatively so a
- * subject cannot go unjudged: a top-level `export` declaring it, an `export { … }` clause naming it (a re-export from
- * another module included), an `export * from '…'` (which may carry it; `export * as ns` does not), and a destructured
- * binding in an exported variable statement (its names are not read). A module that exports the CommonJS way may
- * export anything, so any use of it counts too: `export =`, `module.exports` (or `module['exports']`), and the free
- * name `exports` anywhere (`exports.auditListSubject = …`, `Object.assign(exports, …)`). A comment or a string that
- * mentions the name does not count. Every file the module can resolve to is read.
- */
-function serverSeamExportsAuditListSubject(appDir: string): boolean {
-    const NAME = 'auditListSubject'
-    return SERVER_SEAM_FILES.filter((relative) => existsSync(path.join(appDir, relative))).some((relative) => {
-        const file = path.join(appDir, relative)
-        const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
-        if (exportsTheCommonJsWay(source)) return true
-        return source.statements.some((statement) => {
-            if (ts.isExportDeclaration(statement)) {
-                const clause = statement.exportClause
-                if (clause === undefined) return true
-                return ts.isNamedExports(clause) && clause.elements.some((e) => e.name.text === NAME)
-            }
-            const exported =
-                ts.canHaveModifiers(statement) &&
-                ts.getModifiers(statement)?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)
-            if (!exported) return false
-            if (ts.isVariableStatement(statement)) {
-                return statement.declarationList.declarations.some(
-                    (d) => !ts.isIdentifier(d.name) || d.name.text === NAME,
-                )
-            }
-            return (
-                (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) &&
-                statement.name?.text === NAME
-            )
-        })
-    })
-}
-
-/**
- * Whether a module exports the CommonJS way, which no named-export reading can see through: an `export =` assignment,
- * `module.exports` or `module['exports']`, or the name `exports` read or written anywhere but as a property's own name
- * (`config.exports` is another object's property). A local binding that happens to be named `exports` counts too, which
- * errs toward judging the seam.
- */
-function exportsTheCommonJsWay(source: ts.SourceFile): boolean {
-    const visit = (node: ts.Node): boolean => {
-        if (ts.isExportAssignment(node) && node.isExportEquals === true) return true
-        if (ts.isIdentifier(node) && node.text === 'exports' && !namesAProperty(node)) return true
-        if (
-            ts.isElementAccessExpression(node) &&
-            ts.isIdentifier(node.expression) &&
-            node.expression.text === 'module' &&
-            ts.isStringLiteralLike(node.argumentExpression) &&
-            node.argumentExpression.text === 'exports'
-        ) {
-            return true
-        }
-        return ts.forEachChild(node, visit) ?? false
-    }
-    return visit(source)
-}
-
-/**
- * Whether an identifier is a property's own name rather than a reference: the name after a dot (but `module.exports`,
- * which is the module's), a property's key in an object literal, or a member's name in a class or an interface.
- */
-function namesAProperty(node: ts.Identifier): boolean {
-    const parent = node.parent
-    if (ts.isPropertyAccessExpression(parent) && parent.name === node) {
-        return !(ts.isIdentifier(parent.expression) && parent.expression.text === 'module')
-    }
-    return (
-        (ts.isPropertyAssignment(parent) ||
-            ts.isPropertyDeclaration(parent) ||
-            ts.isPropertySignature(parent) ||
-            ts.isMethodDeclaration(parent) ||
-            ts.isMethodSignature(parent)) &&
-        parent.name === node
-    )
 }
 
 /**
