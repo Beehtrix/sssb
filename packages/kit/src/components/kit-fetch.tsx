@@ -10,7 +10,7 @@ import { useCallback, useSyncExternalStore } from 'react'
  *
  * - A read (a GET or HEAD, or a write the caller marks `repeatable: true`) that fails the way a waking database or a busy
  *   gateway fails is asked again: a 503 `{ error: 'database-unavailable' }`, a 502, a 504, a 408, a network failure, or
- *   an attempt that takes more than 20 seconds (`attemptTimeoutMs`), which is aborted. It waits the answer's
+ *   an attempt that takes more than 32 seconds (`attemptTimeoutMs`, past the 30 a server function may run), which is aborted. It waits the answer's
  *   `Retry-After` (a back-off where there is none) between attempts, for up to 70 seconds in all, then answers the last
  *   response, or throws the last failure. A write not marked repeatable is sent once and never cut short, since the
  *   kit's routes say a write that failed may have happened. While a read has taken 3 seconds or more, answered or not
@@ -33,8 +33,14 @@ import { useCallback, useSyncExternalStore } from 'react'
 const KIT_FETCH_MAX_WAIT_MS = 70_000
 /** How long a request waits before the notice says the database may be waking. */
 const KIT_FETCH_WAKING_AFTER_MS = 3_000
-/** The longest one attempt of a read may take before it is aborted and asked again. */
-const KIT_FETCH_ATTEMPT_TIMEOUT_MS = 20_000
+/**
+ * The longest one attempt of a read may take before it is aborted and asked again: above the 30 seconds a server
+ * function may run (and the 25-second deadline of a model call inside one), so the cut only ever ends an attempt the
+ * server can no longer answer, never a slow one it would have.
+ */
+const KIT_FETCH_ATTEMPT_TIMEOUT_MS = 32_000
+/** Too little of the cap to start another attempt with: the last outcome is answered instead. */
+const MIN_ATTEMPT_MS = 500
 /** The statuses a read is asked again after, besides a 503 `database-unavailable`: a gateway's, and a request timeout. */
 const RETRIED_STATUSES = new Set([408, 502, 504])
 
@@ -51,9 +57,12 @@ const SAFE_METHODS = new Set(['GET', 'HEAD'])
 export interface KitFetchOptions {
     /** The page's locale, for the security and sign-in paths. */
     readonly locale: string
-    /** A write that is safe to send again after a 503 (it changes nothing twice). A GET or HEAD always is. */
+    /**
+     * A write that is safe to send again after any failure a read is asked again after (it changes nothing twice); a GET
+     * or HEAD always is. A write whose body is a stream is sent once whatever this says.
+     */
     readonly repeatable?: boolean | undefined
-    /** The longest one attempt of a read may take before it is aborted and asked again (20 s). */
+    /** The longest one attempt of a read may take before it is aborted and asked again (32 s). */
     readonly attemptTimeoutMs?: number | undefined
     /** Overrides, for tests: the most to wait in all, when the notice shows, how to wait, and how to leave the page. */
     readonly maxWaitMs?: number | undefined
@@ -181,13 +190,14 @@ async function attemptOnce(
         timeoutMs,
     )
     try {
+        // The caller's abort stays forwarded once headers arrive, so it still ends the body's download.
         return { response: await fetch(input, { ...init, signal: controller.signal }) }
     } catch (error) {
+        signal?.removeEventListener('abort', onAbort)
         if (signal?.aborted) throw error
         return { failure: error }
     } finally {
         clearTimeout(timer)
-        signal?.removeEventListener('abort', onAbort)
     }
 }
 
@@ -198,7 +208,11 @@ export async function kitFetch(
     options: KitFetchOptions,
 ): Promise<Response> {
     const method = (init?.method ?? 'GET').toUpperCase()
-    const repeatable = SAFE_METHODS.has(method) || options.repeatable === true
+    // A body that is a stream can be sent once only, so such a write is never asked again.
+    const streamed = typeof ReadableStream !== 'undefined' && init?.body instanceof ReadableStream
+    const repeatable = SAFE_METHODS.has(method) || (options.repeatable === true && !streamed)
+    // Headers that no retry can mend fail here, at once, rather than as a failure to ride out.
+    if (init?.headers !== undefined) new Headers(init.headers)
     const maxWaitMs = options.maxWaitMs ?? KIT_FETCH_MAX_WAIT_MS
     const sleep = options.sleep ?? abortableSleep
     const now = options.now ?? Date.now
@@ -210,6 +224,7 @@ export async function kitFetch(
     let waited = 0
     let attempt = 0
     let shown = false
+    let last: { response: Response; failure?: undefined } | { response?: undefined; failure: unknown } | undefined
     // A read shows the notice once it has taken the threshold, answered or not; a write sent once shows none.
     const notice = repeatable
         ? setTimeout(() => {
@@ -219,14 +234,20 @@ export async function kitFetch(
         : undefined
     try {
         for (;;) {
-            // No attempt runs past the cap: the last one gets what is left of it.
+            // No attempt runs past the cap: the last one gets what is left of it, and with too little left (a sleep that
+            // woke late) the last outcome is answered instead of a cut that is all but certain.
             const left = deadline - now()
-            const { response, failure } = await attemptOnce(
+            if (last !== undefined && left < MIN_ATTEMPT_MS) {
+                if (last.response === undefined) throw last.failure
+                return last.response
+            }
+            const outcome = await attemptOnce(
                 input,
                 init,
                 signal,
-                repeatable ? Math.max(1, Math.min(attemptTimeoutMs, left)) : undefined,
+                repeatable ? Math.max(MIN_ATTEMPT_MS, Math.min(attemptTimeoutMs, left)) : undefined,
             )
+            const { response, failure } = outcome
             if (response === undefined) {
                 if (!repeatable) throw failure
             } else if (response.status === 401) {
@@ -244,6 +265,9 @@ export async function kitFetch(
                 if (response === undefined) throw failure
                 return response
             }
+            // A response asked again is not read, so its body is let go (the clone a 503 was judged by included).
+            await response?.body?.cancel().catch(() => undefined)
+            last = outcome
             await sleep(delay, signal)
             waited += delay
             attempt++
@@ -261,12 +285,16 @@ export async function kitFetch(
 export function useKitFetch(): (
     input: string,
     init?: RequestInit,
-    options?: { repeatable?: boolean },
+    options?: { repeatable?: boolean; attemptTimeoutMs?: number },
 ) => Promise<Response> {
     const locale = useLocale()
     return useCallback(
-        (input: string, init?: RequestInit, options?: { repeatable?: boolean }) =>
-            kitFetch(input, init, { locale, repeatable: options?.repeatable }),
+        (input: string, init?: RequestInit, options?: { repeatable?: boolean; attemptTimeoutMs?: number }) =>
+            kitFetch(input, init, {
+                locale,
+                repeatable: options?.repeatable,
+                attemptTimeoutMs: options?.attemptTimeoutMs,
+            }),
         [locale],
     )
 }

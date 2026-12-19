@@ -200,11 +200,16 @@ describe('a gateway error, a timeout or a dropped connection (#989)', () => {
         await expect(kitFetch('/api/items', undefined, { ...options, maxWaitMs: 3_000 })).rejects.toThrow('still down')
     })
 
-    test('an attempt that takes too long is aborted and asked again', async () => {
+    test('an attempt that takes longer than attemptTimeoutMs is aborted and asked again', async () => {
         vi.useFakeTimers()
         const { fetchMock, signals } = hanging()
         const timerSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
-        const done = kitFetch('/api/items', undefined, { locale: 'en', sleep: timerSleep, navigate })
+        const done = kitFetch('/api/items', undefined, {
+            locale: 'en',
+            sleep: timerSleep,
+            navigate,
+            attemptTimeoutMs: 20_000,
+        })
         await act(async () => vi.advanceTimersByTimeAsync(19_900))
         expect(fetchMock).toHaveBeenCalledTimes(1)
         await act(async () => vi.advanceTimersByTimeAsync(200))
@@ -217,6 +222,83 @@ describe('a gateway error, a timeout or a dropped connection (#989)', () => {
         )
         await act(async () => vi.advanceTimersByTimeAsync(1_100))
         expect((await done).status).toBe(200)
+    })
+
+    test('by default an attempt is cut only past the 30 s a server function may run', async () => {
+        vi.useFakeTimers()
+        const { signals } = hanging()
+        const done = kitFetch('/api/items', undefined, { locale: 'en', navigate, maxWaitMs: 31_000 }).catch(
+            (error: unknown) => error,
+        )
+        await act(async () => vi.advanceTimersByTimeAsync(30_500))
+        expect(signals[0]?.aborted).toBe(false)
+        await act(async () => vi.advanceTimersByTimeAsync(1_000))
+        expect(((await done) as DOMException).name).toBe('TimeoutError')
+    })
+
+    test('a sleep that wakes too near the cap answers the last outcome instead of a cut attempt', async () => {
+        let clock = 0
+        const fetchMock = answering(json(502, { last: true }), json(200, {}))
+        const lateSleep = async (ms: number) => {
+            waits.push(ms)
+            // The tab slept: the wait ran far past what was asked.
+            clock += 69_800
+        }
+        const response = await kitFetch('/api/items', undefined, { ...options, sleep: lateSleep, now: () => clock })
+        expect(response.status).toBe(502)
+        expect(fetchMock).toHaveBeenCalledTimes(1)
+    })
+
+    test('a HEAD that answers 502 is asked again', async () => {
+        const fetchMock = answering(new Response(null, { status: 502 }), new Response(null, { status: 200 }))
+        expect((await kitFetch('/api/items', { method: 'HEAD' }, options)).status).toBe(200)
+        expect(fetchMock).toHaveBeenCalledTimes(2)
+    })
+
+    test('an already-aborted signal ends the call at once, sending nothing', async () => {
+        const fetchMock = answering(json(200, {}))
+        const controller = new AbortController()
+        controller.abort(new Error('gone already'))
+        await expect(kitFetch('/api/items', { signal: controller.signal }, { locale: 'en', navigate })).rejects.toThrow(
+            'gone already',
+        )
+        expect(fetchMock).not.toHaveBeenCalled()
+    })
+
+    test('the caller’s abort during an attempt is never ridden out, even with a wait that ignores the signal', async () => {
+        const { fetchMock } = hanging()
+        const controller = new AbortController()
+        const done = kitFetch('/api/items', { signal: controller.signal }, options)
+        await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+        controller.abort(new Error('left the page'))
+        await expect(done).rejects.toThrow('left the page')
+        expect(fetchMock).toHaveBeenCalledTimes(1)
+        expect(waits).toEqual([])
+    })
+
+    test('a repeatable write whose body is a stream is sent once: a stream cannot be sent again', async () => {
+        const fetchMock = answering(unavailable('1'), json(201, {}))
+        const body = new ReadableStream({ start: (c) => c.close() })
+        const init = { method: 'POST', body, duplex: 'half' } as RequestInit
+        expect((await kitFetch('/api/items', init, { ...options, repeatable: true })).status).toBe(503)
+        expect(fetchMock).toHaveBeenCalledTimes(1)
+    })
+
+    test('a header no retry can mend fails at once, before anything is sent', async () => {
+        const fetchMock = answering(json(200, {}))
+        // jsdom's Headers accepts anything; a browser's refuses a name with a space, as this stand-in does.
+        vi.stubGlobal(
+            'Headers',
+            class {
+                constructor() {
+                    throw new TypeError('invalid header name')
+                }
+            },
+        )
+        await expect(kitFetch('/api/items', { headers: { 'bad header': 'x' } }, options)).rejects.toThrow(
+            'invalid header name',
+        )
+        expect(fetchMock).not.toHaveBeenCalled()
     })
 
     test('no attempt runs past the cap: the last gets what is left', async () => {
