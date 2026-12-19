@@ -16,9 +16,9 @@
 //
 // The same build makes the same bytes. It fails when the unzipped server is over Lambda's 250 MB, which no deploy
 // would get past.
-import { chmodSync, cpSync, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { takeAppDir, takeOption, UsageError } from '../app.js'
+import { takeAppDir, takeOption, UsageError, workspaceRootOf } from '../app.js'
 import { materialize, MaterializeError } from '../server-package/materialize.js'
 import { findServer } from '../server-package/standalone.js'
 import { filesUnder, writeZip } from '../server-package/zip.js'
@@ -44,6 +44,32 @@ export function runScript(serverPath) {
     ].join('\n')
 }
 
+/** The file that says a directory is one this command wrote, and may replace. */
+const MARKER = '.sssb-package-server'
+
+/**
+ * Why `out` may not be replaced, or null. It is deleted whole before each run, so it must not hold or be held by the
+ * app, the build being packaged or its inputs, and an existing directory must be one this command wrote.
+ * @param {string} appDir
+ * @param {string} out
+ * @param {string[]} inputs
+ */
+export function outProblem(appDir, out, inputs) {
+    /** @param {string} parent @param {string} child */
+    const within = (parent, child) => {
+        const rel = path.relative(parent, child)
+        return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
+    }
+    if (within(out, appDir)) return 'it holds the app itself, which would be deleted'
+    for (const input of inputs) {
+        if (within(out, input) || within(input, out)) return `it overlaps ${input}, which the package is made from`
+    }
+    if (existsSync(out) && readdirSync(out).length > 0 && !existsSync(path.join(out, MARKER))) {
+        return 'it is a directory `sssb package-server` did not write, and it would be deleted: name a new one'
+    }
+    return null
+}
+
 /**
  * Packages the app at `appDir` into `out`.
  * @param {string} appDir
@@ -57,7 +83,7 @@ export function packageServer(appDir, out) {
                 "(its next.config sets `output: 'standalone'`).",
         )
     }
-    const server = findServer(standalone)
+    const server = findServer(standalone, path.relative(workspaceRootOf(appDir), appDir))
     if (!server)
         throw new UsageError(`sssb package-server: no server.js under ${standalone}: the build looks incomplete`)
     const serverRel = path.relative(standalone, path.dirname(server))
@@ -65,8 +91,11 @@ export function packageServer(appDir, out) {
     if (!existsSync(staticDir)) throw new UsageError(`sssb package-server: no ${staticDir}: the build looks incomplete`)
     const publicDir = path.join(appDir, 'public')
 
+    const refused = outProblem(appDir, out, [standalone, staticDir, publicDir])
+    if (refused) throw new UsageError(`sssb package-server: --out ${out}: ${refused}`)
     rmSync(out, { recursive: true, force: true })
     mkdirSync(out, { recursive: true })
+    writeFileSync(path.join(out, MARKER), 'Written by `sssb package-server`, which replaces this directory whole.\n')
     const bundle = path.join(out, 'server')
     try {
         materialize(standalone, bundle)

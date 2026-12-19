@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import {
     chmodSync,
     existsSync,
@@ -71,7 +71,15 @@ function standaloneTree(root: string) {
         b: '2.0.0',
         c: '1.0.0',
     })
-    storePackage(root, '@s/e', '1.0.0', "module.exports = { id: 'e1', c: require('c') }\n")
+    storePackage(root, 'f', '1.0.0', "module.exports = { id: 'f1' }\n")
+    storePackage(root, '@s/e', '1.0.0', "module.exports = { id: 'e1', c: require('c'), f: require('f') }\n", {
+        f: '1.0.0',
+    })
+    // `g` carries its own `x@2` in its node_modules, which wins over its pnpm sibling `x@1`.
+    storePackage(root, 'x', '1.0.0', "module.exports = { id: 'x1' }\n")
+    const g = storePackage(root, 'g', '1.0.0', "module.exports = { id: 'g1', x: require('x') }\n", { x: '1.0.0' })
+    write(path.join(g, 'node_modules', 'x', 'package.json'), JSON.stringify({ name: 'x', version: '2.0.0' }))
+    write(path.join(g, 'node_modules', 'x', 'index.js'), "module.exports = { id: 'x2' }\n")
     link(
         path.join(root, 'node_modules', '.pnpm', 'node_modules', 'c'),
         path.join(root, 'node_modules/.pnpm/c@1.0.0/node_modules/c'),
@@ -80,6 +88,7 @@ function standaloneTree(root: string) {
     const app = path.join(root, 'apps', 'web')
     link(path.join(app, 'node_modules', 'd'), path.join(root, 'node_modules/.pnpm/d@1.0.0/node_modules/d'))
     link(path.join(app, 'node_modules', '@s', 'e'), path.join(root, 'node_modules/.pnpm/@s+e@1.0.0/node_modules/@s/e'))
+    link(path.join(app, 'node_modules', 'g'), path.join(root, 'node_modules/.pnpm/g@1.0.0/node_modules/g'))
     link(
         path.join(app, '.next', 'node_modules', 'a-0123abcd'),
         path.join(root, 'node_modules/.pnpm/a@1.0.0/node_modules/a'),
@@ -88,11 +97,12 @@ function standaloneTree(root: string) {
     write(
         path.join(app, 'report.js'),
         [
-            "const a = require('a'), d = require('d'), e = require('@s/e'), aliased = require('./.next/server/chunk.js')",
+            "const a = require('a'), d = require('d'), e = require('@s/e'), g = require('g')",
+            "const aliased = require('./.next/server/chunk.js')",
             'let appSeesB = true',
             "try { require('b') } catch { appSeesB = false }",
             'console.log(JSON.stringify({',
-            '  a: a.id, ab: a.b.id, ac: a.c.id, d: d.id, db: d.b.id, e: e.id, ec: e.c.id,',
+            '  a: a.id, ab: a.b.id, ac: a.c.id, d: d.id, db: d.b.id, e: e.id, ec: e.c.id, ef: e.f.id, gx: g.x.id,',
             '  oneC: a.c === d.c && d.c === a.b.c && a.c === e.c, oneA: a === aliased, appSeesB,',
             '}))',
         ].join('\n'),
@@ -104,6 +114,16 @@ function report(app: string) {
     const result = spawnSync(process.execPath, [path.join(app, 'report.js')], { cwd: app, encoding: 'utf8' })
     if (result.status !== 0) return { error: result.stderr }
     return JSON.parse(result.stdout) as Record<string, unknown>
+}
+
+function filesNamed(dir: string, name: string): string[] {
+    const found: string[] = []
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const at = path.join(dir, entry.name)
+        if (entry.isDirectory()) found.push(...filesNamed(at, name))
+        else if (entry.name === name) found.push(at)
+    }
+    return found
 }
 
 function linksUnder(dir: string): string[] {
@@ -130,6 +150,8 @@ describe('materialize', () => {
             db: 'b2',
             e: 'e1',
             ec: 'c1',
+            ef: 'f1',
+            gx: 'x2',
             oneC: true,
             oneA: true,
             appSeesB: false,
@@ -147,6 +169,10 @@ describe('materialize', () => {
         expect(readFileSync(path.join(out, 'node_modules/a/node_modules/b/index.js'), 'utf8')).toContain('b1')
         expect(readFileSync(path.join(out, 'apps/web/node_modules/d/node_modules/b/index.js'), 'utf8')).toContain('b2')
         expect(existsSync(path.join(out, 'apps/web/node_modules/d/node_modules/c'))).toBe(false)
+        // One copy of `c` in the whole tree: decided from the shallowest directory down, the top's serves the deep need.
+        expect(filesNamed(out, 'index.js').filter((file) => readFileSync(file, 'utf8').includes("'c1'"))).toHaveLength(
+            1,
+        )
         expect(existsSync(path.join(out, 'node_modules', '.pnpm'))).toBe(false)
     })
 
@@ -325,5 +351,113 @@ describe('the stand-ins', () => {
         )
         const given = Object.keys(standIns(3000))
         expect((snapshot.pg as string[]).filter((name) => !given.includes(name))).toEqual([])
+    })
+})
+
+describe('sssb package-server --out', () => {
+    it('refuses a directory that holds the app or overlaps the build, and one it did not write', () => {
+        const app = appWithBuild(HEALTHY_SERVER)
+        write(path.join(app, 'notes', 'keep.txt'), 'mine')
+        for (const [out, problem] of [
+            ['.', 'holds the app itself'],
+            ['..', 'holds the app itself'],
+            ['.next', 'overlaps'],
+            ['.next/standalone/out', 'overlaps'],
+            ['.next/static', 'overlaps'],
+            ['public', 'overlaps'],
+            ['notes', 'did not write'],
+        ]) {
+            const result = sssb(app, 'package-server', '--out', out)
+            expect(result.status, out).toBe(1)
+            expect(result.stderr, out).toContain(problem)
+        }
+        expect(readFileSync(path.join(app, 'notes', 'keep.txt'), 'utf8')).toBe('mine')
+        expect(existsSync(path.join(app, '.next', 'standalone', 'apps', 'web', 'server.js'))).toBe(true)
+        expect(sssb(app, 'package-server', '--out', 'dist-server').status).toBe(0)
+        expect(sssb(app, 'package-server', '--out', 'dist-server').status).toBe(0)
+    })
+})
+
+const alive = (pid: number) => {
+    try {
+        process.kill(pid, 0)
+        return true
+    } catch {
+        return false
+    }
+}
+
+async function until(condition: () => boolean, what: string) {
+    for (let i = 0; i < 400 && !condition(); i++) await new Promise((resolve) => setTimeout(resolve, 25))
+    if (!condition()) throw new Error(`timed out waiting for ${what}`)
+}
+
+describe('sssb check-server stops what it started', () => {
+    it('kills a process run.sh left behind when it exited, and returns', () => {
+        const app = appWithBuild('')
+        const pidFile = path.join(app, 'orphan.pid')
+        write(
+            path.join(app, '.next/standalone/apps/web/server.js'),
+            [
+                "const child = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit' })",
+                `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(child.pid))`,
+                'process.exit(3)',
+            ].join('\n'),
+        )
+        expect(sssb(app, 'package-server').status).toBe(0)
+        const result = sssb(app, 'check-server', '--timeout', '20')
+        expect(result.signal).toBeNull()
+        expect(result.status).toBe(1)
+        expect(result.stderr).toContain('the server exited before it answered (3)')
+        expect(alive(Number(readFileSync(pidFile, 'utf8')))).toBe(false)
+    })
+
+    it('settles on the status of an answer whose body never ends, and stops the server', () => {
+        const app = appWithBuild('')
+        const pidFile = path.join(app, 'server.pid')
+        write(
+            path.join(app, '.next/standalone/apps/web/server.js'),
+            [
+                `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid))`,
+                "require('node:http').createServer((req, res) => { res.writeHead(200); res.write('x') })",
+                '    .listen(Number(process.env.PORT), process.env.HOSTNAME)',
+            ].join('\n'),
+        )
+        expect(sssb(app, 'package-server').status).toBe(0)
+        const result = sssb(app, 'check-server', '--timeout', '20')
+        expect(result.signal).toBeNull()
+        expect(result.stdout).toContain('GET /api/health answered 200')
+        expect(result.status).toBe(0)
+        expect(alive(Number(readFileSync(pidFile, 'utf8')))).toBe(false)
+    })
+
+    it('kills the server and removes its directory when it is interrupted', async () => {
+        const app = appWithBuild('')
+        const pidFile = path.join(app, 'server.pid')
+        write(
+            path.join(app, '.next/standalone/apps/web/server.js'),
+            [
+                `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid))`,
+                'setInterval(() => {}, 1000)',
+            ].join('\n'),
+        )
+        expect(sssb(app, 'package-server').status).toBe(0)
+        const tmp = path.join(app, 'tmp')
+        mkdirSync(tmp)
+        const env: NodeJS.ProcessEnv = { ...process.env, TMPDIR: tmp }
+        for (const key of Object.keys(env)) if (key.startsWith('VITEST')) delete env[key]
+        const check = spawn(process.execPath, [SSSB, 'check-server', '--timeout', '60'], {
+            cwd: app,
+            env,
+            stdio: 'ignore',
+        })
+        const exited = new Promise<number | null>((resolve) => check.on('exit', (code) => resolve(code)))
+        await until(() => existsSync(pidFile), 'the server to start')
+        const server = Number(readFileSync(pidFile, 'utf8'))
+        expect(readdirSync(tmp)).toHaveLength(1)
+        check.kill('SIGTERM')
+        expect(await exited).toBe(143)
+        await until(() => !alive(server), 'the server to be killed')
+        expect(readdirSync(tmp)).toEqual([])
     })
 })

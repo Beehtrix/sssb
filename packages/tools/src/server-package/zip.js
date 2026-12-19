@@ -28,7 +28,8 @@ const DOS_TIME = 0
 const MADE_BY = (3 << 8) | 20
 /** Bit 11: the name is UTF-8. */
 const UTF8 = 1 << 11
-const MAX_ENTRIES = 0xffff
+/** One under the format's 0xffff, which marks a ZIP64 archive (and readZip refuses). */
+const MAX_ENTRIES = 0xfffe
 const MAX_32 = 0xffffffff
 
 /**

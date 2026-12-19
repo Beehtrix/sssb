@@ -12,7 +12,7 @@ import { cpSync, existsSync } from 'node:fs'
 import { constants } from 'node:os'
 import path from 'node:path'
 import { appPortService, serviceNamed, servicesKnownTo } from '../app-port.js'
-import { takeAppDir, UsageError } from '../app.js'
+import { takeAppDir, UsageError, workspaceRootOf } from '../app.js'
 import { portFor } from '../ports.js'
 import { findServer } from '../server-package/standalone.js'
 
@@ -29,7 +29,7 @@ export async function run(args) {
     if (!existsSync(standalone)) {
         throw new UsageError('No standalone build found: build the app first (its `build:demo` or `build` script).')
     }
-    const server = findServer(standalone)
+    const server = findServer(standalone, path.relative(workspaceRootOf(root), root))
     if (!server) throw new UsageError(`No server.js under ${standalone}: the standalone build looks incomplete.`)
     const serverDir = path.dirname(server)
 
