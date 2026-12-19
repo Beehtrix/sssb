@@ -1898,6 +1898,8 @@ in them. The steps say why each is there:
 1. **Read the notes of every release after yours, in order.** Every entry sits in one of four sections, which are always there ("Seam changes", "Framework migrations", "Operator
    actions", "Scaffold changes to apply by hand"), or under "Other changes", and says whether its action is required,
    optional or none, what changed, what to do ("To adopt") and the local code it makes deletable ("Now deletable").
+   An entry whose action is required may ask for a change made and deployed on the release you are leaving (a rename
+   a new framework migration would otherwise collide with): make it before step 2.
 2. **Move every `@sssb/*` package to the new version, together.** Each package of the workspace that uses one
    declares it: the root `package.json` (`@sssb/tools`), `apps/<app>/package.json` (`@sssb/kit`, `@sssb/tools`,
    `@sssb/eslint-plugin`) and `apps/<app>/infra/package.json` (`@sssb/cdk`, `@sssb/tools`), plus any package of your
