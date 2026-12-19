@@ -92,15 +92,48 @@ function DemoFillControl({ secret, onFill, offerToSave, frame }: DemoFillProps) 
     if (!source || (offerToSave !== undefined && !save)) return null
     const from = source
 
-    /** Runs one action, holding the others off until it settles; what it answers goes in the status line. */
-    async function act(action: Action, run: () => Promise<Said | null>) {
+    /**
+     * The person's entry, or why there is none. An app's codes are good once each: none left means the next comes with
+     * the clock.
+     */
+    async function entryOrWhy(): Promise<{ value: string } | { why: Said }> {
+        const value = await from.entry(secret)
+        if (value !== null && value !== '') return { value }
+        return { why: secret.kind === 'authenticator-code' ? 'no-code-yet' : 'nothing' }
+    }
+
+    /** What one action does; what it answers goes in the status line. */
+    async function perform(action: Action): Promise<Said | null> {
+        if (action === 'save') {
+            if (offerToSave === undefined || !save) return 'failed'
+            await save(secret, offerToSave)
+            return 'saved'
+        }
+        if (action === 'show' && shown !== null) {
+            setShown(null)
+            return null
+        }
+        const entry = await entryOrWhy()
+        if ('why' in entry) return entry.why
+        if (action === 'copy') {
+            await navigator.clipboard.writeText(entry.value)
+            return 'copied'
+        }
+        if (!live.current) return null
+        if (action === 'show') setShown(entry.value)
+        else onFill?.(entry.value)
+        return null
+    }
+
+    /** Runs one action, holding the others off until it settles. */
+    async function act(action: Action) {
         if (busy.current) return
         busy.current = true
         setPending(action)
         setSaid(null)
         let outcome: Said | null = 'failed'
         try {
-            outcome = await run()
+            outcome = await perform(action)
         } catch {
             // Said as a failure: the world could not answer, or the clipboard refused.
         }
@@ -110,90 +143,31 @@ function DemoFillControl({ secret, onFill, offerToSave, frame }: DemoFillProps) 
         setSaid(outcome)
     }
 
-    /**
-     * Runs `use` on the person's entry, or says why there is none. An app's codes are good once each: none left means
-     * the next comes with the clock.
-     */
-    async function withEntry(use: (value: string) => Promise<Said | null>): Promise<Said | null> {
-        const value = await from.entry(secret)
-        if (value !== null && value !== '') return use(value)
-        return secret.kind === 'authenticator-code' ? 'no-code-yet' : 'nothing'
-    }
-
     const name = nameOf(personOf(secret))
     const copy = HEADING[from.keeper]
     const heading = name === null ? t(copy.unnamed) : t(copy.named, { name })
     const id = `demo-fill-${secret.kind}`
-    const button = (action: Action, label: string, run: () => Promise<Said | null>, testId: string) => (
+    const button = (action: Action, label: string, testId: string) => (
         <Button
             key={testId}
             variant={action === 'fill' || action === 'save' ? 'filled' : 'default'}
             size="compact-sm"
             loading={pending === action}
             disabled={pending !== null && pending !== action}
-            onClick={() => void act(action, run)}
+            onClick={() => void act(action)}
             data-testid={testId}
         >
             {label}
         </Button>
     )
-
-    let actions: ReactNode
-    if (offerToSave !== undefined) {
-        actions = button(
-            'save',
-            said === 'saved' ? t('demoFillSaved') : t('demoFillSave'),
-            async () => {
-                await save?.(secret, offerToSave)
-                return 'saved'
-            },
-            `${id}-save`,
-        )
-    } else {
-        const fill = onFill
-        actions = [
-            shown === null
-                ? button(
-                      'show',
-                      t('demoFillShow'),
-                      () =>
-                          withEntry(async (value) => {
-                              if (live.current) setShown(value)
-                              return null
-                          }),
-                      `${id}-show`,
-                  )
-                : button(
-                      'show',
-                      t('demoFillHide'),
-                      async () => {
-                          setShown(null)
-                          return null
-                      },
-                      `${id}-show`,
-                  ),
-            button(
-                'copy',
-                t('demoFillCopy'),
-                () =>
-                    withEntry(async (value) => {
-                        await navigator.clipboard.writeText(value)
-                        return 'copied'
-                    }),
-                `${id}-copy`,
-            ),
-            button(
-                'fill',
-                t('demoFillFill'),
-                () =>
-                    withEntry(async (value) => {
-                        if (live.current) fill(value)
-                        return null
-                    }),
-                id,
-            ),
-        ]
-    }
+    const actions =
+        offerToSave !== undefined
+            ? [button('save', said === 'saved' ? t('demoFillSaved') : t('demoFillSave'), `${id}-save`)]
+            : [
+                  button('show', shown === null ? t('demoFillShow') : t('demoFillHide'), `${id}-show`),
+                  button('copy', t('demoFillCopy'), `${id}-copy`),
+                  button('fill', t('demoFillFill'), id),
+              ]
 
     const body = (
         <Stack gap={6}>
