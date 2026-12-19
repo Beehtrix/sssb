@@ -59,6 +59,10 @@ export const FRAMEWORK_AUDIT_ACTIONS = [
     // them out of the team). Never the token or its label.
     'personal-token.created',
     'personal-token.revoked',
+    // A person approved a command-line login in the browser (safeinsights/sssb#108, ../server-lib/cli-login.ts): subject
+    // `PersonalToken`, no id (the token does not exist until the CLI trades the code); detail `owner`. The trade itself
+    // is the `personal-token.created` row it writes, whose detail says `via: 'cli-login'`.
+    'cli-login.approved',
     // A personal-data erasure's life (safeinsights/sssb#101, `@sssb/kit/server-lib/personal-data`), each with the
     // subject `PersonalDataRequest` and the request's id.
     'personal-data.erasure-requested',

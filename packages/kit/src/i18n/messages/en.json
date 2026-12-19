@@ -727,6 +727,32 @@
             "revokeFailed": "The token could not be revoked. Try again."
         }
     },
+    "cliLogin": {
+        "title": "Sign in a command-line tool",
+        "intro": "Approving gives this tool a personal API token that acts as you in the team {team}.",
+        "address": "The tool is waiting at {address}. Approve only if you started it in your terminal.",
+        "labelLabel": "Token name",
+        "defaultLabel": "Command-line tool",
+        "expiryLabel": "Expires",
+        "expiryDays": "{days} days",
+        "expiryNever": "Never",
+        "approve": "Approve",
+        "deny": "Deny",
+        "done": "Approved. You can return to your terminal.",
+        "denied": "Denied. You can return to your terminal.",
+        "invalidRedirect": "This sign-in link is not valid.",
+        "invalidRequest": "The request from the tool is not valid.",
+        "returnToTool": "Return to the tool",
+        "errors": {
+            "failed": "Could not approve. Try again.",
+            "invalid-request": "The request from the tool is not valid.",
+            "invalid-label": "Enter a token name of up to 100 characters.",
+            "invalid-expiry": "That expiry is not allowed.",
+            "erasing": "Your data is being erased, so a token cannot be made.",
+            "too-many": "Too many sign-ins approved today. Try again tomorrow.",
+            "late": "That took too long. Approve again."
+        }
+    },
     "personalDataRequests": {
         "title": "Personal data requests",
         "error": "That did not work, and nothing changed. Check the details and try again.",
@@ -868,6 +894,9 @@
             "personal-token": {
                 "created": "made a personal API token",
                 "revoked": "revoked a personal API token"
+            },
+            "cli-login": {
+                "approved": "approved a command-line sign-in"
             },
             "personal-data": {
                 "erasure-requested": "asked for a person's data to be erased",

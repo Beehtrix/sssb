@@ -1152,8 +1152,13 @@ the team they were acting in when they minted it. To offer them, mount the kit's
 takes a token passes SSSB's verifier, `personalTokens` from `@sssb/kit/server-lib/personal-tokens`, to
 `requirePersonCaller`, below. A person's tokens are erased with them and listed, without their hashes, in their copy of
 their data; a token stops when it is revoked, when it expires, and when its person is no longer a member of its team.
-A command-line login your app approves itself (a loopback or device login: SSSB's own are later phases of #108) issues
-its token with `issuePersonalToken` after its own `authorize` and step-up.
+A command-line tool on the person's own machine gets its token through SSSB's loopback login: the CLI opens your
+approval page with a PKCE challenge and its `127.0.0.1` redirect, the person approves from their session, and the CLI
+trades the one-time code it is sent back for a token. Mount the kit's two handlers
+(`@sssb/kit/server-lib/cli-login-handlers`) and the approval screen as the guide's `callers-and-tokens` topic says, and
+copy SSSB's reference client into your CLI (SSSB's recipe `docs/recipes/cli-login.md`). A login your app approves
+itself (a device login for a machine with no browser: SSSB's is a later phase of #108) issues its token with
+`issuePersonalToken` after its own `authorize` and step-up.
 
 A route a person may call from a command-line tool, with a personal API token, as well as from the browser with their
 session, resolves its caller with `requirePersonCaller` (`@sssb/kit/server-lib/person-caller`) and authorizes the actor
