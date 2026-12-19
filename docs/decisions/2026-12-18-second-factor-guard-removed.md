@@ -34,8 +34,8 @@ writes into Clerk at all, when Clerk handles second factors itself.
     - It does not refuse to serve, nor fail every step-up. Either would tie the app's availability to one read of
       Clerk's API. And on an instance with reverification off, the failure the guard would have caught is already
       possible through other changes (backup codes renewed, a replaced app), which the guard never saw.
-    - A read it cannot make is a warning under `NODE_ENV=production` only, since a development instance answers a
-      request without its browser token with an error.
+    - A read it cannot make is a warning only under `NODE_ENV=production` with a production key (`pk_live_`): a
+      development instance may refuse a request without its browser token.
 - **A step-up is only as tight as the instance's window.** Inside it, a stolen session can change the account's factors
   and password, so the guide and the cutover row say to keep the window at or below the smallest `maxAgeMinutes` the
   routes ask for.

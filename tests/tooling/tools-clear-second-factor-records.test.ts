@@ -203,7 +203,7 @@ describe('sssb clear-second-factor-records --all-users', () => {
             list: (_o, n) => (n === 1 ? jsonRes({}, 429, { 'retry-after': '86400' }) : undefined),
         })
         expect(await slow.go(ARGS)).toBe(0)
-        expect(slow.sleeps).toEqual([1000])
+        expect(slow.sleeps).toEqual([60_000])
 
         const garbled = harness(mixed(), { list: (o) => (o >= 2 ? new Response('<html>') : undefined) })
         expect(await garbled.go(ARGS)).toBe(1)

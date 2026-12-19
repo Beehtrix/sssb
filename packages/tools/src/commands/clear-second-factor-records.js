@@ -252,10 +252,10 @@ export async function run(args, io = {}) {
                 last = `HTTP ${res.status}`
                 if (attempt < MAX_ATTEMPTS) {
                     const retryAfter = Number(res.headers.get('retry-after'))
-                    // At most a minute: a longer Retry-After would leave the run silent for that long.
+                    // Clerk's Retry-After, but at most a minute, so the run is never silent for long.
                     const wait =
-                        Number.isFinite(retryAfter) && retryAfter > 0 && retryAfter <= 60
-                            ? retryAfter * 1000
+                        Number.isFinite(retryAfter) && retryAfter > 0
+                            ? Math.min(retryAfter, 60) * 1000
                             : 2 ** (attempt - 1) * 1000
                     await sleep(wait)
                     continue

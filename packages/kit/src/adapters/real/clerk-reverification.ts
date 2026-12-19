@@ -10,8 +10,9 @@
  * So the real auth adapter reads the instance's Frontend API environment (`GET https://<frontend API>/v1/environment`,
  * the publishable key naming the host) once per server process, and logs an error when it says
  * `auth_config.reverification` is not `true`: `SSSB auth: Clerk reverification is off` (alert on it). It refuses
- * nothing, since a server must not stop answering because Clerk's API did not, and a read that fails is a warning under
- * `NODE_ENV=production` only (a development instance answers a request without its browser token with an error). The
+ * nothing, since a server must not stop answering because Clerk's API did not, and a read that fails is a warning only under
+ * `NODE_ENV=production` with a production key (`pk_live_`): a development instance may refuse a request without its
+ * browser token. The
  * cutover row `auth-second-factor` is the go-live check.
  */
 
@@ -86,7 +87,10 @@ let checked: Promise<unknown> | undefined
 export function checkClerkReverificationOnce(): void {
     checked ??= checkClerkReverification({
         publishableKey: process.env['NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY'],
-        production: process.env.NODE_ENV === 'production',
+        // A development instance (`pk_test_`) wants its browser token, so a failed read says nothing there.
+        production:
+            process.env.NODE_ENV === 'production' &&
+            (process.env['NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY'] ?? '').startsWith('pk_live_'),
         fetch: globalThis.fetch,
         error: (message) => console.error(message),
         warn: (message) => console.warn(message),
