@@ -1,4 +1,5 @@
 import { jobHandlers, serviceManagedOrgSlugs } from '@sssb/app-config/jobs'
+import { declaredPorts } from '../../core/app-ports'
 import { isJobKind, type JobStatus } from '../../core/jobs'
 import { type JobTimelineEntry, loadTimelines, toIso } from '../../db/jobs'
 import { runJobInProcess } from '../../jobs/run-in-process'
@@ -12,11 +13,9 @@ import { personLocale, personTimeZone } from './auth'
 import { devWebhookSecret } from './service-auth'
 import { worldNow } from './clock'
 import { fakeDb } from './db'
-import { fakeEmail } from './email'
-import { fakeLlm } from './llm'
+import { declaredFakes } from './declared'
 import { fakeSendSms } from './sms'
 import { simulatedAuth } from './simulated-auth'
-import { fakeStorage } from './storage'
 
 /** Simulator flag: when set, submitted jobs stay 'queued' so an operator can step them forward. */
 export const JOBS_HELD_FLAG = 'jobs-held'
@@ -25,10 +24,13 @@ function isHeld(): boolean {
     return readFlags()[JOBS_HELD_FLAG] === true
 }
 
-/** The simulated world's notification deps, the request path's twin, with its people's locales and zones. */
+/**
+ * The simulated world's notification deps, the request path's twin, with its people's locales and zones, and its email
+ * as the app declares it (./declared.ts): absent where the deployment's is.
+ */
 const fakeNotifyDeps = () => ({
     db: fakeDb,
-    email: fakeEmail,
+    email: declaredFakes().email,
     sms: fakeSendSms,
     resolveLocale: personLocale,
     resolveTimeZone: personTimeZone,
@@ -83,11 +85,14 @@ async function notifyTerminal(job: SubmittedJob, status: 'completed' | 'failed')
  */
 async function executeJob(job: SubmittedJob): Promise<boolean> {
     await fakeDb.ready()
+    // The storage, email and model the app declares (./declared.ts), as the deployment's in-process runner is handed the
+    // registry's: a handler that reaches a port the app declares `none` fails here as it will deployed.
+    const { storage, email, llm } = declaredFakes()
     const ports = {
         db: fakeDb,
-        storage: fakeStorage,
-        email: fakeEmail,
-        llm: fakeLlm,
+        storage,
+        email,
+        llm,
         auth: simulatedAuth(),
         resolveLocale: personLocale,
         notify: fakeJobNotifier,
@@ -180,6 +185,8 @@ export async function listWorldJobs(): Promise<WorldJob[]> {
  * not stepped: the tick's retry drain starts it once its time comes, which advancing the world clock brings.
  */
 export async function runPendingJobs(): Promise<number> {
+    // An app that declares jobs `none` has no runner deployed, so a queued job never runs there: nor here.
+    if (declaredPorts().jobs === 'none') return 0
     await fakeDb.ready()
     const pending = await fakeDb
         .getDb()
@@ -294,11 +301,12 @@ export async function produceJobArtifact(
         if (!handler) throw new Error(`no job handler registered for kind: ${row.kind}`)
         // The app's own services from its server-only seam, if it loads (./server-seam.ts says why it may not).
         const app = await appContextOrNone()
+        const { storage, email, llm } = declaredFakes()
         const { resultKey } = await handler(row.payload, {
             db: fakeDb,
-            storage: fakeStorage,
-            email: fakeEmail,
-            llm: fakeLlm,
+            storage,
+            email,
+            llm,
             auth: authInTenant(simulatedAuth(), { tenantId: row.tenant_id }),
             resolveLocale: personLocale,
             notify: fakeJobNotifier,
