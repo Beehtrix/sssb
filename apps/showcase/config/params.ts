@@ -91,6 +91,13 @@ export const params = {
         // The deployment's look (./theme.ts); SssbApp validates it at synth. Empty: the seed's themes, else SSSB's.
         theme,
     },
+    audit: {
+        // How many days the audit trail is kept, from 30 to 36500; SssbApp sets AUDIT_RETENTION_DAYS from it, and the
+        // scheduled tick deletes what is older, from the start of that day, a batch per tenant per tick. Left undefined,
+        // the trail is kept forever. An erasure's rows and a person's copy's go with the rest once their request has
+        // nothing left to run.
+        retentionDays: undefined as number | undefined,
+    },
     server: {
         // The server function's time limit, a whole number of seconds from 30 to 180; SssbApp sets the function's
         // timeout and SERVER_TIMEOUT_SECONDS from it, and SSSB derives the scheduled tick's windows from it: every one

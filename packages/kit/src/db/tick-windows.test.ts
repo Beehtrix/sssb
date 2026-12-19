@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import {
+    AUDIT_RETENTION_WINDOW_MS,
     DELIVERIES_WINDOW_MS,
     ERASURE_REPLAY_WINDOW_MS,
     PERSONAL_DATA_ERASE_DEADLINE_MS,
@@ -28,6 +29,7 @@ describe('tickWindowsFor', () => {
             personalDataExportsWindowMs: PERSONAL_DATA_EXPORTS_WINDOW_MS,
             personalDataExportDeadlineMs: PERSONAL_DATA_EXPORT_DEADLINE_MS,
             secondFactorSweepWindowMs: SECOND_FACTOR_SWEEP_WINDOW_MS,
+            auditRetentionWindowMs: AUDIT_RETENTION_WINDOW_MS,
         })
         // And those are the numbers the guide's jobs topic quotes.
         expect(tickWindowsFor(30_000)).toMatchObject({
@@ -49,6 +51,7 @@ describe('tickWindowsFor', () => {
             expect(limit - w.personalDataExportDeadlineMs).toBe(3_000) // a copy's put, its move and the response
             expect(limit - w.personalDataEraseDeadlineMs).toBe(11_000)
             expect(limit - w.secondFactorSweepWindowMs).toBe(6_000)
+            expect(limit - w.auditRetentionWindowMs).toBe(5_000) // a purge batch's DELETE and INSERT, and the response
             // The order holds: sweep, schedules, retries, deliveries, erasures, the erase deadline, replay, exports.
             const order = [
                 w.sweepWindowMs,

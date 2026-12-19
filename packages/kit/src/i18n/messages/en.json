@@ -771,7 +771,8 @@
             "scheduler": "The scheduler",
             "webhooks": "Webhook delivery",
             "inbound-email": "Inbound email",
-            "erasure-replay": "Erasure replay"
+            "erasure-replay": "Erasure replay",
+            "audit-retention": "Audit retention"
         },
         "actions": {
             "membership": {
@@ -807,6 +808,9 @@
                 "binding-refused": "refused a sign-in through an organization the team is not linked to",
                 "time-zone-set": "changed the team's time zone",
                 "renamed": "renamed the team"
+            },
+            "audit": {
+                "purged": "deleted audit entries older than the retention period"
             },
             "personal-data": {
                 "erasure-requested": "asked for a person's data to be erased",

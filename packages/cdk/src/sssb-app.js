@@ -13,6 +13,7 @@ import { kitDirOf, kitVersionOf, resolveAppsKit } from '@sssb/tools/kit'
 import { databaseNameFor, SLUG } from './database-name.js'
 import { forwardedHostSource } from './forwarded-host.js'
 import { authEnvironment } from './auth-tenancy.js'
+import { auditEnvironment } from './audit-retention.js'
 import { uiEnvironment } from './display-time-zone.js'
 import { serverSettings } from './server-timeout.js'
 import { MACHINE_UPLOAD_STAGED_EXPIRY_DAYS, MACHINE_UPLOAD_STAGED_PREFIX } from './machine-upload-lifecycle.js'
@@ -477,6 +478,8 @@ export class SssbApp extends Construct {
         assertUiTheme(props.params?.ui)
         // The display settings (DISPLAY_TIME_ZONE), from `params.ui`: validated here too.
         const uiEnv = uiEnvironment(props.params?.ui)
+        // The audit trail's retention period (AUDIT_RETENTION_DAYS), from `params.audit`: validated here too.
+        const auditEnv = auditEnvironment(props.params?.audit)
         // The server's time limit (the function's timeout, and SERVER_TIMEOUT_SECONDS, from which the kit derives the
         // tick's windows), from `params.server`: validated here too (./server-timeout.js, safeinsights/sssb#951).
         const serverLimit = serverSettings(props.params?.server)
@@ -736,6 +739,7 @@ export class SssbApp extends Construct {
                 ...portsEnv,
                 ...authEnv,
                 ...uiEnv,
+                ...auditEnv,
                 ...serverLimit.env,
             },
         })

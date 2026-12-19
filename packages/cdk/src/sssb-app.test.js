@@ -32,6 +32,7 @@ import {
     FIXED_ORG_ROLES,
     ROLES,
 } from './auth-tenancy.js'
+import { AUDIT_RETENTION_MAX_DAYS, AUDIT_RETENTION_MIN_DAYS, auditEnvironment } from './audit-retention.js'
 import { isIanaTimeZone, uiEnvironment } from './display-time-zone.js'
 import {
     SERVER_TIMEOUT_DEFAULT_SECONDS,
@@ -94,6 +95,7 @@ const APPS = readdirSync(path.join(REPO, 'apps')).filter((app) =>
  *   ports?: import('./index.d.ts').OptionalPorts,
  *   auth?: import('./index.d.ts').AuthTenancyParams,
  *   ui?: { timeZone?: string },
+ *   audit?: { retentionDays?: number | undefined },
  *   server?: { timeoutSeconds?: number },
  *   scheduledTick?: (stack: cdk.Stack) => import('./index.d.ts').ScheduledTickProps,
  *   extra?: (stack: cdk.Stack) => Partial<import('./index.d.ts').SssbAppProps>,
@@ -110,6 +112,7 @@ function synthesize({
     ports,
     auth,
     ui,
+    audit,
     server,
     scheduledTick,
     extra,
@@ -126,6 +129,7 @@ function synthesize({
             ...(ports && { ports }),
             ...(auth && { auth }),
             ...(ui && { ui }),
+            ...(audit && { audit }),
             ...(server && { server }),
         },
         environment: production ? 'Production' : 'Staging',
@@ -570,6 +574,43 @@ describe.each(APPS)('the %s app, synthesized through SssbApp', (name) => {
         expect(() => kitDeployment.deploymentTimeZone({ DISPLAY_TIME_ZONE: 'Mars/Olympus' })).toThrow(
             /DISPLAY_TIME_ZONE/,
         )
+    })
+
+    it('sets the audit retention period its params declare, within the bounds the framework reads it with', async () => {
+        const { APP_SLUG } = await import(pathToFileURL(path.join(appDir, 'config/app.ts')).href)
+        const { params } = await import(pathToFileURL(path.join(appDir, 'config/params.ts')).href)
+        const kitRetention = await import(
+            pathToFileURL(path.join(kitDirOf(appDir), 'src/adapters/audit-retention.ts')).href
+        )
+        expect([AUDIT_RETENTION_MIN_DAYS, AUDIT_RETENTION_MAX_DAYS]).toEqual([
+            kitRetention.AUDIT_RETENTION_MIN_DAYS,
+            kitRetention.AUDIT_RETENTION_MAX_DAYS,
+        ])
+        // The apps leave it unset: nothing reaches the server, and the trail is kept forever.
+        expect(params.audit).toEqual({ retentionDays: undefined })
+        const plain = synthesize({ appDir, slug: APP_SLUG, transport: 'pg', bundle: false, audit: params.audit })
+        expect(lambdaFunction(plain.all, 'Server').env).not.toHaveProperty(['AUDIT_RETENTION_DAYS'])
+        // Set, it reaches the server, where the framework reads it as given.
+        const { all } = synthesize({
+            appDir,
+            slug: APP_SLUG,
+            transport: 'pg',
+            bundle: false,
+            audit: { retentionDays: 365 },
+        })
+        const env = lambdaFunction(all, 'Server').env
+        expect(env['AUDIT_RETENTION_DAYS']).toBe('365')
+        expect(kitRetention.auditRetentionDays(env)).toBe(365)
+        // Both bounds hold at synth as on the server; a period outside them, or a key the construct does not know, fails.
+        for (const days of [AUDIT_RETENTION_MIN_DAYS, AUDIT_RETENTION_MAX_DAYS]) {
+            expect(kitRetention.auditRetentionDays(auditEnvironment({ retentionDays: days }))).toBe(days)
+        }
+        for (const days of [AUDIT_RETENTION_MIN_DAYS - 1, AUDIT_RETENTION_MAX_DAYS + 1, 365.5, '365', null]) {
+            expect(() => auditEnvironment({ retentionDays: days }), JSON.stringify(days)).toThrow(
+                /params\.audit\.retentionDays must be a whole number/,
+            )
+        }
+        expect(() => auditEnvironment({ retentionDay: 365 })).toThrow(/params\.audit has no retentionDay/)
     })
 
     it("sets the server's time limit its params declare, on the function and for the framework (#951)", async () => {
