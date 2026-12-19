@@ -267,7 +267,11 @@ export async function run(args) {
     const signals = ['SIGINT', 'SIGTERM', 'SIGHUP']
     const onSignal = (/** @type {NodeJS.Signals} */ signal) => {
         killGroup(running)
-        rmSync(dir, { recursive: true, force: true })
+        try {
+            rmSync(dir, { recursive: true, force: true, maxRetries: 5 })
+        } catch {
+            // A server still writing there as it dies: the directory is left, and the exit says why we stopped.
+        }
         process.exit(128 + (constants.signals[signal] ?? 1))
     }
     for (const signal of signals) process.on(signal, onSignal)

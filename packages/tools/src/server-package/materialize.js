@@ -12,11 +12,11 @@
 // (85 MB became 222 MB, against Lambda's 250 MB limit).
 //
 // WHAT THIS DOES INSTEAD. Every package directory is placed where Node's walk up the directories will find it, and
-// only there: the original tree's own links and real entries become the same names in the copy's node_modules
-// directories, and each package's dependencies (its pnpm siblings, and anything in its own node_modules) are placed
-// beside it only where the walk up would otherwise find nothing, or another package by that name. So a package used
-// by many is copied once, at the shallowest place that serves them all, and a second version is nested under whatever
-// needs it, as npm's hoisted layout does. Places are decided from the shallowest directory down, so a package placed
+// only there: the original tree's own links and real entries, and each package's dependencies (its pnpm siblings, and
+// anything in its own node_modules), are placed where the walk up would otherwise find nothing, or another package by
+// that name: at the top-level node_modules while that name is free there, else beside the package that needs it. So a
+// package used by many is copied once, at the top, and a second version is nested under whatever needs it, as npm's
+// hoisted layout does. Places are decided from the shallowest directory down, so a package placed
 // later never hides one an earlier, deeper decision relied on. pnpm's hoisting directory (`node_modules/.pnpm/node_modules`),
 // which serves dependencies a package uses without declaring them, is placed at the top, after the tree's own entries.
 //
@@ -47,6 +47,8 @@ export function materialize(source, dest) {
     if (existsSync(dest)) throw new MaterializeError(`materialize: ${dest} already exists`)
     /** Where each package was placed in the copy (a `node_modules/<name>` directory) -> the original's real path. */
     const placements = new Map()
+    /** @type {Set<string>} each owner's names already decided, `<owner>\0<name>` */
+    const decided = new Set()
     /** @type {Map<number, Need[]>} needs, by the depth of their owner */
     const buckets = new Map()
     let files = 0
@@ -179,9 +181,16 @@ export function materialize(source, dest) {
         const needs = /** @type {Need[]} */ (buckets.get(depth))
         buckets.delete(depth)
         for (const { owner, name, target } of needs) {
-            const slot = path.join(owner, 'node_modules', name)
             // The first need of a name in one directory wins, as the original's own entry comes before a sibling.
-            if (placements.has(slot) || resolve(owner, name) === target) continue
+            const key = `${owner}\0${name}`
+            if (decided.has(key)) continue
+            decided.add(key)
+            if (resolve(owner, name) === target) continue
+            // At the top, where every user of it finds it, while no other package holds that name there; else beside
+            // its user. Nothing decided earlier changes: a directory decided earlier is no deeper than `owner`, and
+            // found the name nearer than the top, or nowhere.
+            const top = path.join(dest, 'node_modules', name)
+            const slot = placements.has(top) ? path.join(owner, 'node_modules', name) : top
             if (depthOf(slot) > MAX_DEPTH) {
                 throw new MaterializeError(
                     `${name} would be nested deeper than ${MAX_DEPTH} directories under ${path.relative(dest, owner)}: ` +

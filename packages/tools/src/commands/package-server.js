@@ -16,11 +16,21 @@
 //
 // The same build makes the same bytes. It fails when the unzipped server is over Lambda's 250 MB, which no deploy
 // would get past.
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+    chmodSync,
+    cpSync,
+    existsSync,
+    mkdirSync,
+    readdirSync,
+    realpathSync,
+    rmSync,
+    statSync,
+    writeFileSync,
+} from 'node:fs'
 import path from 'node:path'
-import { takeAppDir, takeOption, UsageError, workspaceRootOf } from '../app.js'
+import { takeAppDir, takeOption, UsageError } from '../app.js'
 import { materialize, MaterializeError } from '../server-package/materialize.js'
-import { findServer } from '../server-package/standalone.js'
+import { appPathInWorkspace, findServer } from '../server-package/standalone.js'
 import { filesUnder, writeZip } from '../server-package/zip.js'
 
 /** Lambda's limit on a function's unzipped code, its layers included (Lambda's quotas: 250 MB). */
@@ -44,6 +54,21 @@ export function runScript(serverPath) {
     ].join('\n')
 }
 
+/**
+ * A path as the file system names it: its nearest existing ancestor's real path (links followed, and the case the disk
+ * holds, on a file system that ignores case), with the rest appended.
+ * @param {string} p
+ */
+function canonical(p) {
+    const rest = []
+    let at = path.resolve(p)
+    while (!existsSync(at) && path.dirname(at) !== at) {
+        rest.unshift(path.basename(at))
+        at = path.dirname(at)
+    }
+    return path.join(realpathSync.native(at), ...rest)
+}
+
 /** The file that says a directory is one this command wrote, and may replace. */
 const MARKER = '.sssb-package-server'
 
@@ -57,13 +82,14 @@ const MARKER = '.sssb-package-server'
 export function outProblem(appDir, out, inputs) {
     /** @param {string} parent @param {string} child */
     const within = (parent, child) => {
-        const rel = path.relative(parent, child)
+        const rel = path.relative(canonical(parent), canonical(child))
         return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
     }
     if (within(out, appDir)) return 'it holds the app itself, which would be deleted'
     for (const input of inputs) {
         if (within(out, input) || within(input, out)) return `it overlaps ${input}, which the package is made from`
     }
+    if (existsSync(out) && !statSync(out).isDirectory()) return 'it is a file'
     if (existsSync(out) && readdirSync(out).length > 0 && !existsSync(path.join(out, MARKER))) {
         return 'it is a directory `sssb package-server` did not write, and it would be deleted: name a new one'
     }
@@ -83,7 +109,7 @@ export function packageServer(appDir, out) {
                 "(its next.config sets `output: 'standalone'`).",
         )
     }
-    const server = findServer(standalone, path.relative(workspaceRootOf(appDir), appDir))
+    const server = findServer(standalone, appPathInWorkspace(appDir))
     if (!server)
         throw new UsageError(`sssb package-server: no server.js under ${standalone}: the build looks incomplete`)
     const serverRel = path.relative(standalone, path.dirname(server))

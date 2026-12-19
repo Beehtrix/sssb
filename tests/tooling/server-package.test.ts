@@ -16,6 +16,7 @@ import { describe, expect, it } from 'vitest'
 import { standIns } from '../../packages/tools/src/commands/check-server.js'
 import { runScript } from '../../packages/tools/src/commands/package-server.js'
 import { materialize, MaterializeError } from '../../packages/tools/src/server-package/materialize.js'
+import { findServer } from '../../packages/tools/src/server-package/standalone.js'
 import { readZip, writeZip } from '../../packages/tools/src/server-package/zip.js'
 import { makeTestTmpDir } from '../support/tmp-dir'
 
@@ -63,14 +64,30 @@ function standaloneTree(root: string) {
     storePackage(root, 'c', '1.0.0', "module.exports = { id: 'c1' }\n")
     storePackage(root, 'b', '1.0.0', "module.exports = { id: 'b1', c: require('c') }\n", { c: '1.0.0' })
     storePackage(root, 'b', '2.0.0', "module.exports = { id: 'b2' }\n")
-    storePackage(root, 'a', '1.0.0', "module.exports = { id: 'a1', b: require('b'), c: require('c') }\n", {
-        b: '1.0.0',
-        c: '1.0.0',
-    })
-    storePackage(root, 'd', '1.0.0', "module.exports = { id: 'd1', b: require('b'), c: require('c') }\n", {
-        b: '2.0.0',
-        c: '1.0.0',
-    })
+    // `h` is shared by `a` and `d` too, and pnpm did not hoist it.
+    storePackage(root, 'h', '1.0.0', "module.exports = { id: 'h1' }\n")
+    storePackage(
+        root,
+        'a',
+        '1.0.0',
+        "module.exports = { id: 'a1', b: require('b'), c: require('c'), h: require('h') }\n",
+        {
+            b: '1.0.0',
+            c: '1.0.0',
+            h: '1.0.0',
+        },
+    )
+    storePackage(
+        root,
+        'd',
+        '1.0.0',
+        "module.exports = { id: 'd1', b: require('b'), c: require('c'), h: require('h') }\n",
+        {
+            b: '2.0.0',
+            c: '1.0.0',
+            h: '1.0.0',
+        },
+    )
     storePackage(root, 'f', '1.0.0', "module.exports = { id: 'f1' }\n")
     storePackage(root, '@s/e', '1.0.0', "module.exports = { id: 'e1', c: require('c'), f: require('f') }\n", {
         f: '1.0.0',
@@ -103,7 +120,7 @@ function standaloneTree(root: string) {
             "try { require('b') } catch { appSeesB = false }",
             'console.log(JSON.stringify({',
             '  a: a.id, ab: a.b.id, ac: a.c.id, d: d.id, db: d.b.id, e: e.id, ec: e.c.id, ef: e.f.id, gx: g.x.id,',
-            '  oneC: a.c === d.c && d.c === a.b.c && a.c === e.c, oneA: a === aliased, appSeesB,',
+            '  oneC: a.c === d.c && d.c === a.b.c && a.c === e.c, oneH: a.h === d.h, oneA: a === aliased, appSeesB,',
             '}))',
         ].join('\n'),
     )
@@ -153,6 +170,7 @@ describe('materialize', () => {
             ef: 'f1',
             gx: 'x2',
             oneC: true,
+            oneH: true,
             oneA: true,
             appSeesB: false,
         })
@@ -162,17 +180,18 @@ describe('materialize', () => {
         // Every name resolves to the same package. A package reached under a second name (Next's hashed alias of a
         // server-external package) is a second copy, so a second instance, where the links made it one: no tree
         // without links can do otherwise.
-        expect(report(path.join(out, 'apps', 'web'))).toEqual({ ...before, oneA: false })
-        // `c`, which pnpm hoisted, is copied once, at the top; each `b` under the package that uses it.
-        expect(existsSync(path.join(out, 'node_modules', 'c', 'index.js'))).toBe(true)
-        expect(existsSync(path.join(out, 'node_modules', 'b'))).toBe(false)
-        expect(readFileSync(path.join(out, 'node_modules/a/node_modules/b/index.js'), 'utf8')).toContain('b1')
-        expect(readFileSync(path.join(out, 'apps/web/node_modules/d/node_modules/b/index.js'), 'utf8')).toContain('b2')
-        expect(existsSync(path.join(out, 'apps/web/node_modules/d/node_modules/c'))).toBe(false)
-        // One copy of `c` in the whole tree: decided from the shallowest directory down, the top's serves the deep need.
-        expect(filesNamed(out, 'index.js').filter((file) => readFileSync(file, 'utf8').includes("'c1'"))).toHaveLength(
-            1,
-        )
+        // And a package placed at the top is found by code that never declared it, where pnpm's layout hid it
+        // (`appSeesB`): a name that resolved to nothing may now resolve; none resolves to another package.
+        expect(report(path.join(out, 'apps', 'web'))).toEqual({ ...before, oneA: false, appSeesB: true })
+        // Each package once, at the top, hoisted by pnpm (`c`) or not (`h`); the second `b` under the package that
+        // uses it.
+        expect(readFileSync(path.join(out, 'node_modules/b/index.js'), 'utf8')).toContain('b1')
+        expect(readFileSync(path.join(out, 'node_modules/d/node_modules/b/index.js'), 'utf8')).toContain('b2')
+        // `a` is reached under a second name, Next's hashed alias, as well; `x1` is shadowed by `g`'s own `x2`.
+        for (const [id, count] of Object.entries({ a1: 2, b1: 1, b2: 1, c1: 1, d1: 1, h1: 1, x1: 0, x2: 1 })) {
+            const copies = filesNamed(out, 'index.js').filter((file) => readFileSync(file, 'utf8').includes(`'${id}'`))
+            expect(copies, id).toHaveLength(count)
+        }
         expect(existsSync(path.join(out, 'node_modules', '.pnpm'))).toBe(false)
     })
 
@@ -184,6 +203,14 @@ describe('materialize', () => {
         expect(report(path.join(copy, 'apps', 'web'))).toEqual({
             error: expect.stringContaining("Cannot find module 'b'"),
         })
+    })
+
+    it("finds the app's own server.js before any other the build holds", () => {
+        const scratch = realpathSync(makeTestTmpDir('sssb-server-package-'))
+        write(path.join(scratch, 'aaa/server.js'), '')
+        write(path.join(scratch, 'apps/web/server.js'), '')
+        expect(findServer(scratch, 'apps/web')).toBe(path.join(scratch, 'apps/web/server.js'))
+        expect(findServer(scratch)).toBe(path.join(scratch, 'aaa/server.js'))
     })
 
     it('refuses a link out of the tree, and drops a link to nothing', () => {
@@ -233,6 +260,11 @@ describe('the zip', () => {
         damaged[30 + 'zz.js'.length] ^= 0xff
         writeFileSync(path.join(scratch, 'damaged.zip'), damaged)
         expect(() => readZip(path.join(scratch, 'damaged.zip'), path.join(scratch, 'out2'))).toThrow()
+        const linked = Buffer.from(zip)
+        const central = linked.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]))
+        linked.writeUInt32LE((0o120777 << 16) >>> 0, central + 38)
+        writeFileSync(path.join(scratch, 'linked.zip'), linked)
+        expect(() => readZip(path.join(scratch, 'linked.zip'), path.join(scratch, 'out3'))).toThrow(/is a link/)
     })
 })
 
@@ -333,6 +365,15 @@ describe('sssb package-server and sssb check-server', () => {
         expect(overridden.stderr).toContain('answered 500')
     })
 
+    it('packages an app in no pnpm workspace, its server.js at the top of the build', () => {
+        const app = realpathSync(makeTestTmpDir('sssb-package-server-'))
+        write(path.join(app, 'package.json'), JSON.stringify({ name: 'web' }))
+        write(path.join(app, '.next/standalone/server.js'), '')
+        write(path.join(app, '.next/static/chunks/main.js'), 'main')
+        expect(sssb(app, 'package-server').stderr).toBe('')
+        expect(readFileSync(path.join(app, '.next/sssb-server/server/run.sh'), 'utf8')).toBe(runScript('server.js'))
+    })
+
     it('asks for a build first', () => {
         const root = realpathSync(makeTestTmpDir('sssb-package-server-'))
         write(path.join(root, 'pnpm-workspace.yaml'), "packages:\n  - 'apps/*'\n")
@@ -358,6 +399,11 @@ describe('sssb package-server --out', () => {
     it('refuses a directory that holds the app or overlaps the build, and one it did not write', () => {
         const app = appWithBuild(HEALTHY_SERVER)
         write(path.join(app, 'notes', 'keep.txt'), 'mine')
+        symlinkSync('.next', path.join(app, 'alias'))
+        // On a file system that ignores case, `.NEXT` is `.next`.
+        if (existsSync(path.join(app, '.NEXT'))) {
+            expect(sssb(app, 'package-server', '--out', '.NEXT/standalone/x').stderr).toContain('overlaps')
+        }
         for (const [out, problem] of [
             ['.', 'holds the app itself'],
             ['..', 'holds the app itself'],
@@ -366,6 +412,8 @@ describe('sssb package-server --out', () => {
             ['.next/static', 'overlaps'],
             ['public', 'overlaps'],
             ['notes', 'did not write'],
+            ['notes/keep.txt', 'is a file'],
+            ['alias/standalone/x', 'overlaps'],
         ]) {
             const result = sssb(app, 'package-server', '--out', out)
             expect(result.status, out).toBe(1)

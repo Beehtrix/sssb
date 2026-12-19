@@ -5,6 +5,21 @@
 // discovered rather than assumed.
 import { existsSync, readdirSync } from 'node:fs'
 import path from 'node:path'
+import { workspaceRootOf } from '../app.js'
+
+/**
+ * The app's path from its workspace's root, or undefined for an app in no pnpm workspace (a repository that is one
+ * package), whose server.js is found by looking.
+ * @param {string} appDir
+ * @returns {string | undefined}
+ */
+export function appPathInWorkspace(appDir) {
+    try {
+        return path.relative(workspaceRootOf(appDir), appDir)
+    } catch {
+        return undefined
+    }
+}
 
 /**
  * The server.js Next emitted, wherever it nested it, or null: at `appPath` under `dir` when it is there (the app's
