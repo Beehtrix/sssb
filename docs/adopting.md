@@ -132,6 +132,9 @@ Postgres, the migrator, alarms and a budget. `pnpm synth` checks it offline. Bef
 tick` calls it once.
 - **Read what the distribution decides for you** (the reference, "What `SssbApp`'s distribution decides for you"): the
   region it can deploy to, the visitor's host, and the security headers, with what to check before a first deploy.
+- **Package the server in your deploy pipeline**: after the app's `pnpm build` in real mode, `pnpm exec sssb
+package-server` writes the zip and the assets bucket's files, and `pnpm exec sssb check-server` boots the zip with
+  stand-in values. Uploading and deploying are your pipeline's (SSSB's `docs/runbooks/deploy.md`).
 - **Work through `docs/cutover-checklist.md`.** Each row is something that needs a real account, and the proof that
   closes it. `pnpm sssb:doctor` reports a framework row the file stops mentioning.
 

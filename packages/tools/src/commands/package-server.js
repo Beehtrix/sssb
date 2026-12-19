@@ -38,7 +38,8 @@ export function runScript(serverPath) {
         '#!/bin/bash',
         '# Written by `sssb package-server`: starts the standalone server for the Lambda Web Adapter.',
         "# HOSTNAME and PORT come from the function's environment (SssbApp sets them): never set them here.",
-        `exec node ${JSON.stringify(serverPath)}`,
+        'cd "$(dirname "$0")"',
+        `exec node '${serverPath.replaceAll("'", "'\\''")}'`,
         '',
     ].join('\n')
 }
