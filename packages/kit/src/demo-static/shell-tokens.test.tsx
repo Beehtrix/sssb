@@ -196,6 +196,23 @@ describe("the static demo's profile and personal API tokens", () => {
         expect(byId('personal-tokens-revoke')).toBeNull()
     })
 
+    it('reads the same clock as the twin, however long the page has been open', async () => {
+        const { world, byId } = await mount()
+        await toProfile(world)
+        // Real time moves on after the page mounted: the world's display instant stays where the page loaded, the twin's
+        // does not.
+        vi.setSystemTime(Date.now() + 3 * 3_600_000)
+        await run(() => void world.current.personalTokens.mint({ label: 'thirty', expiresInDays: 30 }))
+        // Thirty days and an hour on, by the world's advance: past the token's expiry by the twin's clock.
+        await run(() => world.current.clock.advance(30 * 86_400_000 + 3_600_000))
+        expect(world.current.personalTokens.list()[0]?.expiresAt).toBeDefined()
+        expect(Date.parse(world.current.personalTokens.list()[0]!.expiresAt!)).toBeLessThan(
+            world.current.personalTokens.nowMs(),
+        )
+        expect(byId('personal-tokens-row')!.getAttribute('data-state')).toBe('expired')
+        expect(byId('personal-tokens-revoke')).toBeNull()
+    })
+
     it('refuses a bad label at once, before it asks a stale second factor for a code', async () => {
         const { world, byId } = await mount({ secondFactor: 'all' })
         await run(() => world.current.signIn(PERSON))

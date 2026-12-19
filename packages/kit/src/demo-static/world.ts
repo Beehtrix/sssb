@@ -1412,6 +1412,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     // person's own tokens, minted in the team they act in. The audit rows are the server's, `personal-token.created` in
     // the active team and `personal-token.revoked` in the token's. Time is the audit's: real time plus the demo's offset.
     const personalTokensTwin: DemoPersonalTokens = {
+        nowMs: () => Date.now() + clockOffsetMs,
         list: () => {
             if (!person) return []
             const nowMs = Date.now() + clockOffsetMs

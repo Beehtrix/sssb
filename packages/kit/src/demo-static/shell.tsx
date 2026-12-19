@@ -469,7 +469,7 @@ export function DemoShell({
                                 // Keyed by person, as the security screen is: another person on this route starts fresh.
                                 key={who.id}
                                 tokens={world.personalTokens.list()}
-                                nowMs={Date.parse(world.clock.worldNowIso)}
+                                nowMs={world.personalTokens.nowMs()}
                                 // A token outlives the session, so a mint asks for a recent second factor, as the server's
                                 // does, but only once its label and expiry are fine, which the server checks first.
                                 onMint={async (input) => {

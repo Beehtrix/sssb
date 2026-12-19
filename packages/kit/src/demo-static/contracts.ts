@@ -202,8 +202,8 @@ export interface DemoWorldOptions {
 /**
  * The signed-in person's personal API tokens in the simulated world (./token-twin.ts): what the profile's section is
  * driven by. The calls are synchronous: a refused move THROWS an Error whose message says why. A mint's is the server's
- * code (`invalid-label`, `invalid-expiry`, `too-many`), or `failed` for a person in no team, which the section shows a
- * reason for; a revoke's is `not-found`.
+ * code (`invalid-label`, `invalid-expiry`, `too-many`), each of which the section words, or `failed` for a person in
+ * no team, for which it shows its generic error; a revoke's is `not-found`.
  */
 export interface DemoPersonalTokens {
     /** Every team's tokens of the person, as the server's list orders them: live first, newest first. */
@@ -212,6 +212,11 @@ export interface DemoPersonalTokens {
     mint: (input: { label: string; expiresInDays: number | null }) => string
     /** Revokes one of their own tokens (reason `owner`); any other id throws `not-found`, as the server's one 404. */
     revoke: (id: string) => void
+    /**
+     * The instant the twin judges a token's status by (real time plus the demo's offset), the one `list` sorts live from
+     * ended by: the section is handed it so the two never disagree.
+     */
+    nowMs: () => number
 }
 
 /**
