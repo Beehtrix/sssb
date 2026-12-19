@@ -1,7 +1,9 @@
+import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AuthUser } from '../../ports/auth'
 import type { CheckContext } from './types'
+import { makeTestTmpDir } from '../tmp-dir'
 
 // The `audit-seam` check's test of the list's subject, over the fixture with a server-only seam swapped in: the check
 // judges that seam's `auditListSubject` as the server reads it, and, when the seam cannot load under Vitest (an app's
@@ -73,8 +75,47 @@ describe("the audit-seam check, on the server-only seam's auditListSubject", () 
             'a person of role restricted in sssb-conformance-home may read the audit list (Docket)',
         ])
         expect(await found({ auditListSubject: { value: trail } })).toEqual([])
-        // No option: the fixture's audit seam exports none, so SSSB's own subject is judged, and passes.
-        expect(await found()).toEqual([])
+    })
+
+    describe('where the server seam does not load', () => {
+        /** An app directory whose server seam source is `source`, and whose seam import throws as `server-only` does. */
+        function appWithServerSeam(source: string): string {
+            const appDir = makeTestTmpDir('audit-seam-server-')
+            mkdirSync(path.join(appDir, 'src/app-config'), { recursive: true })
+            writeFileSync(path.join(appDir, 'src/app-config/server.ts'), source)
+            vi.doMock('@sssb/app-config/server', () => {
+                throw new Error('This module cannot be imported from a Client Component module (server-only)')
+            })
+            return appDir
+        }
+
+        it('fails, with no option, when its source exports auditListSubject', async () => {
+            for (const source of [
+                'export const auditListSubject = () => ({})',
+                'export async function auditListSubject() { return {} }',
+                'const subject = () => ({})\nexport { subject as auditListSubject }',
+            ]) {
+                const appDir = appWithServerSeam(source)
+                await expect(run({ appDir })).rejects.toThrow(
+                    /server seam .* could not load under Vitest and exports auditListSubject, .*auditListSubject option.*opt the check out with a reason/s,
+                )
+                vi.resetModules()
+            }
+        })
+
+        it('judges the audit seam alone when its source does not name it', async () => {
+            const appDir = appWithServerSeam(
+                '// auditListSubject is not exported here\nconst auditListSubject = 1\nexport const note = "auditListSubject"\n',
+            )
+            expect(await found({ appDir })).toEqual([])
+        })
+
+        it("still judges the suite's option when one is given", async () => {
+            const appDir = appWithServerSeam('export const auditListSubject = () => ({})')
+            expect(await found({ appDir, auditListSubject: { value: docket } })).toEqual([
+                'a person of role restricted in sssb-conformance-home may read the audit list (Docket)',
+            ])
+        })
     })
 
     it('reads a server seam that loads as it is, never the option, which stands in only for one that does not', async () => {

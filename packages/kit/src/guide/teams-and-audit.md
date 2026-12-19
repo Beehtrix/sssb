@@ -64,7 +64,7 @@ Read this before touching team management, member roles, or anything that shows 
   conformance suite's `audit-seam` check fails one that admits a stranger: of role `none`, or `restricted` unless the
   org source is `provider`, in an org of nobody's, and of the source's `defaultRole` in your home org. Where your server
   seam cannot load under Vitest (it imports your registry, and so `server-only`), pass the suite the same function over
-  your fakes, `conformanceSuite({ appDir, auditListSubject })`, or the check judges the audit seam's alone. Your `AppSubjectType` names no subject of SSSB's, or the kit does not compile. Under a fixed org source
+  your fakes, `conformanceSuite({ appDir, auditListSubject })`, or the check fails, since a seam that does not load and exports `auditListSubject` goes unjudged. Your `AppSubjectType` names no subject of SSSB's, or the kit does not compile. Under a fixed org source
   the list names people only from your `appPeople` reader (passed to `loadAuditPage`) or a `peopleDirectoryRecords`
   rule: with neither, every actor is "Someone" and the actor filter is hidden. The list passes `authorizedByApp`
   itself.

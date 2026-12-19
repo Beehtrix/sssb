@@ -87,8 +87,9 @@ export interface ConformanceOptions {
      * What the `audit-seam` check judges as the server-only seam's `auditListSubject` (`src/app-config/server.ts`,
      * `ServerAuditListSubjectOf` from `@sssb/kit/core/audit-list`) when that seam does not load under Vitest, as an
      * app's that imports its registry, and so `server-only`, does not. Pass the same function, over your fakes:
-     * `auditListSubject: (user) => deskSubjectFor(user, fakeDesks)`. Without it, and with a seam that does not load, the
-     * check judges the audit seam's `auditListSubject` alone. A seam that loads is judged as it is, and this is not read.
+     * `auditListSubject: (user) => deskSubjectFor(user, fakeDesks)`. Without it, a seam that does not load and whose
+     * source exports `auditListSubject` fails the check (opt the check out with a reason instead); one whose source does
+     * not name it leaves the audit seam's `auditListSubject` to be judged alone. A seam that loads is judged as it is, and this is not read.
      */
     auditListSubject?: ServerAuditListSubjectOf
     /**

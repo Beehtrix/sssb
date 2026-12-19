@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import ts from 'typescript'
 import { expect } from 'vitest'
@@ -92,8 +92,9 @@ async function composedCatalogs(): Promise<Record<string, MessageTree>> {
 /**
  * The seams the list's subject is read from, as the server reads them: the audit seam, and the server-only seam when it
  * loads. An app's server seam often imports its registry, and so `server-only`, which refuses to load under Vitest:
- * then the suite's `auditListSubject` option stands in for its export when the app passes one, and otherwise the audit
- * seam's export is judged alone.
+ * then the suite's `auditListSubject` option stands in for its export when the app passes one. Without the option, a
+ * seam whose source declares or exports `auditListSubject` fails the check (its subject would go unjudged); one whose
+ * source names none leaves the audit seam's export to be judged alone.
  */
 async function listSubjectSeams(context: CheckContext): Promise<AuditListSubjectSeams> {
     const audit: unknown = await import('@sssb/app-config/audit')
@@ -102,9 +103,57 @@ async function listSubjectSeams(context: CheckContext): Promise<AuditListSubject
         server = await import('@sssb/app-config/server')
     } catch {
         const given = context.auditListSubject
+        if (given === undefined && serverSeamExportsAuditListSubject(context.appDir)) {
+            throw new Error(
+                'the server seam (src/app-config/server.ts) could not load under Vitest and exports auditListSubject, ' +
+                    "so the check cannot judge it: pass the suite's auditListSubject option (the same function, over " +
+                    'your fakes) or opt the check out with a reason',
+            )
+        }
         server = given === undefined ? undefined : { auditListSubject: given.value }
     }
     return { audit, server }
+}
+
+/** Where an app keeps its server-only seam, or the fixture's, as a module or a directory's index. */
+const SERVER_SEAM_FILES = [
+    'src/app-config/server.ts',
+    'src/app-config/server.tsx',
+    'src/app-config/server/index.ts',
+    'app-config/server.ts',
+    'app-config/server.tsx',
+    'app-config/server/index.ts',
+]
+
+/**
+ * Whether the server seam's source, parsed with TypeScript, declares `auditListSubject` at its top level with
+ * `export`, or lists it in an `export { … }` clause (a re-export from another module included). A comment or a string
+ * that mentions the name does not count.
+ */
+function serverSeamExportsAuditListSubject(appDir: string): boolean {
+    const relative = SERVER_SEAM_FILES.find((file) => existsSync(path.join(appDir, file)))
+    if (relative === undefined) return false
+    const file = path.join(appDir, relative)
+    const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
+    const NAME = 'auditListSubject'
+    return source.statements.some((statement) => {
+        if (ts.isExportDeclaration(statement)) {
+            const clause = statement.exportClause
+            return (
+                clause !== undefined && ts.isNamedExports(clause) && clause.elements.some((e) => e.name.text === NAME)
+            )
+        }
+        const exported =
+            ts.canHaveModifiers(statement) &&
+            ts.getModifiers(statement)?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)
+        if (!exported) return false
+        if (ts.isVariableStatement(statement)) {
+            return statement.declarationList.declarations.some((d) => ts.isIdentifier(d.name) && d.name.text === NAME)
+        }
+        return (
+            (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) && statement.name?.text === NAME
+        )
+    })
 }
 
 /**
