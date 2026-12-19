@@ -766,19 +766,38 @@ export function rootScriptRun(args, scripts) {
  */
 export const heldReporterArgs = (report) => ['--reporter=default', '--reporter=json', `--outputFile.json=${report}`]
 
+/** pnpm's options that choose which packages a command runs in, and whether it may choose none, with a value or not. */
+const SELECTING_OPTIONS = new Map([
+    ['--filter', true],
+    ['-F', true],
+    ['--filter-prod', true],
+    ['--fail-if-no-match', false],
+])
+
 /**
  * A script run in the packages a filter selects, `pnpm --filter <selector> [options] [run] <script>`: the options that
- * select the packages (everything before the script's name, less `run`) and the script; null for any line without a
- * `--filter` (or `-F`), or one ending in an option.
+ * select the packages (SELECTING_OPTIONS, as a `pnpm <selection> list` takes them; run-only options such as
+ * `--parallel` or `--if-present` dropped) and the script; null for any line without a `--filter` (or `-F`), or one
+ * ending in an option.
  * @param {readonly string[]} args pnpm's arguments
  * @returns {{ selection: string[], script: string } | null}
  */
 export function filteredRun(args) {
     const script = args.at(-1)
     if (script === undefined || script.startsWith('-')) return null
-    if (!args.some((arg) => arg === '--filter' || arg === '-F' || arg.startsWith('--filter='))) return null
-    const selection = args.slice(0, -1)
-    return { selection: selection.at(-1) === 'run' ? selection.slice(0, -1) : selection, script }
+    /** @type {string[]} */
+    const selection = []
+    for (let i = 0; i < args.length - 1; i += 1) {
+        const arg = /** @type {string} */ (args[i])
+        const [name] = arg.split('=', 1)
+        const takesValue = SELECTING_OPTIONS.get(/** @type {string} */ (name))
+        if (takesValue === undefined) continue
+        selection.push(arg)
+        if (takesValue && !arg.includes('=') && i + 1 < args.length - 1)
+            selection.push(/** @type {string} */ (args[(i += 1)]))
+    }
+    if (!selection.some((arg) => /^(?:--filter(?:-prod)?|-F)(?:=|$)/.test(arg))) return null
+    return { selection, script }
 }
 
 /**

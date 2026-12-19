@@ -1982,7 +1982,7 @@ function lintTypecheckUnitGenerated() {
     ]
     if (problems.length > 0) fail(`the CI jobs do not run what this pass ran:\n  ${problems.join('\n  ')}`)
     console.log(
-        `${job}'s checks pass; the scripts it runs (${ran.join(', ')}) and the workflow's own job's (${own.join(', ')}) are verify's, which ran them`,
+        `${job}'s checks pass; the scripts it would run (${ran.join(', ')}, recorded and not run) and the workflow's own job's (${own.join(', ')}) are verify's, which ran them`,
     )
 }
 

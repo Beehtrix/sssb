@@ -874,6 +874,14 @@ describe('the scripts held to the conformance suite', () => {
             script: 'synth',
         })
         expect(filteredRun(['-F', 'a', 'synth'])?.script).toBe('synth')
+        // Run-only options are no part of the selection a `pnpm <selection> list` repeats.
+        expect(
+            filteredRun(['--filter=./a', '--parallel', '--fail-if-no-match', 'run', '--if-present', 'synth']),
+        ).toEqual({
+            selection: ['--filter=./a', '--fail-if-no-match'],
+            script: 'synth',
+        })
+        expect(filteredRun(['--parallel', 'run', 'synth'])).toBeNull()
         expect(filteredRun(['run', 'synth'])).toBeNull()
         expect(filteredRun(['--filter', 'a', 'synth', '--watch'])).toBeNull()
         const policy = { skipFiltered: ['synth'] }
