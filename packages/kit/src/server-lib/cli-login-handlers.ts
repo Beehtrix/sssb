@@ -66,6 +66,7 @@ export async function approveCliLoginPOST(request: Request): Promise<Response> {
                 state: String(body['state'] ?? ''),
                 label: typeof body['label'] === 'string' ? body['label'] : '',
                 expiresInDays: days === null ? null : typeof days === 'number' ? days : Number.NaN,
+                secondFactor: user.sessionSecondFactor !== undefined,
             })
             return Response.json(approved, { headers: { 'cache-control': 'no-store' } })
         } catch (error) {

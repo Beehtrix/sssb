@@ -1176,6 +1176,11 @@ the team they were acting in when they minted it. To offer them, mount the kit's
 takes a token passes SSSB's verifier, `personalTokens` from `@sssb/kit/server-lib/personal-tokens`, to
 `requirePersonCaller`, below. A person's tokens are erased with them and listed, without their hashes, in their copy of
 their data; a token stops when it is revoked, when it expires, and when its person is no longer a member of its team.
+SSSB also revokes a token minted before its person's current membership of its team began (`standing`), one minted
+without a second factor once the deployment requires one of its person (`second-factor`), and, after a database
+restore that undid a revocation, every live token of the tenant (`restore`): it keeps a counter of revocations beside
+the erasure log in storage, which a restore does not touch, so with storage `none` a restore brings revoked tokens back
+(safeinsights/sssb#991). Only a session lists and revokes a person's tokens.
 A stopped token that is sent again is a 401 like any other, and SSSB's verifier writes `sign-in.failed` on its team's
 audit trail, as its owner, with the token as the credential and the reason (`revoked`, `expired` or `standing`), at
 most once per token, about 20 rows per person per team and about 500 per team, in 15 minutes (counted without a lock,
@@ -1228,8 +1233,10 @@ export async function POST(request: Request): Promise<Response> {
   Without the header, the session is read, as `auth.requireUser()` would.
 - **The person's standing is read on every call**, through `abilityActorFromCredential`: a token caller removed or
   demoted is judged as they are now. Their actor never wields `manageAll`, and reaches a session-only subject only where
-  your `nonSessionAdministration` names the token's kind. Which tenant the person's account names is not re-read (no
-  port call reads another account's tenant): revoke a person's tokens when they leave a tenant.
+  your `nonSessionAdministration` names the token's kind. SSSB's auth port also holds the account to the tenant of the
+  token's org: a person whose account names another tenant now has no standing in this one's orgs. A verifier that
+  returns `issuedAt`, when its token was issued, has a token issued before the person's current membership of the org
+  began refused too (someone removed and added again since); SSSB's does.
 - **The cross-site guard still runs first** (`withPortErrors`), for both callers. A command-line tool sends no
   `Sec-Fetch-Site`, and sends a JSON body on a POST, PUT or PATCH; a file goes through a storage upload target, as a
   browser's does.
@@ -1399,7 +1406,7 @@ first value, which is what real mode required before the switches existed.
   transport or the CodeBuild runner needs it, `AWS_REGION`, and `SssbApp` builds no storage bucket and grants the server
   no S3 access. SSSB itself stores nothing but what personal data needs: with storage `none` there is no copy of a
   person's data for them (export is unavailable) and no erasure log, so a database restore brings erased people back
-  for good. Your app's uploads, attachments and job artifacts store the rest, and each call
+  for good, and the personal API tokens revoked since the backup with them. Your app's uploads, attachments and job artifacts store the rest, and each call
   through the absent port throws, a job handler's too (on `jobs: 'in-process'` the job is recorded `failed` with that
   message). Switching
   a deployed stack from `s3` to `none` takes the bucket out of the stack: a `production: true` deployment retains it,

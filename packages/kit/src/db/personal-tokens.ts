@@ -11,8 +11,12 @@ import type { DB } from './schema'
  * (../server-lib/personal-tokens.ts) is the only caller, and it alone sees a token's text; here there is only its hash.
  */
 
-/** Why a token stopped: the CHECK's list (0039). */
-export type PersonalTokenRevokedReason = 'owner' | 'standing' | 'member-removed'
+/**
+ * Why a token stopped: the CHECK's list (0039, and 0042's `restore` and `second-factor`). `restore`: a database restore
+ * was detected, and every live token of the tenant was revoked (../server-lib/personal-token-restore-guard.ts);
+ * `second-factor`: minted without a second factor, and the deployment now requires one of its person.
+ */
+export type PersonalTokenRevokedReason = 'owner' | 'standing' | 'member-removed' | 'restore' | 'second-factor'
 
 /** A token as its owner's list shows it: never its hash. */
 export interface PersonalTokenRow {
@@ -28,12 +32,20 @@ export interface PersonalTokenRow {
     revokedReason: PersonalTokenRevokedReason | null
 }
 
-/** A live token found by its hash: whose it is and where it acts. */
-export interface LivePersonalToken {
+/** A token found by its hash: whose it is and where it acts. */
+export interface PersonalTokenOwner {
     id: string
     tenantId: string
     orgId: string
     userId: string
+}
+
+/** A live token found by its hash: whose it is, where it acts, when it was minted and whether with a second factor. */
+export interface LivePersonalToken extends PersonalTokenOwner {
+    /** When it was minted (the row's `created_at`), as an ISO string. */
+    createdAt: string
+    /** Whether the minting session had passed a second factor (0042); `false` for every token minted before it. */
+    secondFactor: boolean
 }
 
 /** How long a token's `last_used_at` is left alone after it is written: a busy CLI is not a write per request. */
@@ -97,6 +109,8 @@ export interface NewPersonalToken {
     /** The token's SHA-256, 64 lowercase hex digits. */
     hash: string
     expiresAt: Date | null
+    /** Whether the session that minted it, or approved its login, had passed a second factor. */
+    secondFactor: boolean
     /** Who the audit row names as having minted it, with the credential they came with; the owner, normally. */
     audit: { actorUserId: string; credential?: Credential | null; via?: string }
 }
@@ -150,6 +164,7 @@ export async function insertPersonalToken(
                 eb.cast<string>(eb.val(token.label), 'text').as('label'),
                 eb.cast<string>(eb.val(token.hash), 'text').as('token_hash'),
                 eb.cast<string | null>(eb.val(token.expiresAt?.toISOString() ?? null), 'timestamptz').as('expires_at'),
+                eb.cast<boolean>(eb.val(token.secondFactor), 'boolean').as('second_factor'),
             ])
             .where(({ not, exists, selectFrom }) =>
                 not(
@@ -212,7 +227,7 @@ export async function insertPersonalToken(
             )
         const row = await trx
             .insertInto('personal_tokens')
-            .columns(['tenant_id', 'org_id', 'user_id', 'label', 'token_hash', 'expires_at'])
+            .columns(['tenant_id', 'org_id', 'user_id', 'label', 'token_hash', 'expires_at', 'second_factor'])
             .expression(source)
             .returning(LISTED)
             .executeTakeFirst()
@@ -289,7 +304,7 @@ export async function findAndTouchLivePersonalToken(
     return db.withTenant(tenantId, async (trx) => {
         const found = await trx
             .selectFrom('personal_tokens')
-            .select(['id', 'tenant_id', 'org_id', 'user_id'])
+            .select(['id', 'tenant_id', 'org_id', 'user_id', 'created_at', 'second_factor'])
             .where('tenant_id', '=', tenantId)
             .where('token_hash', '=', hash)
             .where('revoked_at', 'is', null)
@@ -310,7 +325,14 @@ export async function findAndTouchLivePersonalToken(
                 ]),
             )
             .execute()
-        return { id: found.id, tenantId: found.tenant_id, orgId: found.org_id, userId: found.user_id }
+        return {
+            id: found.id,
+            tenantId: found.tenant_id,
+            orgId: found.org_id,
+            userId: found.user_id,
+            createdAt: iso(found.created_at)!,
+            secondFactor: found.second_factor === true,
+        }
     })
 }
 
@@ -323,7 +345,7 @@ export async function findAndTouchLivePersonalToken(
 const DEAD_TOKEN_RECORDED_DAYS = 7
 
 /** A token whose hash matched a row that is no longer live: whose it is, where it acted, and why it stopped. */
-export interface DeadPersonalToken extends LivePersonalToken {
+export interface DeadPersonalToken extends PersonalTokenOwner {
     /** `revoked` when it was revoked (whether or not it has also expired), else `expired`. */
     reason: 'revoked' | 'expired'
     /** Why it was revoked (the row's `revoked_reason`), or null for a token that only expired. */
@@ -454,6 +476,54 @@ export async function revokePersonalToken(
         await recordRevocation(db, trx, revoked, input.reason, input.by, userId)
         return true
     })
+}
+
+/**
+ * Revokes the token `id` of the tenant if it is still live (not revoked, not expired), with its audit row in the same
+ * transaction, and returns whether it did: for SSSB itself revoking one token it refused (`second-factor`).
+ */
+export async function revokeLivePersonalToken(
+    db: DbPort,
+    input: { tenantId: string; id: string; reason: PersonalTokenRevokedReason; by: RevokedBy },
+): Promise<boolean> {
+    const { tenantId, id } = input
+    return db.withTenant(tenantId, async (trx) => {
+        const revoked = await trx
+            .updateTable('personal_tokens')
+            .set({ revoked_at: family.currentTime(), revoked_reason: input.reason })
+            .where('tenant_id', '=', tenantId)
+            .where('id', '=', id)
+            .where('revoked_at', 'is', null)
+            .where((eb) => eb.or([eb('expires_at', 'is', null), eb('expires_at', '>', family.currentTime())]))
+            .returning(['id', 'org_id', 'user_id'])
+            .executeTakeFirst()
+        if (!revoked) return false
+        await recordRevocation(db, trx, revoked, input.reason, input.by, revoked.user_id)
+        return true
+    })
+}
+
+/**
+ * Revokes every live token of the tenant, each with its audit row, in the transaction `trx` (the restore guard's,
+ * ../server-lib/personal-token-restore-guard.ts), and returns how many.
+ */
+export async function revokeEveryLivePersonalTokenIn(
+    db: DbPort,
+    trx: Transaction<DB>,
+    tenantId: string,
+    reason: PersonalTokenRevokedReason,
+    by: RevokedBy,
+): Promise<number> {
+    const revoked = await trx
+        .updateTable('personal_tokens')
+        .set({ revoked_at: family.currentTime(), revoked_reason: reason })
+        .where('tenant_id', '=', tenantId)
+        .where('revoked_at', 'is', null)
+        .where((eb) => eb.or([eb('expires_at', 'is', null), eb('expires_at', '>', family.currentTime())]))
+        .returning(['id', 'org_id', 'user_id'])
+        .execute()
+    for (const row of revoked) await recordRevocation(db, trx, row, reason, by, row.user_id)
+    return revoked.length
 }
 
 /**

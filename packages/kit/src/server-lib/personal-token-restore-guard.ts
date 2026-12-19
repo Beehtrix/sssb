@@ -1,0 +1,159 @@
+import { createHmac, timingSafeEqual } from 'node:crypto'
+import { beforeDeadline, type DrainBudget, resolveDrainBudget } from '../db/drain-budget'
+import { type RestoreGuardStep, stepRestoreGuard } from '../db/personal-token-restore-guard'
+import { allTenantIds } from '../db/tenant-lookup'
+import type { DbPort } from '../ports/db'
+import type { StoragePort } from '../ports/storage'
+import { checkErasureLogKey, ERASURE_LOG_PREFIX, type ErasureLogDeps } from './erasure-log'
+
+/**
+ * THE RESTORE GUARD for personal API tokens (safeinsights/sssb#991; `docs/decisions/2026-12-19-personal-token-hardening.md`
+ * in SSSB's repository). A database restore brings back every token revoked since the backup was taken, live again.
+ * Nothing in the restored database can say so, so the guard keeps a counter in two places: a row per tenant
+ * (`personal_token_restore_guard.beat`, migration 0042) and an object in storage, beside the erasure log, which a
+ * database restore does not touch.
+ *
+ * On each tick, per tenant (../db/personal-token-restore-guard.ts `stepRestoreGuard`): every revocation not yet noted
+ * is noted, and when there was one the counter in the database moves on by one; only once that has committed is the
+ * counter written to storage. So storage never holds a value the database had not committed, and the database's
+ * counter only grows: storage AHEAD of the database means the database was restored to before a revocation the guard
+ * had counted. Then every live token of the tenant is revoked (reason `restore`, recorded as `personal-token.revoked` by
+ * `system:personal-tokens`), and every person mints again; the tokens minted after the backup were lost with their rows
+ * anyway. A warning says so in the server's log.
+ *
+ * What it misses: a revocation no tick noted before the restore (a backup, a revocation and a restore within one tick's
+ * interval). A storage read that is out of date only makes storage look behind, which never revokes anything; a write
+ * that fails leaves the database ahead, and the next tick writes it. With storage `none` there is no guard, as there is
+ * no erasure log: a restore then brings revoked tokens back.
+ *
+ * THE OBJECT. `personal-data-log/personal-tokens/<tenant id>.json`: `{ version: 1, tenantId, beat, mac }`, the MAC an
+ * HMAC-SHA256 under `ERASURE_LOG_KEY` of the tenant and the counter, so an object someone else put in the bucket is
+ * never acted on. One that is not shaped as one, or whose MAC does not verify (a changed key), is taken for none, with a
+ * warning, and written over. It is under the erasure log's prefix, which no lifecycle rule may expire, and outside any
+ * tenant's directory of entries (`personal-data-log/<tenant id>/`), so the erasure log's listing never meets it.
+ */
+
+/** Where a tenant's counter lives in storage. */
+export function restoreGuardObjectKey(tenantId: string): string {
+    return `${ERASURE_LOG_PREFIX}personal-tokens/${tenantId}.json`
+}
+
+interface StoredBeat {
+    version: 1
+    tenantId: string
+    beat: number
+    mac: string
+}
+
+function beatMac(key: string, tenantId: string, beat: number): string {
+    return createHmac('sha256', key).update(`personal-token-beat:v1|${tenantId}|${beat}`, 'utf8').digest('hex')
+}
+
+/** The counter storage holds for the tenant, or null for none (no object, or one this deployment did not write). */
+async function readBeat(storage: StoragePort, key: string, tenantId: string): Promise<number | null> {
+    const object = await storage.get(restoreGuardObjectKey(tenantId))
+    if (!object) return null
+    let value: Partial<StoredBeat> | null
+    try {
+        value = JSON.parse(new TextDecoder().decode(object.body)) as Partial<StoredBeat>
+    } catch {
+        value = null
+    }
+    const beat = value?.beat
+    if (
+        value?.version !== 1 ||
+        value.tenantId !== tenantId ||
+        typeof beat !== 'number' ||
+        !Number.isSafeInteger(beat) ||
+        beat < 0 ||
+        typeof value.mac !== 'string'
+    ) {
+        console.warn(
+            `SSSB personal tokens: the restore guard's object for tenant ${tenantId} is not one it wrote; writing over it`,
+        )
+        return null
+    }
+    const expected = Buffer.from(beatMac(key, tenantId, beat), 'hex')
+    const given = Buffer.from(value.mac, 'hex')
+    if (expected.length !== given.length || !timingSafeEqual(expected, given)) {
+        console.warn(
+            `SSSB personal tokens: the restore guard's object for tenant ${tenantId} was not written with this key; writing over it`,
+        )
+        return null
+    }
+    return beat
+}
+
+async function writeBeat(storage: StoragePort, key: string, tenantId: string, beat: number): Promise<void> {
+    const stored: StoredBeat = { version: 1, tenantId, beat, mac: beatMac(key, tenantId, beat) }
+    await storage.put(restoreGuardObjectKey(tenantId), JSON.stringify(stored), 'application/json')
+}
+
+/**
+ * One tenant's step: reads storage's counter, steps the database (`stepRestoreGuard`), and writes the database's counter
+ * to storage when it moved, or when storage holds none or one behind it. Throws what the store, the key or the database
+ * throws; a step that threw after the database committed is finished by the next tick.
+ */
+export async function guardTenantPersonalTokens(
+    db: DbPort,
+    log: ErasureLogDeps,
+    tenantId: string,
+): Promise<RestoreGuardStep> {
+    const key = checkErasureLogKey(await log.key())
+    const stored = await readBeat(log.storage, key, tenantId)
+    const step = await stepRestoreGuard(db, tenantId, stored)
+    if (step.kind === 'restored') {
+        console.warn(
+            `SSSB personal tokens: tenant ${tenantId}'s database was restored to before a revocation the restore guard had counted; ` +
+                `every live personal API token there was revoked (${step.revoked}), and each person mints again`,
+        )
+    }
+    if (step.kind !== 'clean' || stored === null || stored < step.beat) {
+        await writeBeat(log.storage, key, tenantId, step.beat)
+    }
+    return step
+}
+
+/** What one tick's guard did. */
+export interface RestoreGuardResult {
+    /** Tenants stepped. */
+    tenants: number
+    /** Tenants where a restore was detected, and every live token revoked. */
+    restored: number
+    /** Tenants whose step failed (the store, the key or the database): stepped again next tick. */
+    failed: number
+    /** Tenants left for a later tick by the deadline. */
+    deferred: number
+}
+
+/**
+ * The guard over every tenant, for the scheduled tick (./personal-data-tick.ts), where storage keeps the erasure log.
+ * Each tenant's step is one storage read, one short transaction and, when something moved, one write. The deadline is
+ * checked before each tenant; past it, the rest are `deferred`. A tenant's failure is a warning, and the others go on.
+ */
+export async function runPersonalTokenRestoreGuard(
+    db: DbPort,
+    log: ErasureLogDeps,
+    budget?: DrainBudget,
+): Promise<RestoreGuardResult> {
+    const bound = resolveDrainBudget(budget)
+    const result: RestoreGuardResult = { tenants: 0, restored: 0, failed: 0, deferred: 0 }
+    const tenants = await allTenantIds(db)
+    for (const [index, { id }] of tenants.entries()) {
+        if (!beforeDeadline(bound)) {
+            result.deferred = tenants.length - index
+            break
+        }
+        try {
+            const step = await guardTenantPersonalTokens(db, log, id)
+            result.tenants++
+            if (step.kind === 'restored') result.restored++
+        } catch (error) {
+            result.failed++
+            console.warn(
+                `SSSB personal tokens: the restore guard's step failed in tenant ${id}: ${error instanceof Error ? error.message : String(error)}`,
+            )
+        }
+    }
+    return result
+}

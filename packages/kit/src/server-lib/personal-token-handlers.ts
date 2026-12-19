@@ -112,6 +112,7 @@ export async function mintPersonalTokenPOST(request: Request): Promise<Response>
                 label,
                 expiresAt,
                 credential: { kind: 'session', id: null },
+                secondFactor: user.sessionSecondFactor !== undefined,
             })
             return Response.json(issued, { status: 201, headers: { 'cache-control': 'no-store' } })
         } catch (error) {

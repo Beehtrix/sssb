@@ -71,7 +71,10 @@ Read this before touching sign-in, the security page, the second-factor setting,
   activates it on the dashboard's Updates page: confirm it on each instance before you go live (cutover
   row `auth-second-factor`). The real auth adapter logs `SSSB auth: Clerk reverification is off` when the instance says
   so: alert on it.
-- Turning the setting on revokes no token minted before, and credentials with no session, personal tokens and inbound
-  mail, are not covered by it or by the step-up.
+- Credentials with no session, personal tokens and inbound mail, are not covered by the setting or by the step-up. A
+  personal token records whether the session that minted it had passed a second factor; one that had not is revoked
+  on its next use once the setting requires a factor of its person (its list says `second-factor`), so turning the
+  setting on reaches tokens minted before it. A token your own login issues carries the mark only if you pass
+  `secondFactor` to `issuePersonalToken` (the callers-and-tokens topic).
 - An account with no factor set up is protected only once its owner sets one up: whoever holds its password can sign
   in as pending and enrol first.

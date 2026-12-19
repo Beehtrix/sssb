@@ -104,6 +104,13 @@ export interface MemberStanding {
      * configured port checks against the org row's binding. Absent under a fixed org source.
      */
     providerOrgId?: string
+    /**
+     * When this membership began (an ISO time), where the provider says: a person removed and added again has a later
+     * one. A credential issued before it was issued to an earlier membership, and has no standing
+     * (`abilityActorFromCredential`, safeinsights/sssb#1009). Absent where the adapter cannot say (a fixed org source,
+     * a seeded simulated membership), and then not judged.
+     */
+    memberSince?: string
 }
 
 /** An org the current user belongs to; `role` is their role in THAT org (drives the OrgSwitcher). */
@@ -375,6 +382,13 @@ export interface AuthPort {
      * signed in, and wherever nothing is required. Optional, as `pendingSecondFactor` is.
      */
     secondFactorCoversPerson?(): Promise<boolean>
+    /**
+     * Whether the deployment requires a second factor of the person `userId` in the tenant `tenantSlug`, judged as a
+     * session of theirs would be (every team of theirs in the tenant, and their role in each) without one: for a
+     * credential minted without a second factor (SSSB's personal API tokens, safeinsights/sssb#985). False wherever
+     * nothing is required, and for a person with no team in the tenant. Optional, as `secondFactorCoversPerson` is.
+     */
+    secondFactorCoversAccount?(tenantSlug: string, userId: string): Promise<boolean>
 
     // ---- Personal-data requests (ADR-0016) ----
     // The call site is the framework's personal-data service, which erases or exports a person (safeinsights/sssb#101:

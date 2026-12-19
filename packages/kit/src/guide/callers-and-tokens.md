@@ -14,10 +14,13 @@ Read this before accepting a personal API token, a service key, a machine upload
   tokens with them, and lists them (never the hash) in their copy of their data. A token is refused once its person is
   no longer a member of its team; SSSB revokes it then when the team's member list confirms they left (never under a
   fixed org source, whose teams list no one), and at once when a manager removes them through the kit's team handler.
-  A token a person left unused while out of the team works again if they rejoin before it is revoked. A token never
-  mints another, never wields `manageAll`, and reaches a session-only subject only where your
-  `nonSessionAdministration` names `api-token`. Restoring a database backup brings back tokens revoked after it was
-  taken: after a restore, have people revoke their tokens and mint new ones.
+  A token minted before its person's current membership of its team began (removed and added again since, at the
+  identity provider directly) is refused and revoked. A token never mints, lists or revokes tokens (only a session
+  does), never wields `manageAll`, and reaches a session-only subject only where your `nonSessionAdministration` names
+  `api-token`. After a database restore, the scheduled tick revokes every live token of a tenant where one had been
+  revoked since the backup, and each person mints again: SSSB keeps a counter of revocations beside the erasure log, in
+  storage, which a restore does not touch. With storage `none` nothing is kept, and a restore brings revoked tokens
+  back.
 - SSSB ships a command-line login a CLI on the person's own machine runs (OAuth's for a native app, with PKCE): the
   CLI listens on `127.0.0.1` or `[::1]`, opens your approval page with its loopback `redirect_uri` (path `/callback`), an `S256`
   `code_challenge`, a `state` and a `label`, the person approves from their session, and the CLI trades the one-time
@@ -34,7 +37,10 @@ Read this before accepting a personal API token, a service key, a machine upload
   spends it, and a person no longer in the team gets nothing for theirs), and is erased with its person; the token's audit row says `via: 'cli-login'`. Your CLI copies SSSB's
   reference client (SSSB's recipe `cli-login`).
 - A login your app approves itself (a device login, say) issues its token with
-  `issuePersonalToken({ tenantId, orgId, userId, label, expiresAt })` from `@sssb/kit/server-lib/personal-tokens`. The
+  `issuePersonalToken({ tenantId, orgId, userId, label, expiresAt, secondFactor })` from
+  `@sssb/kit/server-lib/personal-tokens`, `secondFactor` being `user.sessionSecondFactor !== undefined` read in the
+  approval and kept with it until the token is issued: a token issued without it is revoked once the deployment
+  requires a second factor of its person. The
   approval is a request from the person's own session that calls
   `authorize(user, orgId, 'create', { type: 'PersonalToken', ownerId: user.id, orgId })` and the step-up
   (`if (await auth.secondFactorCoversPerson?.()) requireRecentSecondFactor(user, { maxAgeMinutes: 10 })`), with the
@@ -51,11 +57,13 @@ Read this before accepting a personal API token, a service key, a machine upload
   object); one written in the route fails the check. Its `header` is `x-` and
   lowercase letters, digits and hyphens, never `Authorization`, which the distribution replaces; `verify(token)` returns
   the person, tenant, org and credential (`kind` one of your `AppPersonCredentialKind`s, never SSSB's `api-token`, `id`
-  the token row's), or null. Its optional `standingLost(credential)` is told when a token verified but its person is no
-  longer a member of its org, before the 401, so a store can revoke it.
+  the token row's), and optionally `issuedAt`, when the token was issued, or null. A token issued before its person's
+  current membership of the org began is refused. Its optional `standingLost(credential)` is told when a token verified
+  but its person is no longer a member of its org, or it was issued before their membership began, before the 401, so a
+  store can revoke it.
   With the header present the token decides: one that does not verify, or a person no longer a member, is a 401, never
-  the session. Without it, the session is read. Revoke a person's tokens when they leave a tenant: their standing is
-  re-read by org, never which tenant their account names. The cross-site guard still runs first, so a token caller sends a JSON
+  the session. Without it, the session is read. A person whose account names another tenant now has no standing in
+  this one's orgs, so their tokens there are refused. The cross-site guard still runs first, so a token caller sends a JSON
   body on a POST, PUT or PATCH. Never resolve a token in a helper of your own: one that reads the header through
   `headers()` inside itself passes the check unseen, which is the shape this rule replaces. A login trade (a route that
   turns a one-time code a signed-in person approved into a token) acts as nobody. A command-line login's is the kit's

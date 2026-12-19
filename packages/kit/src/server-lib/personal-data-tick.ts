@@ -3,9 +3,15 @@ import { type PersonalDataDrainResult, runDuePersonalDataRequests } from '../db/
 import type { DbPort } from '../ports/db'
 import { type ErasureLogVerdicts, type PersonalDataRunDeps, runPersonalDataRequest } from './personal-data'
 import { type ErasureReplayResult, runErasureReplay } from './personal-data-replay'
+import { type RestoreGuardResult, runPersonalTokenRestoreGuard } from './personal-token-restore-guard'
 
 /** What the scheduled tick's personal-data work did, and left, half by half. */
 export interface PersonalDataTickResult {
+    /**
+     * The personal API tokens' restore guard (./personal-token-restore-guard.ts, safeinsights/sssb#991); null where no
+     * erasure log is kept (storage `none`), beside which it keeps its counter.
+     */
+    tokenRestoreGuard: RestoreGuardResult | null
     /**
      * The erasure half of the drain; an erasure released at its deadline (`erase.deadline`), or left for the replay to
      * resume (`erase.replay`), counts as `deferred`.
@@ -30,6 +36,9 @@ export interface PersonalDataTickResult {
  * The scheduled tick's personal-data work (safeinsights/sssb#101, #388), in its fixed order, each part in its own
  * budget (`runScheduledTick` passes the windows of ../db/drain-budget.ts; a part given none is unbounded):
  *
+ * 0. the personal API tokens' RESTORE GUARD (`runPersonalTokenRestoreGuard`, ./personal-token-restore-guard.ts),
+ *    where an erasure log is kept, within the erasures' window: a storage read and a short transaction per tenant,
+ *    which revokes every live token of a tenant whose database was restored to before a revocation it had counted;
  * 1. the due ERASURES (`runDuePersonalDataRequests`, kind `erase`): a hold that is over, a backoff that ran out, a
  *    settle pass;
  * 2. the REPLAY after a backup restore (`runErasureReplay`, ./personal-data-replay.ts), where an erasure log is kept:
@@ -81,6 +90,18 @@ export async function runPersonalDataTick(
         // little of the tick left; an erasure released at its deadline, or left to the replay.
         return outcome.outcome === 'skipped' && outcome.reason !== undefined ? ('deferred' as const) : ('ran' as const)
     }
+    // First: a token a restore brought back acts as its person until the guard revokes it.
+    let tokenRestoreGuard: RestoreGuardResult | null = null
+    if (deps.erasureLog) {
+        try {
+            tokenRestoreGuard = await runPersonalTokenRestoreGuard(db, deps.erasureLog, budgets.erasures)
+        } catch (error) {
+            // Listing the tenants failed: the erasures behind it still run, and the next tick guards again.
+            console.warn(
+                `SSSB personal tokens: the restore guard did not run: ${error instanceof Error ? error.message : String(error)}`,
+            )
+        }
+    }
     const erasures = await runDuePersonalDataRequests(db, now, run, budgets.erasures, ['erase'])
     let erasureReplay: ErasureReplayResult | null = null
     if (deps.erasureLog) {
@@ -121,5 +142,5 @@ export async function runPersonalDataTick(
             `SSSB personal data: ${overdue} request(s) have been due for a day or more (erasures ${erasures.overdue}, exports ${exports.overdue}); each is run on a tick that has time for it`,
         )
     }
-    return { erasures, erasureReplay, exports, exportsLeftForTime: leftForTime }
+    return { tokenRestoreGuard, erasures, erasureReplay, exports, exportsLeftForTime: leftForTime }
 }

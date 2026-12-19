@@ -352,8 +352,12 @@ interface PersonalTokensTable {
     expires_at: ColumnType<Date | string | null, Date | string | null | undefined, never>
     last_used_at: ColumnType<Date | string | null, Date | string | null | undefined, Date | string | null>
     revoked_at: ColumnType<Date | string | null, Date | string | null | undefined, Date | string | null>
-    /** `owner`, `standing` or `member-removed`, set with `revoked_at` (CHECK). */
+    /** `owner`, `standing`, `member-removed`, `restore` or `second-factor`, set with `revoked_at` (CHECK). */
     revoked_reason: ColumnType<string | null, string | null | undefined, string | null>
+    /** Whether the minting session had passed a second factor (0042). Set at insert alone. */
+    second_factor: ColumnType<boolean, boolean | undefined, never>
+    /** Whether the restore guard has counted this revocation (0042). */
+    revocation_noted: ColumnType<boolean, boolean | undefined, boolean>
 }
 
 /** A command-line login's one-time code (migration 0040, safeinsights/sssb#108): its hash, never the code. */
@@ -373,6 +377,14 @@ interface CliLoginCodesTable {
     expires_in_days: number | null
     created_at: ColumnType<Date | string, Date | string | undefined, never>
     expires_at: ColumnType<Date | string, Date | string, never>
+    /** Whether the approving session had passed a second factor (0042), for the token the trade issues. */
+    second_factor: ColumnType<boolean, boolean | undefined, never>
+}
+
+/** The restore guard's counter, one row per tenant (0042, ../personal-token-restore-guard.ts). */
+interface PersonalTokenRestoreGuardTable {
+    tenant_id: string
+    beat: ColumnType<string | number, string | number | undefined, string | number>
 }
 
 interface ServiceKeysTable {
@@ -408,6 +420,7 @@ export interface DB extends AppTables {
     people_directory: PeopleDirectoryTable
     personal_tokens: PersonalTokensTable
     cli_login_codes: CliLoginCodesTable
+    personal_token_restore_guard: PersonalTokenRestoreGuardTable
     personal_data_replay_scans: PersonalDataReplayScansTable
     personal_data_replay_targets: PersonalDataReplayTargetsTable
     webhook_replay_claims: WebhookReplayClaimsTable

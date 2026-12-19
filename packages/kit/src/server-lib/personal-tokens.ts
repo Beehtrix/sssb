@@ -1,14 +1,17 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { auth, db } from '../adapters/index'
 import { describeFailure } from '../adapters/people-directory'
+import { issuedBeforeMembership } from '../authz/authorize'
 import type { Credential } from '../core/abilities'
 import { orgIdentityForId } from '../db/org-lookup'
+import { tenantSlugForId } from '../db/personal-data-lookups'
 import {
     type PersonalTokenRow,
     insertPersonalToken,
     listPersonalTokens,
     revokePersonalToken,
     revokePersonalTokensInTeam,
+    revokeLivePersonalToken,
     findAndTouchLivePersonalToken,
     findDeadPersonalToken,
 } from '../db/personal-tokens'
@@ -81,6 +84,33 @@ const KEPT_MAX = 1_000
 const keptUntil = new Map<string, number>()
 
 /**
+ * How long a person the deployment does not require a second factor of is not asked about again, for a token minted
+ * without one: each ask reads their teams from the identity provider. In this process only.
+ */
+const UNCOVERED_RECHECK_MS = 5 * 60 * 1_000
+/** The most people {@link uncoveredUntil} remembers; past it, it forgets them all. */
+const UNCOVERED_MAX = 1_000
+/** `<tenant id> <user id>` → until when a token of theirs minted without a second factor is not asked about. */
+const uncoveredUntil = new Map<string, number>()
+
+/**
+ * Whether the deployment requires a second factor of the owner of a token minted without one (safeinsights/sssb#985),
+ * asked of the auth port and remembered for {@link UNCOVERED_RECHECK_MS} when it does not. Throws what the port throws.
+ */
+async function secondFactorNowRequired(tenantId: string, userId: string): Promise<boolean> {
+    if (!auth.secondFactorCoversAccount) return false
+    const key = `${tenantId} ${userId}`
+    const now = Date.now()
+    if ((uncoveredUntil.get(key) ?? 0) > now) return false
+    const tenantSlug = await tenantSlugForId(db, tenantId)
+    if (tenantSlug === null) return false
+    if (await auth.secondFactorCoversAccount(tenantSlug, userId)) return true
+    if (uncoveredUntil.size >= UNCOVERED_MAX) uncoveredUntil.clear()
+    uncoveredUntil.set(key, now + UNCOVERED_RECHECK_MS)
+    return false
+}
+
+/**
  * Why {@link issuePersonalToken} refused: a 400 for the first two, a 409 for `too-many` and `erasing`, and a 503 for
  * `late` (the mint took more than two minutes by the database's clock, or the server's clock runs ahead of it): ask
  * again.
@@ -136,6 +166,12 @@ export interface IssuePersonalTokenInput {
      */
     credential?: Credential | null
     /**
+     * Whether the session that minted it, or approved the login that issues it, had passed a second factor
+     * (`user.sessionSecondFactor !== undefined`). A token issued without one is revoked once the deployment requires a
+     * second factor of its person (reason `second-factor`). Absent reads as `false`.
+     */
+    secondFactor?: boolean
+    /**
      * How the token was asked for, recorded on the audit row as `via`: a lower-case slug of up to 32 characters, such as
      * SSSB's `cli-login`. Absent for a mint on the profile.
      */
@@ -159,7 +195,8 @@ export interface IssuedPersonalToken {
  *     const orgId = await orgIdForSlug(db, tenantId, user.orgSlug)
  *     authorize(user, orgId, 'create', { type: 'PersonalToken', ownerId: user.id, orgId })
  *     if (await auth.secondFactorCoversPerson?.()) requireRecentSecondFactor(user, { maxAgeMinutes: 10 })
- *     const { token } = await issuePersonalToken({ tenantId, orgId, userId: user.id, label, expiresAt })
+ *     const secondFactor = user.sessionSecondFactor !== undefined
+ *     const { token } = await issuePersonalToken({ tenantId, orgId, userId: user.id, label, expiresAt, secondFactor })
  *
  * That is how SSSB's own handler mints one (`mintPersonalTokenPOST`). An app's command-line login (a loopback or
  * device login it approves in a page of its own) authorizes and steps up the same way in its APPROVAL, then calls this
@@ -201,6 +238,7 @@ export async function issuePersonalToken(input: IssuePersonalTokenInput): Promis
         label,
         hash: hashOf(token),
         expiresAt,
+        secondFactor: input.secondFactor === true,
         audit: {
             actorUserId: userId,
             credential: input.credential ?? null,
@@ -326,11 +364,33 @@ export const personalTokens: PersonCredentialVerifier = Object.freeze({
             await withinRefusalBudget(refused(tenantId, hash))
             return null
         }
+        if (!live.secondFactor) {
+            // Minted without a second factor: refused, and revoked so its owner's list says why, once the deployment
+            // requires one of its person. A read that fails refuses this call and revokes nothing.
+            let required: boolean
+            try {
+                required = await secondFactorNowRequired(live.tenantId, live.userId)
+            } catch (error) {
+                console.error(`[personal-tokens] a token's second factor was not judged: ${describeFailure(error)}`)
+                return null
+            }
+            if (required) {
+                await revokeLivePersonalToken(db, {
+                    tenantId: live.tenantId,
+                    id: live.id,
+                    reason: 'second-factor',
+                    by: { actorUserId: TOKENS_ACTOR },
+                })
+                await withinRefusalBudget(refused(tenantId, hash))
+                return null
+            }
+        }
         return {
             userId: live.userId,
             tenantId: live.tenantId,
             orgId: live.orgId,
             credential: { kind: PERSONAL_TOKEN_KIND, id: live.id },
+            issuedAt: live.createdAt,
         }
     },
     async standingLost(verified: VerifiedPersonCredential): Promise<void> {
@@ -356,6 +416,19 @@ export const personalTokens: PersonCredentialVerifier = Object.freeze({
         if (!org) return
         const members = await auth.listMembers(org.slug, { tenantId: verified.tenantId })
         if (members.length === 0 || members.some((m) => m.status === 'active' && m.id === verified.userId)) {
+            // Listed: refused because the token was issued to an earlier membership (safeinsights/sssb#1009), which
+            // the standing read again says for certain, so it is revoked; or for a state that may pass (a ban), kept.
+            // Only this token: their tokens of the membership they hold now are theirs to keep.
+            const standing = await auth.getMember(org.slug, verified.userId, { tenantId: verified.tenantId })
+            if (standing && issuedBeforeMembership(verified.issuedAt, standing.memberSince)) {
+                await revokeLivePersonalToken(db, {
+                    tenantId: verified.tenantId,
+                    id: verified.credential.id,
+                    reason: 'standing',
+                    by: { actorUserId: TOKENS_ACTOR },
+                })
+                return
+            }
             if (keptUntil.size >= KEPT_MAX) keptUntil.clear()
             keptUntil.set(verified.credential.id, now + KEPT_RECHECK_MS)
             return
