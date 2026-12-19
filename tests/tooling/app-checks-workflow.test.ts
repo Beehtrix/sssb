@@ -1,8 +1,9 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
+import { makeTestTmpDir } from '../support/tmp-dir'
 
 /**
  * The reusable workflow (.github/workflows/app-checks.yml, ADR-0014 P10) and this repository's call to it from
@@ -581,15 +582,23 @@ describe('the integration fast path', () => {
         for (const step of keep) expect(step.if).toBe(`\${{ ${HEAVY} && github.ref == 'refs/heads/main' }}`)
     })
 
-    // The script itself, as the runner runs it.
+    // The script itself, as the runner runs it. The answer the workflow reads is the one in $GITHUB_OUTPUT, so that is
+    // the one judged, each case with a file of its own (never the runner's, when this suite runs in CI); what it prints
+    // must say the same.
     const decide = (env: Record<string, string>) => {
+        const output = path.join(makeTestTmpDir('sssb-int-pr-'), 'output')
+        writeFileSync(output, '')
         const result = spawnSync('bash', [path.join(ROOT, '.github/scripts/int-pr.sh')], {
-            // The runner's environment, with the script's two inputs only as each case gives them.
-            env: { ...process.env, EVENT_NAME: '', BASE_REF: '', ...env },
+            // The runner's environment, with the script's inputs only as each case gives them.
+            env: { ...process.env, EVENT_NAME: '', BASE_REF: '', GITHUB_OUTPUT: output, ...env },
             encoding: 'utf8',
         })
         expect(result.status, result.stderr).toBe(0)
-        return /^int-pr=(\w+)$/m.exec(result.stdout)?.[1]
+        const written = readFileSync(output, 'utf8')
+        expect(written).toMatch(/^int-pr=(true|false)\n$/)
+        const answer = written.slice('int-pr='.length).trim()
+        expect(/^int-pr=(\w+)$/m.exec(result.stdout)?.[1], 'what it prints').toBe(answer)
+        return answer
     }
 
     it.each(['int-p2-wave4', 'int-ports', 'integration', 'int-'])('takes it on a pull request into %s', (base) => {
