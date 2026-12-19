@@ -16,14 +16,20 @@ until an operator wrote their claim by hand. Clerk's adapter now carries the tea
 nothing under the claim key, the auth port writes the claim: only from a team of this deployment's, an org row in that
 tenant bound to the organization the membership is in, and only when those teams name one tenant. A claim is never
 moved, and an empty one an operator wrote stays empty: an address whose account claims another tenant joins the
-organization and keeps its claim. The auth port claims an account once: after its first claim it writes none again.
+organization and keeps its claim. The claim and a mark in the account's private metadata,
+`sssbTenantClaimedAt:<claim key>` (when it was written), go in one write, and an account that carries the mark is never
+claimed from an invitation again: the invitation is a one-time bootstrap, not a standing grant.
 
 **To adopt.** Nothing, for invitations sent after the upgrade. Anyone who accepts an invitation sent before it, or
 whose invitations named teams of several tenants (the server logs it once), still needs their claim written by hand.
 Before a multi tenancy goes live, follow the new invitee step of the `auth-tenancy` row in SSSB's cutover checklist
 (`docs/cutover-checklist.md` in SSSB's repository, at your release: your workspace's checklist names the row and not its
-steps). To revoke a person's claim, write `''` under the claim key, or remove their membership of the team; never
-delete the key or set it to `null` through Clerk's metadata merge (`updateUserMetadata`), which deletes the key, and an
-account with nothing under it is one the auth port may claim from the tenant the invitation left on the membership.
+steps). To revoke a claim the auth port wrote (the account carries the mark), write `''` under the claim key, delete
+the key (or set it `null` through Clerk's metadata merge, `updateUserMetadata`, which deletes it), or remove the
+membership: each holds, since a marked account is never claimed again. Remove the mark as well only to let an
+invitation claim the account again. A claim the account held without the mark (written by hand, before or after this
+release) is revoked by writing `''` under the key or by removing the membership. Deleting that key leaves an account
+with neither a claim nor the mark, which an invitation sent after the upgrade can claim from the tenant it left on the
+membership.
 
 **Now deletable.** Writing the claim by hand for each person who joins by one invitation sent after the upgrade.

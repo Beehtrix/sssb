@@ -32,9 +32,5 @@ flows or e2e specs used it (a person's copy of their data under storage `none`, 
 does: make them follow the declaration, or declare the port in use.
 
 The generated app declares storage `none`, so in an app generated before this release three of its own specs fail
-once the `ports` export is in: `tests/e2e/profile.spec.ts` (it downloads a copy of a person's data),
-`tests/e2e/second-factor-required.spec.ts` (it steps up by asking for a copy) and `tests/demo-static/page-frame.spec.ts`
-(a ready copy in the bell). The generated app's versions read `ports` from `config/ports.ts` and follow it: the copy's
-tests skip under storage `none`, beside a test that finds no copy offered, and the step-up is walked by asking to be
-erased and cancelling during the hold. Take those versions of the three files, as the scaffold entry on them says
-(under "Scaffold changes to apply by hand"), or declare storage in use.
+once the `ports` export is in: the scaffold entry "Three of the generated app's specs follow its declared storage"
+names them and says what to change.
