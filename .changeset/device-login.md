@@ -26,7 +26,8 @@ asked for per network and per IPv6 /48 (429 with `Retry-After`), requests from u
 page's lookups and decisions per person. The person types the user code: SSSB hands out no link carrying it.
 `@sssb/kit/components/cli-login/device-approval` is the page's screen. New audit verbs `device-login.approved` and
 `device-login.denied`; the token's row says `via: 'device-login'`. The migration names only the objects it creates or
-replaces, so it runs the same before or after your own migrations.
+replaces, so it runs the same before or after your own migrations. Also fixed: the personal tokens section's Revoke and confirm buttons, which drew a red the
+theme's contrast rules do not cover (`red.8` on a light button), now meet WCAG AA.
 
 **To adopt.** To offer it, mount the four handlers, one line each, under `src/app/api/cli-login/device/`
 (`route.ts`: `export { startDeviceLoginPOST as POST } from '@sssb/kit/server-lib/device-login-handlers'`, and likewise
