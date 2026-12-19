@@ -10,6 +10,7 @@ import { peopleDirectoryProofs } from './people-directory-proofs'
 import { personalTokensProofs } from './personal-tokens-proofs'
 import { personalDataReplayProofs } from './personal-data-replay-proofs'
 import { personalDataProofs } from './personal-data-proofs'
+import { auditRetentionProofs } from './audit-retention-proofs'
 import { secondFactorSweepProofs } from './second-factor-sweep-proofs'
 import { webhookReplayProofs } from './webhook-replay-proofs'
 import type { DB } from './schema'
@@ -1640,7 +1641,7 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
     // (./people-directory-proofs.ts); its erasure is proved with the eraser's, above.
     await peopleDirectoryProofs(context)
 
-    // ---- personal API tokens: `personal_tokens` (0038, safeinsights/sssb#108) ----
+    // ---- personal API tokens: `personal_tokens` (0039, safeinsights/sssb#108) ----
     //
     // Tenant isolation, the column grant and the stay-revoked trigger, no DELETE, the CHECKs, and the store's own
     // statements as app_user. In its own module (./personal-tokens-proofs.ts); its erasure is proved with the eraser's.
@@ -1663,4 +1664,11 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
     // Not tenant-scoped and not app_user's, as the replay store. One row, and the sweep saving and resuming its offset
     // over the owner's connection, rolled back. In its own module (./second-factor-sweep-proofs.ts).
     await secondFactorSweepProofs(context)
+
+    // ---- audit retention's purge: `sssb_purge_audit_events` (0038, safeinsights/sssb#982) ----
+    //
+    // The one way a row leaves `audit_events`: a definer function only its owner may call, never app_user, that keeps to
+    // the tenant named, the cut-off and its limit, and the tick's run that records its audit rows. In its own module
+    // (./audit-retention-proofs.ts).
+    await auditRetentionProofs(context)
 }

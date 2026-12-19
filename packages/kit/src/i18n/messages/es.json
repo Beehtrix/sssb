@@ -826,6 +826,7 @@
             "webhooks": "El envío de webhooks",
             "inbound-email": "El correo entrante",
             "erasure-replay": "La repetición de borrados",
+            "audit-retention": "La retención de la auditoría",
             "personal-tokens": "Tokens de API personales"
         },
         "actions": {
@@ -862,6 +863,9 @@
                 "binding-refused": "rechazó un acceso a través de una organización que no está vinculada al equipo",
                 "time-zone-set": "cambió la zona horaria del equipo",
                 "renamed": "cambió el nombre del equipo"
+            },
+            "audit": {
+                "purged": "borró las entradas de auditoría anteriores al período de retención"
             },
             "personal-token": {
                 "created": "creó un token de API personal",

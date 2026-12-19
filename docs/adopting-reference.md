@@ -848,6 +848,26 @@ person" without it, since one string ties all their rows together for whoever re
 (`system:scheduler`) and machine credentials are labelled, never looked up. To name actors from a member list you
 already hold and may show, build the names with `auditActorsOf(orgId, members)`: it trusts you on both.
 
+### Keeping the audit trail for a period: `params.audit.retentionDays`
+
+By default the trail is kept forever. Set `params.audit.retentionDays` in `apps/<app>/config/params.ts` to a whole
+number of days from 30 to 36,500, and `SssbApp` sets `AUDIT_RETENTION_DAYS` on the server (a deployment not built by
+`SssbApp` sets the variable itself; one outside those bounds purges nothing, and every tick says so as an error line).
+The scheduled tick then deletes the rows written before the start of the UTC day that many days ago, last of its work:
+in each tenant, in a fresh random order, at most 1,000 of the oldest per tick, through `sssb_purge_audit_events`
+(framework migration 0038), a function only the server's own database connection may call and `app_user` never can. A
+row is kept for up to a day longer than the period, so a team's rows of one day go together. Each team where it purged
+anything but its own earlier markers gets an `audit.purged` row, by "Audit retention", saying how many rows went and the period, and a tick that deleted anything
+logs one line, `SSSB audit retention: purged deleted=… tenants=… retentionDays=… more=…`, whose terms
+`@sssb/kit/core/log-terms` exports as the record line `auditPurged` for a metric filter (`cloudWatchFilterPattern`);
+`SssbApp` builds no alarm from it. The tick's answer says what the purge did (`auditRetention`).
+
+An erasure's rows and a person's copy's go at the same age as the rest, but not while their request is open or has a
+run due: SSSB reads a request's own rows as its state (whether its hold was announced, what a replay found). The
+erasure log, the request rows and the agreement acceptances are not audit rows, and the purge never touches them. A
+deployment under a legal hold leaves the period undefined until the hold ends. Purged rows stay in database backups
+until those age out, and a restore brings them back for the next ticks to purge again.
+
 ## Where your data lives, and what SSSB guarantees for it
 
 What SSSB promises about tenant isolation depends on where the data is kept. There are three arrangements: the first is

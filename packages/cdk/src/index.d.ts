@@ -144,7 +144,7 @@ export interface SssbAppProps {
     readonly slug: string
     /**
      * The app's deployment params (`config/params.ts`); the construct reads `database.transport`, `ports`, `auth`,
-     * `ui` and `server`.
+     * `ui`, `audit` and `server`.
      */
     readonly params: {
         readonly database: { readonly transport: DatabaseTransport }
@@ -156,6 +156,12 @@ export interface SssbAppProps {
          * `theme`: the theme tokens, checked and not set (safeinsights/sssb#456).
          */
         readonly ui?: { readonly timeZone?: string | undefined; readonly theme?: ThemeTokensParams }
+        /**
+         * The audit trail. `retentionDays`: how long it is kept, a whole number of days from 30 to 36,500
+         * (safeinsights/sssb#982), set as `AUDIT_RETENTION_DAYS`, after which the scheduled tick deletes a row; left
+         * undefined, the trail is kept forever.
+         */
+        readonly audit?: { readonly retentionDays?: number | undefined }
         /**
          * The server. `timeoutSeconds`: its function's timeout, a whole number of seconds from 30 to 180, 30 when left
          * out (safeinsights/sssb#951). Set as `SERVER_TIMEOUT_SECONDS`, from which `@sssb/kit` derives the scheduled

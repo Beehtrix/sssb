@@ -75,7 +75,7 @@ function endpointUrl(value: string): string | null {
  * preferences, the agreements they accepted, the audit events they acted in, the jobs they requested, the schedules and
  * the webhook endpoints they created, the inbound mail sent from one of `emails` (matched ignoring case), what the
  * people directory recorded of them in each team (migration 0028): every row of theirs, whether or not its team's
- * binding still matches, and their personal API tokens (migration 0038), revoked ones included, without their hashes.
+ * binding still matches, and their personal API tokens (migration 0039), revoked ones included, without their hashes.
  */
 export async function readFrameworkExport(
     db: DbPort,

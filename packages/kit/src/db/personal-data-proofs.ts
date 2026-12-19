@@ -598,7 +598,7 @@ async function proveErasePerson(context: RlsProofContext) {
             .values(directoryRow(`proof-earlier-${tag}`, person.second.toUpperCase()))
             .returning('id')
             .execute()
-        // Their personal API tokens (0038), one live and one revoked, in this team and the one they left: all deleted. The
+        // Their personal API tokens (0039), one live and one revoked, in this team and the one they left: all deleted. The
         // other person's beside them: kept.
         const tokenRow = (userId: string, label: string, org = orgId) => ({
             tenant_id: tenantId,

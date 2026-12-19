@@ -11,7 +11,7 @@ import type { RlsProofContext, RlsProofSuite } from './rls-proofs'
 import { runWithTenant } from './with-tenant'
 
 /**
- * The personal API tokens' store (migration 0038, safeinsights/sssb#108), on both drivers and in the owner pass:
+ * The personal API tokens' store (migration 0039, safeinsights/sssb#108), on both drivers and in the owner pass:
  * - read isolation both ways, through unfiltered selects under the tenant policy, and none at all with no tenant set;
  * - a row carrying the other tenant's id is refused on INSERT, and so is one naming the other tenant's team under its
  *   own tenant's id (the foreign key is the pair);

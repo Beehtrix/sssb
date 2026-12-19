@@ -253,6 +253,24 @@ export const PERSONAL_DATA_EXPORT_MIN_START_MS = PERSONAL_DATA_EXPORT_DEADLINE_M
 export const SECOND_FACTOR_SWEEP_WINDOW_MS = 24_000
 
 /**
+ * How long after the tick's start the audit purge (safeinsights/sssb#982, ../server-lib/audit-retention.ts) may start a
+ * tenant's batch: 25 seconds under the server's 30-second limit (later by as much as a longer limit exceeds it:
+ * `tickWindowsFor`), after everything else the tick does, on what it leaves. A batch is one transaction: one bounded
+ * DELETE (`AUDIT_RETENTION_BATCH` rows at most, found by an index) and one INSERT of its audit rows, so the one started
+ * last is expected to end well inside the server's limit. What a tick leaves, the next
+ * purges: the rows stay old enough.
+ */
+export const AUDIT_RETENTION_WINDOW_MS = 25_000
+
+/**
+ * The most audit rows one batch deletes in one tenant (`sssb_purge_audit_events`'s limit, migration 0038, which takes
+ * at most 10,000): one tenant's turn in a tick. At one tick every five minutes that is 288,000 rows a day per tenant,
+ * far above what a team writes, so a trail falls behind its period only on the first ticks after the setting is turned
+ * on over years of rows, which then take days rather than one long statement.
+ */
+export const AUDIT_RETENTION_BATCH = 1_000
+
+/**
  * The scheduled tick's windows and deadlines for a server whose time limit is `serverTimeoutMs` (safeinsights/sssb#951),
  * in milliseconds: the sweep's, the schedules' and the retries' from the wake's end, the rest from the tick's start.
  */
@@ -267,6 +285,7 @@ export interface TickWindows {
     personalDataExportsWindowMs: number
     personalDataExportDeadlineMs: number
     secondFactorSweepWindowMs: number
+    auditRetentionWindowMs: number
 }
 
 /**
@@ -291,6 +310,7 @@ export function tickWindowsFor(serverTimeoutMs: number): TickWindows {
         personalDataExportsWindowMs: PERSONAL_DATA_EXPORTS_WINDOW_MS + later,
         personalDataExportDeadlineMs: PERSONAL_DATA_EXPORT_DEADLINE_MS + later,
         secondFactorSweepWindowMs: SECOND_FACTOR_SWEEP_WINDOW_MS + later,
+        auditRetentionWindowMs: AUDIT_RETENTION_WINDOW_MS + later,
     }
 }
 

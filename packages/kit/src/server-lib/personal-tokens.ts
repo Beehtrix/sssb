@@ -18,7 +18,7 @@ export { PERSONAL_TOKENS_MAX_DAILY, PERSONAL_TOKENS_MAX_LIVE } from '../db/perso
 /**
  * Personal API tokens (safeinsights/sssb#108, phase 1): a secret a person mints from their own session, which a
  * command-line tool, a script or an agent then sends in a header, acting as that person in one team. SSSB stores only
- * a hash of it (`personal_tokens`, migration 0038), erases a person's tokens with them, and lists their metadata in
+ * a hash of it (`personal_tokens`, migration 0039), erases a person's tokens with them, and lists their metadata in
  * the person's copy of their data.
  *
  * A route that takes a token as well as the session resolves its caller with SSSB's verifier, {@link personalTokens}:

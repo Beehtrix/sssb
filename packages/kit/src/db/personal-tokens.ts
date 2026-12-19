@@ -6,12 +6,12 @@ import { family } from './family'
 import type { DB } from './schema'
 
 /**
- * The personal API tokens' reads and writes (`personal_tokens`, migration 0038, safeinsights/sssb#108), each inside
+ * The personal API tokens' reads and writes (`personal_tokens`, migration 0039, safeinsights/sssb#108), each inside
  * `withTenant`, each filtering `tenant_id` explicitly as well as through the policy. Internal: the token service
  * (../server-lib/personal-tokens.ts) is the only caller, and it alone sees a token's text; here there is only its hash.
  */
 
-/** Why a token stopped: the CHECK's list (0038). */
+/** Why a token stopped: the CHECK's list (0039). */
 export type PersonalTokenRevokedReason = 'owner' | 'standing' | 'member-removed'
 
 /** A token as its owner's list shows it: never its hash. */
@@ -132,7 +132,7 @@ const DAY_MS = 86_400_000
  * `idle_in_transaction_session_timeout`, so a server frozen before its commit is cut off within seconds, long before
  * an erasure's settle pass runs the eraser again, and it locks nothing another request waits on before then.
  *
- * A team of another tenant is refused by the foreign key (0038's pair), so `orgId` must be the tenant's.
+ * A team of another tenant is refused by the foreign key (0039's pair), so `orgId` must be the tenant's.
  */
 export async function insertPersonalToken(
     db: DbPort,

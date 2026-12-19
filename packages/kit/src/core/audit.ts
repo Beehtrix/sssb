@@ -48,6 +48,10 @@ export const FRAMEWORK_AUDIT_ACTIONS = [
     // A team's manager renamed it (safeinsights/sssb#123, ../db/org-name.ts): subject `Org`, the row's id; no detail,
     // since the row holds the name and an audit row is never rewritten.
     'org.renamed',
+    // The scheduled tick deleted the org's audit rows older than the deployment's period (safeinsights/sssb#982,
+    // ../server-lib/audit-retention.ts), by `system:audit-retention`: subject `AuditEvent`, no id; detail `deleted`, how many of
+    // the org's rows that run deleted, and `retentionDays`, the period.
+    'audit.purged',
     // A personal API token (safeinsights/sssb#108, ../db/personal-tokens.ts), each with the subject `PersonalToken` and
     // the token's id, in the team it acts in: minted (detail `owner`, the person it acts as, and `expires`, `set` or
     // `never`), and revoked (detail `owner` and `reason`: `owner`, the person revoked it; `standing`, they were no longer
@@ -127,6 +131,7 @@ const WHICH_KEY: Partial<Record<FrameworkAuditAction, string>> = {
     'inbound-email.received': 'outcome',
     'org.binding-refused': 'reason',
     'org.time-zone-set': 'timeZone',
+    'audit.purged': 'deleted',
     'personal-token.revoked': 'reason',
     'personal-data.erasure-paused': 'reason',
     'personal-data.erasure-stuck': 'code',

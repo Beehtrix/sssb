@@ -344,7 +344,7 @@ interface PeopleDirectoryTable {
     last_seen_at: ColumnType<Date | string, Date | string | undefined, Date | string>
 }
 
-/** A personal API token (migration 0038, safeinsights/sssb#108): its hash, never the token. */
+/** A personal API token (migration 0039, safeinsights/sssb#108): its hash, never the token. */
 interface PersonalTokensTable {
     id: Generated<string>
     tenant_id: string

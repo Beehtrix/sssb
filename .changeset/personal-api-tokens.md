@@ -8,7 +8,7 @@
 
 **Action.** optional
 
-**What changed.** Framework migration 0038 adds `personal_tokens`, SSSB's store for personal API tokens: one row per
+**What changed.** Framework migration 0039 adds `personal_tokens`, SSSB's store for personal API tokens: one row per
 token, holding the person, the team it acts in, a label, a SHA-256 of the token (never the token), and when it was
 made, expires, was last used and was revoked. It is tenant-scoped under the standard forced policy, `app_user` may only
 insert, read, and update the use and the revocation (a trigger keeps a revoked token revoked), and `sssb_erase_person`

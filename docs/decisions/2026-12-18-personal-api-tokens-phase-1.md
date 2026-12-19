@@ -69,5 +69,5 @@ it is the minimum an adopter keeps, and tokens are an offer an app chooses, whic
 capability, with no twin yet: safeinsights/sssb#986), and its copy of a person's data has an empty `personalTokens`
 section.
 
-**Migration 0038.** 0037 is taken by a hotfix headed for `main` (0.34.0). The audit-retention slice of the same wave adds a framework
-migration too; whichever of the two merges second takes the next number when it merges the base in.
+**Migration 0039.** 0037 is a hotfix's on `main` (0.34.0) and 0038 the audit-retention slice's, which merged into
+`int-p2-wave2` first. Neither replaces `sssb_erase_person`, so 0039 replaces it from 0028's body.

@@ -5,7 +5,7 @@ import { Kysely, sql } from 'kysely'
  * back out of the stored function (Postgres keeps a function's body as written), which restores 0028's.
  */
 const TOKENS_STEP = `
-            -- Their personal API tokens (0038): purely theirs, so deleted, revoked or not. A token's row is how it
+            -- Their personal API tokens (0039): purely theirs, so deleted, revoked or not. A token's row is how it
             -- becomes a person, so with the rows gone no token of theirs verifies again.
             DELETE FROM public.personal_tokens
             WHERE tenant_id = v_tenant AND user_id = p_user_id;
@@ -350,7 +350,7 @@ export async function down(db: Kysely<any>): Promise<void> {
     `.execute(db)
     const definition = stored.rows[0]?.definition ?? ''
     if (!definition.includes(TOKENS_STEP)) {
-        throw new Error('0038 down: sssb_erase_person is not the body 0038 wrote; restore it by hand')
+        throw new Error('0039 down: sssb_erase_person is not the body 0039 wrote; restore it by hand')
     }
     await sql.raw(definition.replace(TOKENS_STEP, '')).execute(db)
     await db.schema.dropTable('personal_tokens').execute()

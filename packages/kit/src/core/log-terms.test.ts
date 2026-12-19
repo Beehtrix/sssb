@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { cloudWatchFilterPattern, LOG_TERMS, type LogTermName, logLineMatches } from './log-terms'
+import {
+    cloudWatchFilterPattern,
+    LOG_TERMS,
+    type LogTermName,
+    logLineMatches,
+    RECORD_LINE_TERMS,
+    recordLine,
+} from './log-terms'
 
 const NAMES: readonly LogTermName[] = [
     'erasureStuck',
@@ -34,5 +41,25 @@ describe('the log terms an operator alarms on', () => {
     it('quotes each term, all of them required, for a CloudWatch Logs filter pattern', () => {
         expect(cloudWatchFilterPattern('erasureStuck')).toBe('"SSSB personal data: erasure" "keeps failing"')
         expect(cloudWatchFilterPattern('tickDatabaseUnavailable')).toBe('"SSSB tick: database unavailable"')
+    })
+})
+
+describe('the record lines, which no alarm is built from', () => {
+    it('are kept apart from the warning lines, so SssbApp, which reads the JSON, alarms on none of them', () => {
+        expect(Object.keys(RECORD_LINE_TERMS)).toEqual(['auditPurged'])
+        for (const name of Object.keys(RECORD_LINE_TERMS)) expect(Object.keys(LOG_TERMS)).not.toContain(name)
+    })
+
+    it('write their fields as key=value after their terms, and match their own terms', () => {
+        const line = recordLine('auditPurged', { deleted: 12, tenants: 2, retentionDays: 365, more: false })
+        expect(line).toBe('SSSB audit retention: purged deleted=12 tenants=2 retentionDays=365 more=false')
+        expect(logLineMatches('auditPurged', line)).toBe(true)
+        expect(logLineMatches('auditPurged', 'SSSB audit retention: a tenant failed')).toBe(false)
+        expect(cloudWatchFilterPattern('auditPurged')).toBe('"SSSB audit retention: purged"')
+    })
+
+    it('refuse a field name that would make the line ambiguous, and a number that is not one', () => {
+        expect(() => recordLine('auditPurged', { 'a b': 1 })).toThrow(/letters only/)
+        expect(() => recordLine('auditPurged', { deleted: Number.NaN })).toThrow(/finite/)
     })
 })

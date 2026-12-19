@@ -21,7 +21,7 @@ interface PersonColumn {
 }
 
 /**
- * The framework's columns that name a person: those `sssb_erase_person` (migration 0023, replaced by 0024, 0028 and 0038)
+ * The framework's columns that name a person: those `sssb_erase_person` (migration 0023, replaced by 0024, 0028 and 0039)
  * erases by them, and the request table's own subject (a restored database can hold a request that still names them,
  * an export's included).
  * A value only inside a JSON document (an audit row's `detail`, a job's `payload`) is not a candidate: the person it

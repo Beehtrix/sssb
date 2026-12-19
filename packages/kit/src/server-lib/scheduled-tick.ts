@@ -1,5 +1,6 @@
 import { worldNow } from '../adapters/fake/clock'
 import { publicOrigin } from '../adapters/edge-headers'
+import { auditRetentionDays } from '../adapters/audit-retention'
 import { auth, db, erasureLog, isSimulated, jobs, personalDataExportMaxBytes, storageInUse } from '../adapters/index'
 import {
     beforeDeadline,
@@ -11,6 +12,7 @@ import {
     PERSONAL_DATA_WINDOW_MS,
     START_LEEWAY_MS,
     resolveDrainBudget,
+    type DrainBudget,
     tickWindowsFor,
 } from '../db/drain-budget'
 import { deploymentServerTimeoutMs } from '../adapters/server-timeout'
@@ -26,6 +28,7 @@ import { DatabaseUnavailableError } from '../ports/errors'
 import type { PersonalDataRunDeps } from './personal-data'
 import type { ErasureReplayResult } from './personal-data-replay'
 import { runPersonalDataTick } from './personal-data-tick'
+import { type AuditRetentionResult, runAuditRetention } from './audit-retention'
 import { runSecondFactorSweep, type SecondFactorSweepResult } from './second-factor-sweep'
 import { dispatchWebhook } from './webhook-dispatch'
 
@@ -131,6 +134,11 @@ export interface ScheduledTickResult {
      * only while it runs, under a provider that has it.
      */
     secondFactorSweep?: SecondFactorSweepResult
+    /**
+     * What the audit purge did in this tick (safeinsights/sssb#982, ./audit-retention.ts): present only where the
+     * deployment sets a period (`AUDIT_RETENTION_DAYS`) and the purge ran.
+     */
+    auditRetention?: AuditRetentionResult
 }
 
 /** The parts of a tick, in the order it runs them. */
@@ -237,6 +245,10 @@ export interface TickBudget {
      * optional, as `maxSweep`.
      */
     erasureReplayWindowMs?: number
+    /** The most tenants one tick's audit purge gives a batch (safeinsights/sssb#982); optional, as `maxSweep`. */
+    maxAuditRetention?: number
+    /** Milliseconds from the tick's start after which the audit purge starts no batch; optional, as `maxSweep`. */
+    auditRetentionWindowMs?: number
 }
 
 /**
@@ -261,6 +273,8 @@ function defaultTickBudget(serverTimeoutMs: number): Required<TickBudget> {
         personalDataExportsWindowMs: windows.personalDataExportsWindowMs,
         maxErasureReplay: DEFAULT_ERASURE_REPLAY_MAX_ITEMS,
         erasureReplayWindowMs: windows.erasureReplayWindowMs,
+        maxAuditRetention: DEFAULT_DRAIN_MAX_ITEMS,
+        auditRetentionWindowMs: windows.auditRetentionWindowMs,
     }
 }
 
@@ -283,8 +297,9 @@ export interface ScheduledTickOptions {
 
 /**
  * Runs one tick: the wake, then the jobs port's sweep, then the due schedules, then the due job retries, then the due
- * deliveries, then the due personal-data erasures, the replay after a backup restore and the due exports, each drain
- * bounded by `options.budget` (the defaults, for any value left out) and fair across tenants.
+ * deliveries, then the due personal-data erasures, the replay after a backup restore and the due exports, then the
+ * one-time second-factor sweep and the audit purge, each drain bounded by `options.budget` (the defaults, for any value
+ * left out) and fair across tenants.
  * `options.clock` is the wall clock the wake and the windows are read against, `Date.now` unless a test passes its own;
  * it never sets "now" for what is due. `options.random` is the draws that shuffle the tenants and their rows,
  * `Math.random` unless a test passes its own.
@@ -321,6 +336,8 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
         personalDataExportsWindowMs: given.personalDataExportsWindowMs ?? defaults.personalDataExportsWindowMs,
         maxErasureReplay: given.maxErasureReplay ?? defaults.maxErasureReplay,
         erasureReplayWindowMs: given.erasureReplayWindowMs ?? defaults.erasureReplayWindowMs,
+        maxAuditRetention: given.maxAuditRetention ?? defaults.maxAuditRetention,
+        auditRetentionWindowMs: given.auditRetentionWindowMs ?? defaults.auditRetentionWindowMs,
     }
     const random = options.random && { random: options.random }
     // Every bound is checked before the database is touched, so a malformed one (NaN, 0) throws rather than unbounding a
@@ -333,6 +350,7 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
         [budget.maxPersonalData, budget.personalDataWindowMs],
         [budget.maxErasureReplay, budget.erasureReplayWindowMs],
         [budget.maxPersonalDataExports, budget.personalDataExportsWindowMs],
+        [budget.maxAuditRetention, budget.auditRetentionWindowMs],
     ] as const) {
         resolveDrainBudget({ maxItems, deadline: startedAt + windowMs })
     }
@@ -451,6 +469,15 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
             )
         }
     }
+    // Last, after the sweep: the audit purge, where the deployment keeps its trail for a period (safeinsights/sssb#982). It
+    // never fails the tick: a period that does not parse, or a purge that stopped, is a line in the log, and a later tick
+    // purges what this one left.
+    const auditRetention = await purgeAuditTrail(now, {
+        maxItems: budget.maxAuditRetention,
+        deadline: startedAt + budget.auditRetentionWindowMs,
+        clock,
+        ...random,
+    })
     const result: ScheduledTickResult = {
         spawned,
         failed,
@@ -465,6 +492,7 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
         personalDataShiftMs: shift,
         wakeMs,
         ...(secondFactorSweep && { secondFactorSweep }),
+        ...(auditRetention && { auditRetention }),
     }
 
     // A drain that stopped on its window having started nothing, after a wake that waited for the database.
@@ -486,6 +514,30 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
     }
     if (starved.length > 0 || sweepFailed) throw new ScheduledTickIncompleteError(result, { starved, sweepFailed })
     return result
+}
+
+/**
+ * The audit purge (./audit-retention.ts) over the registry's database, with the deployment's period, or null when it
+ * keeps its trail forever. A period that does not parse (`AUDIT_RETENTION_DAYS` set by hand: `SssbApp` checks the one it
+ * sets) purges nothing and says so on every tick, as an error line; a purge that throws (it isolates each tenant's
+ * failures itself, so only listing the tenants can) is a warning. Neither costs the tick's answer: the rest of its work
+ * is done by then.
+ */
+async function purgeAuditTrail(now: Date, budget: DrainBudget): Promise<AuditRetentionResult | null> {
+    let retentionDays: number | null
+    try {
+        retentionDays = auditRetentionDays()
+    } catch (error) {
+        console.error(`SSSB tick: no audit purge: ${error instanceof Error ? error.message : String(error)}`)
+        return null
+    }
+    if (retentionDays === null) return null
+    try {
+        return await runAuditRetention(db, { retentionDays, now, budget })
+    } catch (error) {
+        console.warn(`SSSB tick: the audit purge stopped: ${error instanceof Error ? error.message : String(error)}`)
+        return null
+    }
 }
 
 /**
