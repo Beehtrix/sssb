@@ -21,6 +21,10 @@ Read this before writing tests, running the app in development, ticking schedule
   `sssb check-tmpdir-leak`.
 - E2E specs live in `tests/e2e/` and reach the framework only through `@sssb/kit/testing/e2e` (`sssb check-e2e`).
   Playwright's `workers` stays 1: every worker shares one `.data` behind one dev server.
+- A tour spec walks a tour with `walkTour` (or its parts, `startTour`, `runTo`, `onStep`) from
+  `@sssb/kit/testing/e2e`, whose checks read a step's misses only once the bar says the step has settled
+  (`data-step-settled`): the count is 0 when a step arrives and stays 0 until a miss lands, seconds later. Its three
+  watchers stay on; turn one off only with a reason.
 - Dead code fails `knip`. Never silence a finding with a broad ignore; add the narrowest entry, with its reason.
 
 ## The dev loop

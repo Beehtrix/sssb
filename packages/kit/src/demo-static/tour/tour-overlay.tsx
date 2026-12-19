@@ -105,6 +105,12 @@ export interface TourOverlayProps {
      *  CI walkthrough reads) and names them in `data-miss-list` (`missList`); it shows them in its strip only while
      *  `showProblems` is on. */
     misses: ListedMiss[]
+    /**
+     * The step has settled (safeinsights/sssb#920): its entry is over, its light has a verdict and a switch scene is up,
+     * so its misses are all in. The bar says so as `data-step-settled`, the step's number (1-based), absent otherwise:
+     * a walk waits for it before it reads `data-step-misses`, which is 0 when a step arrives and stays 0 until a miss.
+     */
+    settled?: boolean
     /** Name the misses to the viewer: the bar's strip, and the report's list. Off, the viewer sees none of it. */
     showProblems: boolean
     /** The viewer navigated away from the tour's storyline under their own steam. */
@@ -433,6 +439,7 @@ export function TourOverlay({
     onToggleSimulator,
     replaying = false,
     driving = false,
+    settled = false,
     preparing = false,
     onCancelStart,
     reloadNotice = false,
@@ -799,6 +806,7 @@ export function TourOverlay({
                     data-step-misses={misses.length}
                     data-miss-list={missList(misses)}
                     data-driving={driving ? 'true' : undefined}
+                    data-step-settled={settled && stepIndex >= 0 ? stepIndex + 1 : undefined}
                     {...{ [TOUR_CONTROL_ATTR]: '' }}
                     onPointerDown={stopPress}
                     onMouseDown={stopPressKeepFocus}

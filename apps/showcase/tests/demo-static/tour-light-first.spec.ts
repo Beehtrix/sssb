@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { expect, type Page, test } from '@playwright/test'
 import { tours } from '../../src/app-config/tours'
-import { expectNoMisses, onStep, runTo, startTour } from './support/tours'
+import { expectStepClean, onStep, runTo, startTour } from '@sssb/kit/testing/e2e'
 
 /**
  * A step that lights before its script (safeinsights/sssb#668). The ticket tour's second step lights the tickets card and
@@ -50,7 +50,7 @@ for (const { speed, rate } of CASES) {
         // the light's scroll is still under way when the script's first action reveals the list (after the driver's
         // `runStartMs`). Without the wait, Chromium ends with the card under the bar at both paces.
         await page.addStyleTag({ content: `${CARD} { margin-top: 16000px !important; }` })
-        await startTour(page, { id: TOUR.id, speed, problems: true })
+        await startTour(page, TOUR, { speed, problems: true })
         await runTo(page, STEP - 1)
         await onStep(page, STEP - 1)
         // The step before the light, under the throttle: the light's reveal starts on a loaded machine.
@@ -60,7 +60,7 @@ for (const { speed, rate } of CASES) {
         await expect(page.getByTestId('tickets-list')).toContainText('NW-1028', { timeout: 60_000 })
         // The light, its fade and the script's expect, at the slower paces: then look. A throttled page needs longer.
         await page.waitForTimeout(rate ? 12_000 : 4_000)
-        await expectNoMisses(page.getByTestId('tour-bar'), 'the step missed nothing')
+        await expectStepClean(page, 'the step missed nothing')
         const card = (await page.locator(CARD).boundingBox())!
         const bar = (await page.getByTestId('tour-bar').boundingBox())!
         expect(card.y, 'the card starts in the viewport').toBeGreaterThanOrEqual(0)

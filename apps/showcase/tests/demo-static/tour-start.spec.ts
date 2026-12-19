@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { tours } from '../../src/app-config/tours'
-import { expectNoMisses, onStep } from './support/tours'
+import { expectReportClean, expectStepClean, onStep } from '@sssb/kit/testing/e2e'
 
 /**
  * A tour started from the APP's own page (safeinsights/sssb#620): the welcome screen's "Take the tour" button calls
@@ -55,9 +55,9 @@ test("the welcome screen's button starts the tour: its opening page, then a swit
     await expect(page.getByTestId('tour-spotlight'))
         .toBeVisible()
         .catch(() => undefined)
-    await expectNoMisses(page.getByTestId('tour-bar'), 'step 2: nothing missed once its script has run')
+    await expectStepClean(page, 'step 2: nothing missed once its script has run')
 
     // While a tour runs, the welcome screen is not where the viewer is; leaving ends it cleanly.
     await page.getByTestId('tour-exit').click()
-    await expectNoMisses(page.getByTestId('tour-report'))
+    await expectReportClean(page)
 })

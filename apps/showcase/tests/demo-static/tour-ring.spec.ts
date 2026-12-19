@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { tours } from '../../src/app-config/tours'
-import { runTo, startTour } from './support/tours'
+import { runTo, startTour } from '@sssb/kit/testing/e2e'
 
 /**
  * The press ring and the arrow's tip (safeinsights/sssb#673): the ghost cursor puts its box's origin on the point it
@@ -62,7 +62,7 @@ test("the ring is centred on the pressed element's aim point, and the arrow's ti
             true,
         )
     })
-    await startTour(page, { id: TOUR.id })
+    await startTour(page, TOUR)
     await runTo(page, PRESS_STEP)
     await expect
         .poll(async () => page.evaluate(() => (window as unknown as { __presses: unknown[] }).__presses.length))

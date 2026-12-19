@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { expect, type Page, test } from '@playwright/test'
 import { tours } from '../../src/app-config/tours'
-import { expectNoMisses, startTour } from './support/tours'
+import { expectStepClean, startTour } from '@sssb/kit/testing/e2e'
 
 /**
  * The actor card (safeinsights/sssb#624): a tour holds an actor it will show at work until the actor's card is up, so the
@@ -22,10 +22,10 @@ test('the analyzer waits for its card, which then shows its work on the job from
     test.setTimeout(180_000)
     expect(ACTOR_STEP, 'the ticket tour shows an actor at work').toBeGreaterThan(0)
     await page.goto(indexUrl)
-    await startTour(page, { id: TOUR.id })
+    await startTour(page, TOUR)
     for (let step = 1; step <= ACTOR_STEP; step += 1) {
         await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', String(step))
-        await expectNoMisses(page.getByTestId('tour-bar'), `step ${step}: nothing missed`)
+        await expectStepClean(page, `step ${step}: nothing missed`)
         if (step === ACTOR_STEP) {
             // The step whose Next starts the job: the analyzer is held, its ticks skipped, until the next step's card.
             await expect(page.locator(analyzer)).toHaveAttribute('data-state', 'held', { timeout: 15_000 })
@@ -47,14 +47,14 @@ test('the analyzer waits for its card, which then shows its work on the job from
         lines.every((line) => line.includes(`job ${job}`)),
         lines.join(' | '),
     ).toBe(true)
-    await expectNoMisses(page.getByTestId('tour-bar'), 'the actor step: nothing missed')
+    await expectStepClean(page, 'the actor step: nothing missed')
 })
 
 /** To the actor's step with its card about to come up: Fast, every earlier step passed. */
 async function toActorCard(page: Page, css = '') {
     await page.goto(indexUrl)
     if (css) await page.addStyleTag({ content: css })
-    await startTour(page, { id: TOUR.id })
+    await startTour(page, TOUR)
     for (let step = 1; step <= ACTOR_STEP; step += 1) {
         await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', String(step))
         if (step === ACTOR_STEP) {
@@ -94,7 +94,7 @@ test("the actor's card is the same box from its first moment to its last line (s
     // Nothing about its place or size changed: not as lines came, and not as the job's timeline did.
     const boxes = new Set(seen.map(([, top, width, height]) => `${top}/${width}/${height}`))
     expect([...boxes], 'the card box (top/width/height) on every frame').toHaveLength(1)
-    await expectNoMisses(page.getByTestId('tour-bar'), 'the actor step: nothing missed')
+    await expectStepClean(page, 'the actor step: nothing missed')
 })
 
 test("the last line of the actor's log is in view, and the log and the job's timeline can be reached by keyboard", async ({

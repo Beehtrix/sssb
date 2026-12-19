@@ -191,6 +191,8 @@ export function InboundApp({ inbound, orgs, people, handlers, domain, onCompose 
                                             c={statusColor(item.status)}
                                             style={chipStyle}
                                             data-testid={`inbound-status-${item.id}`}
+                                            // The status by value, for a tour or a spec to find in any locale.
+                                            data-status={item.status}
                                         >
                                             {t(`inboundStatus_${item.status}` as 'inboundStatus_handled')}
                                         </Text>
