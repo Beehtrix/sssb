@@ -103,6 +103,54 @@ describe('scrubEvent', () => {
         })
     })
 
+    // A browser names the page itself as the frame's file for an inline script, query and all.
+    test("cuts the query off every stack frame's file, and walks every other string in the event", () => {
+        const event = scrubEvent({
+            exception: {
+                values: [
+                    {
+                        type: 'Error',
+                        value: 'boom',
+                        stacktrace: {
+                            frames: [
+                                {
+                                    filename: 'app:///en/accept-invite?__clerk_ticket=t',
+                                    abs_path: 'https://app.test/en/accept-invite?__clerk_ticket=t#f',
+                                    function: 'onload',
+                                    lineno: 1,
+                                },
+                            ],
+                        },
+                    },
+                ],
+            },
+            tags: { page: '/en/accept-invite?__clerk_ticket=t' },
+            extra: { link: { href: '/en/x?state=s' } },
+        })
+        expect(event).toStrictEqual({
+            exception: {
+                values: [
+                    {
+                        type: 'Error',
+                        value: 'boom',
+                        stacktrace: {
+                            frames: [
+                                {
+                                    filename: 'app:///en/accept-invite',
+                                    abs_path: 'https://app.test/en/accept-invite',
+                                    function: 'onload',
+                                    lineno: 1,
+                                },
+                            ],
+                        },
+                    },
+                ],
+            },
+            tags: { page: '/en/accept-invite' },
+            extra: { link: { href: '/en/x' } },
+        })
+    })
+
     test('passes through events without request/user', () => {
         expect(scrubEvent({ message: 'plain' })).toEqual({ message: 'plain' })
     })
@@ -166,8 +214,9 @@ describe('scrubSpan', () => {
                 'sentry.segment.name': 'fetch GET https://bucket.test/k.pdf?X-Amz-Signature=s',
                 // Text that holds no path keeps its `?` and `#`, a leading `/` or not.
                 'db.statement': "/* c */ SELECT * FROM t WHERE data ? 'k' -- #1",
-                // The cut stops at a character no URL holds unencoded, so the JSON around a URL survives.
+                // The cut runs to the next whitespace: a query can hold a raw `"` or backtick, so the rest of the word goes.
                 'app.payload': '{"url":"/p?token=t","n":1}',
+                'app.raw': 'GET /x?q=`a`&t=s next',
             },
         })
         expect(span).toStrictEqual({
@@ -184,7 +233,8 @@ describe('scrubSpan', () => {
                 'next.span_name': 'fetch GET https://bucket.test/k.pdf',
                 'sentry.segment.name': 'fetch GET https://bucket.test/k.pdf',
                 'db.statement': "/* c */ SELECT * FROM t WHERE data ? 'k' -- #1",
-                'app.payload': '{"url":"/p","n":1}',
+                'app.payload': '{"url":"/p',
+                'app.raw': 'GET /x next',
             },
         })
     })

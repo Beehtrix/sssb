@@ -71,12 +71,6 @@ interface ScrubbableRequest {
 interface ScrubbableEvent {
     request?: ScrubbableRequest
     user?: { email?: string; ip_address?: string; username?: string }
-    breadcrumbs?: { message?: unknown; data?: Record<string, unknown> }[]
-    transaction?: unknown
-    message?: unknown
-    logentry?: { message?: unknown; formatted?: unknown }
-    exception?: { values?: { value?: unknown }[] }
-    contexts?: { nextjs?: { request_path?: unknown } }
     sdkProcessingMetadata?: { dynamicSamplingContext?: { transaction?: unknown } }
 }
 
@@ -85,14 +79,16 @@ interface ScrubbableEvent {
 // with its per-parameter `query.<key>`.
 const QUERY_KEY = /^(?:url\.query|url\.fragment|http\.query|http\.fragment|query|query\..+)$/
 // The keys that always hold a URL, absolute or relative: a span's `url.full`, `http.url` and Next.js's raw
-// `http.target`, and a breadcrumb's `url` (fetch, XHR, Node HTTP) and `from`/`to` (navigation).
-const URL_KEY = /^(?:url\.full|http\.url|http\.target|url|from|to)$/
+// `http.target`; an event's `request.url`; a breadcrumb's `url` (fetch, XHR, Node HTTP) and `from`/`to` (navigation);
+// and a stack frame's `filename` and `abs_path`, which a browser sets to the page's own URL for an inline script.
+const URL_KEY = /^(?:url\.full|http\.url|http\.target|url|from|to|filename|abs_path)$/
 // A path or URL inside any other text, up to its query or fragment and then the rest of that word: a span's name or
 // Next.js's `next.span_name` (`fetch GET https://bucket.test/k?X-Amz-Signature=s`), `sentry.segment.name`, `lcp.url`, a
-// logged message. A word with no `/` before its `?` or `#` is left as written (`a ? b`, `C#`). The cut stops at
-// whitespace and at a character no URL holds unencoded (`"`, `<`, `>`, a backtick), so the JSON or markup around a URL
-// survives; a query with raw whitespace in it keeps what follows the whitespace.
-const PATH_WITH_QUERY = /(\/[^\s?#"<>`]*)[?#][^\s"<>`]*/g
+// logged message, an error's text. A word with no `/` before its `?` or `#` is left as written (`a ? b`, `C#`). The cut
+// runs to the next whitespace, whatever is between: a query can hold a raw `"`, `<`, `>` or backtick (a non-browser
+// client sends them), so stopping at one would leave what follows it; what is lost is the rest of a JSON or markup
+// word around a URL. A query with raw whitespace in it keeps what follows the whitespace.
+const PATH_WITH_QUERY = /(\/[^\s?#]*)[?#]\S*/g
 
 /** A URL without its query string or fragment. */
 function withoutQuery(url: string): string {
@@ -104,13 +100,17 @@ export function withoutQueries(text: string): string {
     return text.replace(PATH_WITH_QUERY, '$1')
 }
 
+// Deep enough for a stack frame's `filename` (`exception.values[].stacktrace.frames[].filename`), seven levels down.
+const MAX_DEPTH = 12
+
 /**
  * A value with any URL in it cut at its query: the whole string under a URL key, else every path in it, through arrays
- * and plain objects (a console breadcrumb's `arguments`, `{ url }` logged beside a message) to a few levels down.
+ * and plain objects (a console breadcrumb's `arguments`, `{ url }` logged beside a message, a whole event), with the
+ * query keys left out of every object.
  */
 function scrubUrlValue(key: string, value: unknown, depth = 0): unknown {
     if (typeof value === 'string') return URL_KEY.test(key) ? withoutQuery(value) : withoutQueries(value)
-    if (depth >= 5 || value === null || typeof value !== 'object') return value
+    if (depth >= MAX_DEPTH || value === null || typeof value !== 'object') return value
     if (Array.isArray(value)) return value.map((item) => scrubUrlValue(key, item, depth + 1))
     if (Object.getPrototypeOf(value) !== Object.prototype) return value
     return Object.fromEntries(
@@ -120,14 +120,17 @@ function scrubUrlValue(key: string, value: unknown, depth = 0): unknown {
     )
 }
 
-/** Generic over the SDK's event type so Sentry's beforeSend signatures typecheck unchanged. */
+/**
+ * Generic over the SDK's event type so Sentry's beforeSend signatures typecheck unchanged. After the fields it drops by
+ * name, it walks EVERY string in the event (its message, exceptions and their stack frames, breadcrumbs, contexts, tags,
+ * extra, the request), not a list of fields: three reviews in a row each found one more field that held a URL
+ * (safeinsights/sssb#1028). `sdkProcessingMetadata`, which the SDK reads and never sends, is left out of the walk.
+ */
 export function scrubEvent<T extends object>(event: T): T {
     const scrubbable = event as ScrubbableEvent
     if (scrubbable.request) {
         delete scrubbable.request.cookies
         delete scrubbable.request.query_string
-        // Sentry 11's edge init builds `request.url` with its query, so a query string can arrive on the URL itself.
-        if (typeof scrubbable.request.url === 'string') scrubbable.request.url = withoutQuery(scrubbable.request.url)
         if (scrubbable.request.headers) {
             for (const header of Object.keys(scrubbable.request.headers)) {
                 if (!isCollectedHeader(header)) delete scrubbable.request.headers[header]
@@ -139,23 +142,12 @@ export function scrubEvent<T extends object>(event: T): T {
         delete scrubbable.user.ip_address
         delete scrubbable.user.username
     }
-    if (typeof scrubbable.transaction === 'string') scrubbable.transaction = withoutQueries(scrubbable.transaction)
-    // An error's own text can hold a URL: Node's fetch throws `Failed to parse URL from /x?token=…`.
-    if (typeof scrubbable.message === 'string') scrubbable.message = withoutQueries(scrubbable.message)
-    for (const field of ['message', 'formatted'] as const) {
-        const text = scrubbable.logentry?.[field]
-        if (typeof text === 'string') scrubbable.logentry![field] = withoutQueries(text)
+    const fields = event as Record<string, unknown>
+    for (const key of Object.keys(fields)) {
+        if (key === 'sdkProcessingMetadata') continue
+        if (QUERY_KEY.test(key)) delete fields[key]
+        else fields[key] = scrubUrlValue(key, fields[key])
     }
-    for (const exception of scrubbable.exception?.values ?? []) {
-        if (typeof exception.value === 'string') exception.value = withoutQueries(exception.value)
-    }
-    for (const breadcrumb of scrubbable.breadcrumbs ?? []) {
-        if (typeof breadcrumb.message === 'string') breadcrumb.message = withoutQueries(breadcrumb.message)
-        if (breadcrumb.data) breadcrumb.data = scrubUrlData(breadcrumb.data)
-    }
-    // `captureRequestError`'s context (`@sentry/nextjs`), the request's path with its query.
-    const nextjs = scrubbable.contexts?.nextjs
-    if (typeof nextjs?.request_path === 'string') nextjs.request_path = withoutQuery(nextjs.request_path)
     // The trace context the event's envelope header is built from, after this runs (`createEventEnvelope`).
     const dsc = scrubbable.sdkProcessingMetadata?.dynamicSamplingContext
     if (dsc) scrubDsc(dsc)
@@ -206,6 +198,9 @@ export function scrubSpan<T extends object>(span: T): T {
         })
         scrubbed['attributes'] = scrubUrlData(Object.fromEntries(kept))
     }
+    // A link to another span carries attributes of its own.
+    const links = (span as { links?: unknown }).links
+    if (links !== undefined) scrubbed['links'] = scrubUrlValue('links', links)
     return scrubbed as T
 }
 
