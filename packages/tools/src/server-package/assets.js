@@ -2,11 +2,13 @@
 // The static files `sssb package-server` publishes (`public/` and `.next/static`), read through their links with a
 // check on each: a link is followed only when what it stands for is inside the app's directory, and is then copied
 // as the file or directory it stands for, never as a link (the bundle holds no links, and S3 has none to hold:
-// ../commands/package-server.js, safeinsights/sssb#1017). A link that stands for something outside the app, or for
-// nothing, or that loops back into a directory being read, is refused whole: skipping it would ship an artifact
+// ../commands/package-server.js, safeinsights/sssb#1017). A dotenv file (`.env`, `.env.*`, the rule of
+// ./materialize.js), or a link to one, is refused too (safeinsights/sssb#1024). A link that stands for something
+// outside the app, or for nothing, or that loops back into a directory being read, is refused whole: skipping it would ship an artifact
 // that differs from the tree the adopter saw, and the file it names would be the one that mattered.
 import { copyFileSync, lstatSync, mkdirSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
+import { DOTENV } from './materialize.js'
 
 /** A refusal the command prints without a stack. */
 export class AssetLinkError extends Error {}
@@ -74,6 +76,17 @@ export function resolveAssets(dir, name, appRoot, forbidden) {
                 visit(path.join(real, entry), path.join(rel, entry), `${label}/${entry}`, [...above, canonical])
             }
         } else if (stat.isFile()) {
+            // By the entry's own name and, for a link, by the name of what it stands for: both are the server tree's
+            // rule (./materialize.js), which leaves such a file out. Here it is refused, not left out: these files
+            // are published to anyone, and a file of secrets in them is a mistake the adopter should be told of.
+            const named = DOTENV.test(path.basename(rel))
+            if (named || DOTENV.test(path.basename(real))) {
+                throw new AssetLinkError(
+                    `${label}${named ? ' is named as a dotenv file (`.env`, `.env.*`)' : ` links to ${real}, a dotenv file`}: ` +
+                        'it would be published to the assets bucket and bundled in the server, where anyone can ' +
+                        'read it. Remove it, or rename the file if it holds no environment.',
+                )
+            }
             found.push({ rel, real, directory: false })
         } else {
             throw new AssetLinkError(`${label} is neither a file nor a directory: remove it.`)

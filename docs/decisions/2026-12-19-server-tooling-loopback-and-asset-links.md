@@ -28,6 +28,14 @@ Two findings of the whole-branch review of the int-p2-wave2 branch, fixed togeth
   was followed before: such a file is the build machine's, not the app's, as the server tree's materialization argues
   for the same reason. Inside the app, anything counts, and a link into the output directory is refused before the
   directory is emptied.
-- **Not done:** an in-tree link to a `.env` file (or any file the app keeps secret) is still published, as is a
-  `.env` placed in `public/` itself; `materialize` leaves dotenv files out of the server tree, the asset trees do not.
-  Filed as safeinsights/sssb#1024.
+- **Dotenv files in the asset trees are refused too** (safeinsights/sssb#1024, `fix/package-server-dotenv`). The server
+  tree's materialization leaves `.env` and `.env.*` out silently wherever they are; the two asset trees published
+  them, as they published a link to one. The rule is the same pattern (`DOTENV` in `materialize.js`, exported for the
+  purpose), applied to a file's own name and, for a link, to the name of what it stands for, so a link called anything
+  to `.env.local` is caught, and so is a link called `.env` to an ordinary file. **Refuse, not skip**, unlike the server
+  tree: there the files are copies Next made from the app, which nobody put in the zip on purpose; here the adopter put
+  the file in `public/`, a directory that is served to anyone, and what they need is to be told, not to have it
+  quietly absent from a deploy they believe contains it. The refusal is whole and before `out` is emptied, like the
+  links'. A name the pattern does not match (`.envrc`, `dev.env`, `.environment`) is published. `.env.example` and the
+  like are refused as well: the pattern is the server tree's, and a file the adopter wants served under such a name
+  renames it. A dotenv file in the app that nothing in `public/` or `.next/static` reaches stays where it was.

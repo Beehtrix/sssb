@@ -36,7 +36,7 @@ import path from 'node:path'
 const MAX_DEPTH = 96
 
 /** The name of a dotenv file: `.env`, or `.env.` and anything (`.env.local`, `.env.production`). */
-const DOTENV = /^\.env(?:\..*)?$/s
+export const DOTENV = /^\.env(?:\..*)?$/s
 
 /** A refusal the command prints without a stack. */
 export class MaterializeError extends Error {}
