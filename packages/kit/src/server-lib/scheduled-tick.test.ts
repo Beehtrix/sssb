@@ -1108,15 +1108,18 @@ describe("the scheduled tick's audit purge", () => {
 
     test('a seam period that is not a whole number of days from 30 to 36500 purges nothing, and says so as an error', async () => {
         seam.days = 7
-        const id = await oldRow(400)
-        const error = vi.spyOn(console, 'error').mockImplementation(() => {})
-        const { runScheduledTick } = await import('./scheduled-tick')
-        expect(await runScheduledTick()).not.toHaveProperty('auditRetention')
-        expect(error.mock.calls.flat().join('\n')).toContain(
-            "no audit purge: the server-only seam's auditRetentionDays must be",
-        )
-        expect(await stillThere(id)).toBe(true)
-        seam.days = undefined
+        try {
+            const id = await oldRow(400)
+            const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+            const { runScheduledTick } = await import('./scheduled-tick')
+            expect(await runScheduledTick()).not.toHaveProperty('auditRetention')
+            expect(error.mock.calls.flat().join('\n')).toContain(
+                "no audit purge: the server-only seam's auditRetentionDays must be",
+            )
+            expect(await stillThere(id)).toBe(true)
+        } finally {
+            seam.days = undefined
+        }
     })
 
     test('in real mode the seam is never read: only AUDIT_RETENTION_DAYS decides', async () => {
