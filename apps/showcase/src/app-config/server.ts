@@ -12,7 +12,11 @@
  *   personal-data hooks and job handlers as `context.app`: `export const appContext = { crm }`, with `crm` imported
  *   from your registry here. Those hooks and handlers are registered in seam modules the browser bundles too, so they
  *   never import such code themselves, not even with `import()`.
+ * - `smsChannel` (`SmsChannel`, `@sssb/kit/server-lib/sms`): the SMS channel a deployment sends through, for an app that
+ *   lists `'sms'` in `notificationChannels`.
  *
- * EMPTY REGISTRATION: the showcase runs the provider's organizations, where the directory asks no rule.
+ * EMPTY REGISTRATION: the showcase runs the provider's organizations, where the directory asks no rule. It lists `'sms'`
+ * to show SMS in the simulated world, and is deployed nowhere, so it supplies no `smsChannel` (its conformance suite
+ * opts the `sms-channel` check out).
  */
 export {}
