@@ -11,7 +11,8 @@
 **What changed.** In simulated mode, an invitation to an address an account already holds signed that account in at
 once, with no second step, though signing it in from the picker asks for a code once it has an authenticator. It now
 follows the real ticket form: `acceptInvite` (`@sssb/kit/adapters/fake/auth`) answers
-`{ status: 'needs-second-factor', factors }` for such an account, takes a third argument, the code
+`{ status: 'needs-second-factor', factors, personId }` for such an account (the id is the demo fill's, to type
+that person's code), takes a third argument, the code
 (`{ code, kind? }`), and answers `{ status: 'complete', id, tenantSlug }` or `{ status: 'refused', reason }`; nothing
 is joined or recorded, and the invitation stays pending, until it completes. `acceptInvitePOST` answers 401 with the
 factors, 401 for a refused code and 429 for too many, and the accept page opens the sign-in's code step after the
