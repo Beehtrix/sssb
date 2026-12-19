@@ -68,9 +68,9 @@ binds each side to it.
 
 ## Size
 
-The showcase's static demo grew 6,683 bytes (1,222,601 to 1,229,284 against a 1,233,000-byte budget). That is the price
-of carrying the shared rules instead of looser copies. 3,716 bytes of headroom (0.3%) are left. The budget was not
-raised: it fits.
+The showcase's static demo is 1,229,566 bytes against a 1,233,000-byte budget, which leaves 3,434 bytes (0.3%). The base
+this branch started from built at 1,222,601, measured before safeinsights/sssb#1077 merged in, so this slice adds about
+7 KB. That is the price of carrying the server's rules instead of looser copies. The budget was not raised: it fits.
 
 ## Not done here
 
