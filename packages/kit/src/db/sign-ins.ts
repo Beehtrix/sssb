@@ -1,7 +1,7 @@
-import type { ExpressionBuilder } from 'kysely'
+import type { ExpressionBuilder, Transaction } from 'kysely'
 import type { DbPort } from '../ports/db'
-import { recordAuditEventIn } from './audit'
 import { family } from './family'
+import type { DB } from './schema'
 
 /**
  * The sign-in rows of the audit trail (safeinsights/sssb#959, safeinsights/sssb#108), each written inside `withTenant`
@@ -15,6 +15,12 @@ const SIGNED_IN = 'sign-in.succeeded'
 
 /** The verb of a refused personal API token that matched its row. */
 const REFUSED = 'sign-in.failed'
+
+/**
+ * How long after its writer read the request a sign-in row may still land, by the database's clock: what every writer
+ * sets its deadline to (`new Date(Date.now() + SIGN_IN_WRITE_DEADLINE_MS)`), far inside an erasure's settle pass.
+ */
+export const SIGN_IN_WRITE_DEADLINE_MS = 2 * 60 * 1_000
 
 /** The furthest ahead of the database's clock a write's deadline may be (writes are given two minutes). */
 const DEADLINE_LEAD_MAX_MS = 3 * 60 * 1_000
@@ -76,26 +82,9 @@ export async function recordSessionSignIn(
                     : eb.cast<string>(eb.val(worldClock), 'timestamptz').as('at'),
                 family.json(detail).as('detail'),
             ])
-            .where(({ not, exists, selectFrom }) =>
-                not(
-                    exists(
-                        selectFrom('personal_data_requests')
-                            .select('id')
-                            .where('tenant_id', '=', tenantId)
-                            .where('kind', '=', 'erase')
-                            .where('state', 'in', ['running', 'settling'])
-                            .where('subject_user_id', '=', userId),
-                    ),
-                ),
-            )
+            .where(noErasureUnderWay(tenantId, userId))
             .where(withinDeadline(deadline))
-            .where((eb) =>
-                eb(
-                    eb.fn('set_config', [eb.val('idle_in_transaction_session_timeout'), eb.val('10s'), eb.lit(true)]),
-                    'is not',
-                    null,
-                ),
-            )
+            .where(endsIdleTransaction)
         const result = await trx
             .insertInto('audit_events')
             .columns([
@@ -115,22 +104,63 @@ export async function recordSessionSignIn(
             .onConflict((oc) => oc.doNothing())
             .executeTakeFirst()
         if (Number(result.numInsertedOrUpdatedRows ?? 0) > 0) return 'written'
-        const erasing = await trx
-            .selectFrom('personal_data_requests')
-            .select('id')
-            .where('tenant_id', '=', tenantId)
-            .where('kind', '=', 'erase')
-            .where('state', 'in', ['running', 'settling'])
-            .where('subject_user_id', '=', userId)
-            .limit(1)
-            .executeTakeFirst()
-        if (erasing !== undefined) return 'erasing'
-        const inTime = await trx
-            .selectNoFrom((eb) => eb.val(1).as('ok'))
-            .where(withinDeadline(deadline))
-            .executeTakeFirst()
-        return inTime === undefined ? 'late' : 'exists'
+        return whyNotWritten(trx, tenantId, userId, deadline, 'exists')
     })
+}
+
+/**
+ * The condition that declines a row while an erasure of the person runs or settles in the tenant: a write that outlives
+ * the erasure's start must not add a row naming them after its pass.
+ */
+function noErasureUnderWay(tenantId: string, userId: string) {
+    return ({ not, exists, selectFrom }: ExpressionBuilder<DB, never>) =>
+        not(exists(erasuresUnderWay(selectFrom, tenantId, userId)))
+}
+
+/** The person's erase requests in the tenant that are running or settling. */
+function erasuresUnderWay(selectFrom: ExpressionBuilder<DB, never>['selectFrom'], tenantId: string, userId: string) {
+    return selectFrom('personal_data_requests')
+        .select('id')
+        .where('tenant_id', '=', tenantId)
+        .where('kind', '=', 'erase')
+        .where('state', 'in', ['running', 'settling'])
+        .where('subject_user_id', '=', userId)
+}
+
+/**
+ * Sets `idle_in_transaction_session_timeout` for the statement's own transaction, as a condition that always holds, so
+ * a transaction left open after the write is ended within seconds, as the people directory's sightings are.
+ */
+function endsIdleTransaction(eb: ExpressionBuilder<DB, never>) {
+    return eb(
+        eb.fn('set_config', [eb.val('idle_in_transaction_session_timeout'), eb.val('10s'), eb.lit(true)]),
+        'is not',
+        null,
+    )
+}
+
+/**
+ * Why a writer's insert wrote nothing, read in its own transaction: `erasing` (an erasure of the person is running or
+ * settling), else `late` (the deadline has passed by the database's clock, or is too far ahead of it), else
+ * `otherwise`, the writer's own reason (a row already there).
+ */
+async function whyNotWritten<Otherwise extends string>(
+    trx: Transaction<DB>,
+    tenantId: string,
+    userId: string,
+    deadline: Date,
+    otherwise: Otherwise,
+): Promise<'erasing' | 'late' | Otherwise> {
+    // A scalar subquery: the id of one such request, or null, read alike on every driver.
+    const erasing = await trx
+        .selectNoFrom(({ selectFrom }) => erasuresUnderWay(selectFrom, tenantId, userId).limit(1).as('erasure'))
+        .executeTakeFirst()
+    if ((erasing?.erasure ?? null) !== null) return 'erasing'
+    const inTime = await trx
+        .selectNoFrom((eb) => eb.val(1).as('ok'))
+        .where(withinDeadline(deadline))
+        .executeTakeFirst()
+    return inTime === undefined ? 'late' : otherwise
 }
 
 /** The two conditions that keep a write inside its deadline: before it, and not more than the lead's maximum ahead. */
@@ -166,36 +196,80 @@ export interface FailedSignIn {
 /** How long one token's `sign-in.failed` row stands for every refusal after it: at most one row per token in it. */
 export const FAILED_SIGN_IN_WINDOW_MS = 15 * 60 * 1_000
 
+/** What {@link recordFailedSignIn} did, and when it wrote nothing, why. */
+export type FailedSignInOutcome = 'written' | 'recent' | 'erasing' | 'late'
+
 /**
- * Records `sign-in.failed` for a refused token in its own tenant and team, unless the token already has one in the last
- * {@link FAILED_SIGN_IN_WINDOW_MS} (by the world clock where there is one, else the server's): the check and the insert
- * share a transaction, so a token refused on many servers at once writes a row or two, never one per request. Returns
- * whether it wrote one. The actor is the owner, with the token as the credential (`api-token` and its id) and as the
- * subject (`PersonalToken`). The window's check reads migration 0041's `audit_events_sign_in_failed_idx`.
+ * Records `sign-in.failed` for a refused token in its own tenant and team, in ONE statement, as
+ * {@link recordSessionSignIn} records a session: the actor is the owner, with the token as the credential (`api-token`
+ * and its id) and as the subject (`PersonalToken`), the detail its `reason`, the time the world clock's where there is
+ * one, else the database's own.
+ *
+ * It says what became of the refusal: `written`; `recent` (the token already has a row in the last
+ * {@link FAILED_SIGN_IN_WINDOW_MS}, by the world clock where there is one, else the server's: the check is part of the
+ * insert, so a token refused on many servers at once writes a row or two, never one per request; it reads migration
+ * 0041's `audit_events_sign_in_failed_idx`); `erasing` (an erasure of the owner in the tenant is running or settling,
+ * and a refusal that outlives the erasure's start must not add a row naming them after its pass); or `late` (`deadline`
+ * has passed by the database's clock, or is more than three minutes ahead of it, so a write held up, as by a server
+ * function frozen mid-write, never lands after the erasure's settle pass). `late` is the one a caller may try again.
  */
-export async function recordFailedSignIn(db: DbPort, refused: FailedSignIn): Promise<boolean> {
+export async function recordFailedSignIn(
+    db: DbPort,
+    refused: FailedSignIn,
+    deadline: Date,
+): Promise<FailedSignInOutcome> {
+    const { tenantId, orgId, userId, credentialId, reason } = refused
     const now = db.now?.() ?? new Date()
     const since = new Date(now.getTime() - FAILED_SIGN_IN_WINDOW_MS).toISOString()
-    return db.withTenant(refused.tenantId, async (trx) => {
-        const recent = await trx
-            .selectFrom('audit_events')
-            .select('id')
-            .where('tenant_id', '=', refused.tenantId)
-            .where('action', '=', REFUSED)
-            .where('credential_id', '=', refused.credentialId)
-            .where('at', '>', since)
-            .limit(1)
+    const worldClock = db.now?.().toISOString()
+    return db.withTenant(tenantId, async (trx) => {
+        const source = trx
+            .selectNoFrom((eb) => [
+                family.scopedTenant().as('tenant_id'),
+                eb.cast<string>(eb.val(orgId), 'uuid').as('org_id'),
+                eb.cast<string>(eb.val(userId), 'text').as('actor_user_id'),
+                eb.cast<string>(eb.val(REFUSED), 'text').as('action'),
+                eb.cast<string>(eb.val('PersonalToken'), 'text').as('subject_type'),
+                eb.cast<string>(eb.val(credentialId), 'text').as('subject_id'),
+                eb.cast<string>(eb.val('api-token'), 'text').as('credential_kind'),
+                eb.cast<string>(eb.val(credentialId), 'text').as('credential_id'),
+                worldClock === undefined
+                    ? family.writeTime().as('at')
+                    : eb.cast<string>(eb.val(worldClock), 'timestamptz').as('at'),
+                family.json({ reason }).as('detail'),
+            ])
+            .where(({ not, exists, selectFrom }) =>
+                not(
+                    exists(
+                        selectFrom('audit_events')
+                            .select('id')
+                            .where('tenant_id', '=', tenantId)
+                            .where('action', '=', REFUSED)
+                            .where('credential_id', '=', credentialId)
+                            .where('at', '>', since),
+                    ),
+                ),
+            )
+            .where(noErasureUnderWay(tenantId, userId))
+            .where(withinDeadline(deadline))
+            .where(endsIdleTransaction)
+        const result = await trx
+            .insertInto('audit_events')
+            .columns([
+                'tenant_id',
+                'org_id',
+                'actor_user_id',
+                'action',
+                'subject_type',
+                'subject_id',
+                'credential_kind',
+                'credential_id',
+                'at',
+                'detail',
+            ])
+            .expression(source)
             .executeTakeFirst()
-        if (recent !== undefined) return false
-        await recordAuditEventIn(db, trx, {
-            orgId: refused.orgId,
-            actorUserId: refused.userId,
-            credential: { kind: 'api-token', id: refused.credentialId },
-            action: REFUSED,
-            subjectType: 'PersonalToken',
-            subjectId: refused.credentialId,
-            detail: { reason: refused.reason },
-        })
-        return true
+        if (Number(result.numInsertedOrUpdatedRows ?? 0) > 0) return 'written'
+        return whyNotWritten(trx, tenantId, userId, deadline, 'recent')
     })
 }

@@ -9,9 +9,12 @@ import type { DbPort } from '../ports/db'
  * caller sends picks them: the token's text only finds the row, by its hash. Internal.
  *
  * - **At most one row per token in 15 minutes** (`FAILED_SIGN_IN_WINDOW_MS`), held twice: in this process, by the token
- *   ({@link REMEMBERED} at most, then forgotten all at once), and in the database, whose write checks for a row of the
- *   token's in the window in the same transaction, so a script retrying a dead token against many servers writes a row
+ *   ({@link REMEMBERED} at most, then forgotten all at once), and in the database, whose insert checks for a row of the
+ *   token's in the window in the same statement, so a script retrying a dead token against many servers writes a row
  *   or two, never one per request.
+ * - **Never after an erasure.** The write declines while an erasure of the owner runs or settles in the tenant, and past
+ *   a deadline the caller sets when it reads the request (`SIGN_IN_WRITE_DEADLINE_MS` ahead, by the database's clock),
+ *   so a write frozen mid-flight cannot land after the erasure's settle pass (../db/sign-ins.ts).
  * - **Never the request's cost.** The caller is refused with the same 401 whether or not a row was written, and the
  *   write holds the refusal at most {@link WRITE_BUDGET_MS}; one that fails or runs over is logged by its SQLSTATE
  *   alone, never with the token, its hash, the person or the team. It never throws.
@@ -35,11 +38,14 @@ export type RefusedToken = FailedSignIn
 
 /**
  * Records `sign-in.failed` for a token refused against its own row, within {@link WRITE_BUDGET_MS}; see the module's
- * header. Resolves once the row is written, skipped, or the budget is spent, and never rejects.
+ * header. `deadline` is when the row may no longer land, by the database's clock: the caller sets it when it read the
+ * request, `SIGN_IN_WRITE_DEADLINE_MS` (../db/sign-ins.ts) ahead, as the session's recorder does. Resolves once the row
+ * is written, skipped, or the budget is spent, and never rejects.
  */
 export async function recordRefusedToken(
     db: DbPort,
     refused: RefusedToken,
+    deadline: Date,
     options: { now?: () => number; log?: (message: string) => void } = {},
 ): Promise<void> {
     const now = options.now ?? Date.now
@@ -50,11 +56,19 @@ export async function recordRefusedToken(
     if (recordedUntil.size >= REMEMBERED) recordedUntil.clear()
     // Held before the write lands, so the requests that follow at once do not each ask the database.
     recordedUntil.set(key, at + FAILED_SIGN_IN_WINDOW_MS)
-    const write = recordFailedSignIn(db, refused).then(
-        () => 'done' as const,
+    const forget = () => {
+        if (recordedUntil.get(key) === at + FAILED_SIGN_IN_WINDOW_MS) recordedUntil.delete(key)
+    }
+    const write = recordFailedSignIn(db, refused, deadline).then(
+        (outcome) => {
+            // Past its deadline (held up, or the clocks differ): not recorded, so the token's next refusal may try
+            // again. Written, already in its window, or declined for an erasure of the owner: settled.
+            if (outcome === 'late') forget()
+            return 'done' as const
+        },
         (error: unknown) => {
             // Not recorded: the token's next refusal may try again.
-            if (recordedUntil.get(key) === at + FAILED_SIGN_IN_WINDOW_MS) recordedUntil.delete(key)
+            forget()
             log(`[personal-tokens] a refused token's sign-in.failed was not recorded: ${describeFailure(error)}`)
             return 'failed' as const
         },

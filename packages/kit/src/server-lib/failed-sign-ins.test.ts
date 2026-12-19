@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
+import type { FailedSignInOutcome } from '../db/sign-ins'
 import type { DbPort } from '../ports/db'
 import { forgetRefusedTokens, noteUnmatchedToken, recordRefusedToken, withinRefusalBudget } from './failed-sign-ins'
 
@@ -14,9 +15,12 @@ const REFUSED = {
     reason: 'revoked' as const,
 }
 
+/** A deadline as the verifier sets one, two minutes ahead. */
+const deadline = () => new Date(Date.now() + 2 * 60 * 1_000)
+
 let asked = 0
 /** A database that answers every write with `answer`, counting them. */
-function stand(answer: () => Promise<never> | Promise<boolean>): DbPort {
+function stand(answer: () => Promise<never> | Promise<FailedSignInOutcome>): DbPort {
     return {
         withTenant: () => {
             asked += 1
@@ -33,13 +37,13 @@ beforeEach(() => {
 describe('recording a refused token', () => {
     it('asks the database once per token in its window, and again after it', async () => {
         let clock = 0
-        const db = stand(() => Promise.resolve(true))
-        for (let i = 0; i < 5; i++) await recordRefusedToken(db, REFUSED, { now: () => clock })
+        const db = stand(() => Promise.resolve('written'))
+        for (let i = 0; i < 5; i++) await recordRefusedToken(db, REFUSED, deadline(), { now: () => clock })
         expect(asked).toBe(1)
-        await recordRefusedToken(db, { ...REFUSED, credentialId: 'another' }, { now: () => clock })
+        await recordRefusedToken(db, { ...REFUSED, credentialId: 'another' }, deadline(), { now: () => clock })
         expect(asked).toBe(2)
         clock += 15 * 60 * 1_000
-        await recordRefusedToken(db, REFUSED, { now: () => clock })
+        await recordRefusedToken(db, REFUSED, deadline(), { now: () => clock })
         expect(asked).toBe(3)
     })
 
@@ -49,12 +53,14 @@ describe('recording a refused token', () => {
         await recordRefusedToken(
             stand(() => new Promise<never>(() => undefined)),
             REFUSED,
+            deadline(),
             { log: (line) => logged.push(line) },
         )
         expect(Date.now() - started).toBeLessThan(2_500)
         await recordRefusedToken(
             stand(() => Promise.reject(Object.assign(new Error(`about ${REFUSED.userId}`), { code: '08006' }))),
             { ...REFUSED, credentialId: 'failing' },
+            deadline(),
             { log: (line) => logged.push(line) },
         )
         expect(logged).toEqual([
@@ -66,11 +72,25 @@ describe('recording a refused token', () => {
 
     it('tries a token again after a write that failed', async () => {
         let fail = true
-        const db = stand(() => (fail ? Promise.reject(new Error('down')) : Promise.resolve(true)))
-        await recordRefusedToken(db, REFUSED, { log: () => undefined })
+        const db = stand(() => (fail ? Promise.reject(new Error('down')) : Promise.resolve('written')))
+        await recordRefusedToken(db, REFUSED, deadline(), { log: () => undefined })
         fail = false
-        await recordRefusedToken(db, REFUSED, { log: () => undefined })
+        await recordRefusedToken(db, REFUSED, deadline(), { log: () => undefined })
         expect(asked).toBe(2)
+    })
+
+    it('tries a token again after a write that came too late, and not after one the database settled', async () => {
+        let outcome: FailedSignInOutcome = 'late'
+        const db = stand(() => Promise.resolve(outcome))
+        await recordRefusedToken(db, REFUSED, deadline())
+        await recordRefusedToken(db, REFUSED, deadline())
+        expect(asked).toBe(2)
+        for (const settled of ['recent', 'erasing'] as const) {
+            outcome = settled
+            await recordRefusedToken(db, { ...REFUSED, credentialId: settled }, deadline())
+            await recordRefusedToken(db, { ...REFUSED, credentialId: settled }, deadline())
+        }
+        expect(asked).toBe(4)
     })
 
     it('waits for the whole of a refusal at most a second', async () => {

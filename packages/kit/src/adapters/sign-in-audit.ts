@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { PeopleDirectoryRule } from '../core/people-directory'
-import { recordSessionSignIn } from '../db/sign-ins'
+import { recordSessionSignIn, SIGN_IN_WRITE_DEADLINE_MS } from '../db/sign-ins'
 import type { DbPort } from '../ports/db'
 import { authSettings } from './auth-tenancy'
 import {
@@ -52,8 +52,6 @@ export interface SignInAudit {
 
 /** How long a sign-in's write may hold the request it rides on. */
 const WRITE_BUDGET_MS = 1_000
-/** How long after the session was read a write may still land, by the database's clock. */
-const WRITE_DEADLINE_MS = 2 * 60 * 1_000
 /** After a write the database could not take, how long nothing is tried in this process. */
 export const FAILED_PROCESS_MS = 30 * 1_000
 /** How many sessions' keys a process remembers; past it, it forgets them all and starts again. */
@@ -138,7 +136,7 @@ export function signInAudit(db: DbPort, options: SignInAuditOptions): SignInAudi
 
     const write = async (session: SeenSession, key: string, hash: string, startedIn: number): Promise<void> => {
         const began = now()
-        const deadline = new Date(wallClock() + WRITE_DEADLINE_MS)
+        const deadline = new Date(wallClock() + SIGN_IN_WRITE_DEADLINE_MS)
         const team = await admittedTeam(db, session, { fixed: options.fixed, rule: options.rule })
         if (team === null) {
             // Under the provider's organizations the session's own facts decide, at no database cost, so the next

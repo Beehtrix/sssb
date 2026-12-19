@@ -12,6 +12,7 @@ import {
     findAndTouchLivePersonalToken,
     findDeadPersonalToken,
 } from '../db/personal-tokens'
+import { SIGN_IN_WRITE_DEADLINE_MS } from '../db/sign-ins'
 import { noteUnmatchedToken, recordRefusedToken, withinRefusalBudget } from './failed-sign-ins'
 import type { PersonCredentialVerifier, VerifiedPersonCredential } from './person-caller'
 
@@ -265,6 +266,8 @@ export function revokeMemberPersonalTokens(input: {
  * most a second, the lookup included (`withinRefusalBudget`).
  */
 async function refused(tenantId: string, hash: string): Promise<void> {
+    // Set when the request was read, before the lookup: the row lands within the deadline of the refusal, or never.
+    const deadline = new Date(Date.now() + SIGN_IN_WRITE_DEADLINE_MS)
     let dead
     try {
         dead = await findDeadPersonalToken(db, tenantId, hash)
@@ -273,13 +276,17 @@ async function refused(tenantId: string, hash: string): Promise<void> {
         return
     }
     if (dead === null) return noteUnmatchedToken()
-    await recordRefusedToken(db, {
-        tenantId: dead.tenantId,
-        orgId: dead.orgId,
-        userId: dead.userId,
-        credentialId: dead.id,
-        reason: dead.reason,
-    })
+    await recordRefusedToken(
+        db,
+        {
+            tenantId: dead.tenantId,
+            orgId: dead.orgId,
+            userId: dead.userId,
+            credentialId: dead.id,
+            reason: dead.reason,
+        },
+        deadline,
+    )
 }
 
 /**
@@ -319,13 +326,17 @@ export const personalTokens: PersonCredentialVerifier = Object.freeze({
         }
     },
     async standingLost(verified: VerifiedPersonCredential): Promise<void> {
-        await recordRefusedToken(db, {
-            tenantId: verified.tenantId,
-            orgId: verified.orgId,
-            userId: verified.userId,
-            credentialId: verified.credential.id,
-            reason: 'standing',
-        })
+        await recordRefusedToken(
+            db,
+            {
+                tenantId: verified.tenantId,
+                orgId: verified.orgId,
+                userId: verified.userId,
+                credentialId: verified.credential.id,
+                reason: 'standing',
+            },
+            new Date(Date.now() + SIGN_IN_WRITE_DEADLINE_MS),
+        )
         const now = Date.now()
         if ((keptUntil.get(verified.credential.id) ?? 0) > now) return
         // The member read answers null for states that end without the person leaving: a team row not yet bound to

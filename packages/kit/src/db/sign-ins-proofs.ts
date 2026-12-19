@@ -10,7 +10,8 @@ import { runWithTenant } from './with-tenant'
  *   writes nothing; the same session hash in another team of the tenant, or in another tenant, is a row of its own;
  *   and none is written past its deadline, or while an erasure of the person runs;
  * - a token's `sign-in.failed` is written once in its window: a second refusal inside it writes nothing, another token's
- *   writes its own, and one whose last row is older than the window writes again;
+ *   writes its own, and one whose last row is older than the window writes again; and none is written past its
+ *   deadline, or while an erasure of its owner runs or settles;
  * - `app_user` still may not UPDATE or DELETE a row of the trail, these rows included: the insert's `ON CONFLICT DO
  *   NOTHING` asks no more than the INSERT it holds.
  *
@@ -92,11 +93,13 @@ export const signInsProofs: RlsProofSuite = async (context) => {
             credentialId: token,
             reason: 'revoked' as const,
         }
-        expect(await recordFailedSignIn(dbPort, refused)).toBe(true)
-        expect(await recordFailedSignIn(dbPort, { ...refused, reason: 'expired' })).toBe(false)
-        expect(await recordFailedSignIn(dbPort, { ...refused, credentialId: randomUUID() })).toBe(true)
+        expect(await recordFailedSignIn(dbPort, refused, deadline())).toBe('written')
+        expect(await recordFailedSignIn(dbPort, { ...refused, reason: 'expired' }, deadline())).toBe('recent')
+        expect(await recordFailedSignIn(dbPort, { ...refused, credentialId: randomUUID() }, deadline())).toBe('written')
         // Another tenant's row for the same token id does not stand for this tenant's, and is not seen from it.
-        expect(await recordFailedSignIn(dbPort, { ...refused, tenantId: demoTenantId, orgId: demoOrgId })).toBe(true)
+        expect(
+            await recordFailedSignIn(dbPort, { ...refused, tenantId: demoTenantId, orgId: demoOrgId }, deadline()),
+        ).toBe('written')
         // Once the token's last row is older than the window, the next refusal is written.
         await db
             .updateTable('audit_events')
@@ -106,7 +109,36 @@ export const signInsProofs: RlsProofSuite = async (context) => {
             .where('tenant_id', '=', alphaTenantId)
             .where('credential_id', '=', token)
             .execute()
-        expect(await recordFailedSignIn(dbPort, refused)).toBe(true)
+        expect(await recordFailedSignIn(dbPort, refused, deadline())).toBe('written')
+        // A token with no row in its window writes nothing past its deadline, nor one too far ahead of the database's
+        // clock, nor while an erasure of its owner runs or settles.
+        const unrecorded = { ...refused, credentialId: randomUUID() }
+        expect(await recordFailedSignIn(dbPort, unrecorded, new Date(Date.now() - 1_000))).toBe('late')
+        expect(await recordFailedSignIn(dbPort, unrecorded, new Date(Date.now() + 10 * 60_000))).toBe('late')
+        const [ownerErasure] = await db
+            .insertInto('personal_data_requests')
+            .values({
+                tenant_id: alphaTenantId,
+                kind: 'erase',
+                state: 'running',
+                subject_user_id: person,
+                subject_emails: [`${person}@example.test`],
+                requested_by: person,
+            })
+            .returning('id')
+            .execute()
+        expect(await recordFailedSignIn(dbPort, unrecorded, deadline())).toBe('erasing')
+        await db
+            .updateTable('personal_data_requests')
+            .set({ state: 'settling' })
+            .where('id', '=', ownerErasure!.id)
+            .execute()
+        expect(await recordFailedSignIn(dbPort, unrecorded, deadline())).toBe('erasing')
+        await db
+            .updateTable('personal_data_requests')
+            .set({ state: 'cancelled' })
+            .where('id', '=', ownerErasure!.id)
+            .execute()
         const failed = (await rows()).filter((row) => row.action === 'sign-in.failed')
         expect(failed.length).toBe(4)
         expect(failed.every((row) => row.credential_kind === 'api-token')).toBe(true)

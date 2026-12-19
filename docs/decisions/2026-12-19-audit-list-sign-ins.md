@@ -102,10 +102,13 @@ it.
   on the refusal path only, finds the dead row by the same hash), and `standingLost` records a token whose owner left the
   team. `PersonCredentialVerifier` is unchanged, so an app's verifier works as before and records nothing: the verb's
   label speaks of a personal API token, which an app's credential is not.
-- **The rate limit is a process map and a check in the same transaction**: at most one row per token per 15 minutes, by
-  the token's row id within its tenant, on the window's own partial index (0041). Two servers refusing the same token at
-  the same instant may both write; a script retrying a dead token writes a row or two, never one per request. A token
-  that matches no row names no tenant: a log line at most once a minute, with a count.
+- **The rate limit is a process map and a check in the insert's own statement**: at most one row per token per 15
+  minutes, by the token's row id within its tenant, on the window's own partial index (0041). The same statement
+  declines while an erasure of the owner runs or settles and past a two-minute deadline its caller sets when it reads
+  the request, as the session's insert does: the review found the first cut, a check and an insert with neither guard,
+  could land a row naming an erased owner after the erasure's settle pass. Two servers refusing the same token at the
+  same instant may both write; a script retrying a dead token writes a row or two, never one per request. A token that
+  matches no row names no tenant: a log line at most once a minute, with a count.
 - **The same 401.** The refusal's answer does not depend on whether a row was written, and the recording holds it at
   most a second, the lookup included.
 - **Its timing may say a token was once real.** A refused token that matches a revoked or expired row is answered once
