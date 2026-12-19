@@ -106,8 +106,11 @@ Read this before writing a screen, a page, copy, the theme, the page frame, time
   `DemoShell` in your static demo. Make it a `'use client'` component, since a page
   may render one without authorizing, with its copy and accessible names from your catalog. Nothing renders without it.
 - Client glue calls the app's routes through `useKitFetch()` (`@sssb/kit/components/kit-fetch`) in place of `fetch`,
-  and the frame glue renders its `WakingNotice` once. A 503 `database-unavailable` (a paused database resuming) is asked
-  again after its `Retry-After`, for up to 70 seconds, with the notice after 3: a GET or HEAD by itself, a write only
-  when the call says `{ repeatable: true }`, since a write that answered 503 may have happened. A 401 sends the person
-  to the security page (`second-factor-required`) or to sign in (any other), with `returnTo`. Every other answer, the
-  last 503 included, comes back to the caller as `fetch`'s would.
+  and the frame glue renders its `WakingNotice` once. A read (a GET or HEAD, or a write the call marks
+  `{ repeatable: true }`) is asked again after a 503 `database-unavailable` (a paused database resuming), a 502, 504 or
+  408, a dropped connection, or an attempt cut at 32 seconds (past the 30 a server function may run; `attemptTimeoutMs`
+  changes it), waiting the answer's `Retry-After`, for up to 70 seconds
+  in all; the notice shows once a read has taken 3 seconds, slow or retried. A write not marked repeatable, or whose body is a stream,
+  is sent once and never cut, since a write that failed may have happened. A 401 sends the person to the security page
+  (`second-factor-required`) or to sign in (any other), with `returnTo`. Every other answer, and the last one, comes
+  back to the caller as `fetch`'s would; a connection that keeps failing throws its last error.
