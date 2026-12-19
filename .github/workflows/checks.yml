@@ -69,7 +69,7 @@ jobs:
             # The unit tests are the longest job by far (Vitest was 8 to 13 of its 11 to 17 minutes, December 2026), so
             # they run in two shards, and lint, typecheck and the checks in a job beside them. Two is enough while a pull
             # request into `main` still waits on adoption-probe (8 to 12 minutes). Into an integration branch, which skips
-            # adoption-probe, the first shard is the longest job (7 to 10 minutes, December 2026).
+            # adoption-probe, the first shard is the longest job (7 to 10 minutes, December 2026; safeinsights/sssb#1091).
             unit-shards: 2
             # Coverage only on a push to `main`, where its totals land on the run's page: nothing gates on it (no
             # thresholds, which tests/tooling/app-checks-workflow.test.ts holds to this), and a pull request's unit run,

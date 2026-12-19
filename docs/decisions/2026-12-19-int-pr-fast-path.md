@@ -47,9 +47,23 @@ forward; the pull request from the branch into `main` runs both jobs again befor
 the slowest required job on a pull request into an integration branch drops from `adoption-probe`'s 10 to 12 minutes to
 the first unit shard's 7 to 10, and each such run spends about 20 fewer runner minutes.
 
-**A gap this leaves.** GitHub runs nothing when a pull request's base is changed, so a pull request opened into an
-integration branch and then retargeted at `main`, with no new push, keeps the fast path's passing `adoption-probe` and
-`pack-and-consume`. `main`'s ruleset requires the branch to be up to date, which forces a new run whenever `main` has
-moved since; and `main`'s push run, which release.yml waits for, runs both jobs in full, so a release is never cut on
-the skipped checks. The same holds today for `changeset-required` and the rehearsal, which also read the base. Push a
-commit (or close and reopen the pull request) after retargeting one at `main`.
+**Gaps this leaves** (safeinsights/sssb#1090). A required check is judged on the head commit, by name, and a commit
+can carry runs from several contexts:
+
+- GitHub runs nothing when a pull request's base is changed, so a pull request opened into an integration branch and
+  then retargeted at `main`, with no new push, keeps the fast path's passing `adoption-probe` and `pack-and-consume`.
+  Re-running the run does not help: it reuses the old event, base and all. Push a commit (or close and reopen the pull
+  request) after retargeting one at `main`. The same holds today for `changeset-required` and the rehearsal, which also
+  read the base.
+- A head commit that is also the head of a pull request into an integration branch (a stacked `int-x` into `int-y`
+  beside `int-x` into `main`) gets a fast-path run too, and re-running that run after the pull request into `main` went
+  red puts newer passes of the two jobs on the commit. Likewise a re-run of an integration branch's push run puts a
+  skipped `changeset-required` on that branch's tip, the head of its pull request into `main`.
+- What limits all three: `main`'s ruleset requires the branch to be up to date, which forces a new run whenever `main`
+  has moved since; and `main`'s push run, which release.yml waits for, runs every job in full, so a release is never cut
+  on a skipped check. What is lost is `main` going red after such a merge, not a release.
+- Rejected for now: a workflow on the pull request's `edited` activity with jobs under the two required names. A job
+  whose `if` is false still reports a check, concluded skipped, which satisfies a required check, so every title or body
+  edit would put a passing `adoption-probe` on the head commit. Giving such a job a computed name (the required one only
+  on a base change) may avoid that, but whether the computed name is the check's has to be tried on a live pull request,
+  which this change could not do.
