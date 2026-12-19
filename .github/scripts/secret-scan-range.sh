@@ -10,8 +10,9 @@
 #                 request's base: a pull request into another branch (one that holds a secret, say) and then retargeted
 #                 at the default branch runs no new scan, so its first run must already have read everything the
 #                 default branch lacks. Commits on the default branch were read when they landed there.
-#   push          HEAD: the whole history of the branch that was pushed (only `main` triggers the workflow), never
-#                 `--all`, so whatever reaches `main` is still scanned in full.
+#   push          HEAD: the whole history of the branch that was pushed (`main`, `integration` or an `int-*` branch:
+#                 the workflow's push trigger names no other), never `--all`, so whatever reaches `main` is still
+#                 scanned in full.
 #   anything else fails: a new trigger decides its own range here, in review, rather than silently scanning
 #                 everything (the failure this script exists to end) or nothing.
 #

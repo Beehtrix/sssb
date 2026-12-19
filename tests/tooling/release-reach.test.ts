@@ -480,6 +480,7 @@ describe('the one way onto npm', () => {
             expect(decide()?.env).toEqual({
                 EVENT_NAME: '${{ github.event_name }}',
                 BASE_REF: '${{ github.base_ref }}',
+                REF: '${{ github.ref }}',
                 DOCS_ONLY: '${{ steps.docs.outputs.docs-only }}',
             })
             // once the job runs, every step up to the cut runs: none can skip the rehearsal and leave the job green
@@ -494,7 +495,9 @@ describe('the one way onto npm', () => {
 
         it.each([
             ['a pull request into main', { EVENT_NAME: 'pull_request', BASE_REF: 'main', DOCS_ONLY: 'false' }],
-            ['a push to main', { EVENT_NAME: 'push', BASE_REF: '', DOCS_ONLY: 'false' }],
+            ['a push to main', { EVENT_NAME: 'push', BASE_REF: '', REF: 'refs/heads/main', DOCS_ONLY: 'false' }],
+            // no ref: rehearsed, as an empty answer is (GitHub always sets one on a push)
+            ['a push with no ref', { EVENT_NAME: 'push', BASE_REF: '', REF: '', DOCS_ONLY: 'false' }],
             // docs-only.sh failed: no answer, so everything runs
             [
                 'a pull request into main whose docs-only answer is empty',
@@ -514,6 +517,18 @@ describe('the one way onto npm', () => {
                 expect(result.status).toBe(0)
                 expect(result.output).toBe('rehearse=false\n')
                 expect(result.summary).toContain(`this pull request's base is ${base}, not main`)
+            },
+        )
+
+        // A merge into an integration branch: its push runs every check in full, but releases nothing, so it rehearses
+        // nothing either; the pull request from that branch into `main` does (docs/decisions/2026-12-19-int-pr-fast-path.md).
+        it.each(['refs/heads/int-p2-wave4', 'refs/heads/integration'])(
+            'skips a push to %s, and says why in the summary',
+            (ref) => {
+                const result = answer({ EVENT_NAME: 'push', BASE_REF: '', REF: ref, DOCS_ONLY: 'false' })
+                expect(result.status).toBe(0)
+                expect(result.output).toBe('rehearse=false\n')
+                expect(result.summary).toContain(`this is a push to ${ref}, not to main`)
             },
         )
 
