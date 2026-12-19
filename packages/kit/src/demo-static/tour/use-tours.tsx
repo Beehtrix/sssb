@@ -1712,9 +1712,10 @@ export function useTours(
     /**
      * A press in the step's script started a move to another document, and the page is still here once the wait for its
      * unload has run out (a 204, an attachment, a declined `beforeunload`; safeinsights/sssb#1004). The press ended the
-     * script and moved the run on (`onPress`), so `token` is the run after it: if nothing has moved the story since, the
-     * press is the step's miss, naming it and how many actions after it did not run, and the step finishes as one whose
-     * script ended, so it settles with that miss.
+     * script and moved the run on (`onPress`), so `token` is the run after it: if it is still the run (no Back, Exit or
+     * remount since; the caller has checked that no Next was pressed and nothing derailed, which move no token), the press
+     * is the step's miss, naming it and how many actions after it did not run, and the step finishes as one whose script
+     * ended, so it settles with that miss.
      */
     function pageStayed(token: number, target: TourDefinition, step: TourStep, next: number, lit: string | null) {
         if (!engineMountedRef.current || runTokenRef.current !== token) return

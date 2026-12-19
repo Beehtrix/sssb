@@ -29,4 +29,6 @@ marker loses the step's place and the miss, and keeps `ran`, so the new page car
 this change. It does so only when the last `navigate` the page saw is still the press's own and the run is the one the
 step stayed in: a reload, the viewer's Back, the address bar or a later step's move keep the place and the miss. Where
 the browser has no Navigation API, which says what kind of move a `navigate` is, the record is never taken back: a late
-leave there comes up derailed, as before.
+leave there now comes up derailed, with the miss, where before this change it carried on after the press. A leave that
+late is rare, and a derailed step the viewer can bring back beats a step carried on with no way to tell it from a press
+that worked.
