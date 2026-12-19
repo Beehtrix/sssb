@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import type { Transaction } from 'kysely'
 import { authSettings } from '../adapters/auth-tenancy'
 import { abilityActorFromUser, authorize } from '../authz/authorize'
-import { serverSeam } from '../adapters/server-seam'
+import { serverSeam, warnSeamFailed } from '../adapters/server-seam'
 import { type AbilityAction, type AbilitySubject, defineAbilitiesFor } from '../core/abilities'
 import { type AuditActors, type AuditTranslator, auditActorsOf, isFrameworkAuditAction } from '../core/audit'
 import {
@@ -66,15 +66,30 @@ export async function auditListSubjectFor(user: AuthUser): Promise<AbilitySubjec
     return judgeAuditListSubject({ audit: auditSeam, server: await serverSeam() }, user)
 }
 
+/** {@link auditListSubjectFor} over a server seam already read. */
+async function subjectOver(server: unknown, user: AuthUser): Promise<AbilitySubject> {
+    return judgeAuditListSubject({ audit: auditSeam, server }, user)
+}
+
 /**
  * Whether the person may read their org's audit trail, without throwing for a refusal: for a page that sends a person
  * who may not elsewhere, and a link that is offered only to those who may. The same subject as
  * {@link authorizeAuditList} (`auditListSubjectFor`, the app's own under a fixed org source), so the two never disagree.
+ * A server seam that fails to load answers false, with a warning in the log, where the other two throw.
  * It authorizes nothing: a page that shows the trail calls
  * `authorize(user, user.orgSlug, 'read', await auditListSubjectFor(user))` on its own path.
  */
 export async function canReadAuditList(user: AuthUser): Promise<boolean> {
-    return defineAbilitiesFor(abilityActorFromUser(user, user.orgSlug)).can('read', await auditListSubjectFor(user))
+    let server: unknown
+    try {
+        server = await serverSeam()
+    } catch (error) {
+        // Only a link hangs on this answer, so a seam that cannot load hides it, in the log once, rather than turning
+        // the page that offers it into a 500. The list itself (`auditListSubjectFor`) still refuses.
+        warnSeamFailed(error, 'the audit list is offered to no one')
+        return false
+    }
+    return defineAbilitiesFor(abilityActorFromUser(user, user.orgSlug)).can('read', await subjectOver(server, user))
 }
 
 /**

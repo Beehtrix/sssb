@@ -167,6 +167,24 @@ describe("the subject the list is read on: the app's auditListSubject", () => {
         await expect(auditListSubjectFor(user({}))).rejects.toThrow()
     })
 
+    it('offers the list to no one, with one warning, when the server seam fails to load, where authorizing still throws', async () => {
+        vi.doMock('@sssb/app-config/server', () => {
+            throw new Error('the server seam could not load')
+        })
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+        try {
+            const { canReadAuditList, authorizeAuditList } = await import('./audit-list')
+            expect(await canReadAuditList(user({}))).toBe(false)
+            expect(await canReadAuditList(user({}))).toBe(false)
+            expect(warn).toHaveBeenCalledTimes(1)
+            expect(String(warn.mock.calls[0]![0])).toContain('the audit list is offered to no one')
+            const { db } = await deps()
+            await expect(authorizeAuditList({ db }, user({}))).rejects.toThrow()
+        } finally {
+            warn.mockRestore()
+        }
+    })
+
     it("refuses one that names one of SSSB's other subjects, which anyone may read, from either seam", async () => {
         const notification = (u: AuthUser) => ({ type: 'Notification', ownerId: u.id })
         const { auditListSubjectFor, authorizeAuditList } = await withSeam(notification)
