@@ -529,7 +529,9 @@ describe("a copy of a person's data", () => {
         })
         const agreements = JSON.parse(files['sections/agreements.json'] ?? '{}') as { title: string; rows: unknown[] }
         expect(agreements.title).toBe('Agreements')
-        expect(agreements.rows).toMatchObject([{ agreement_id: 'agr-harbor-tos', title: 'Terms of use', version: 1 }])
+        expect(agreements.rows).toEqual([
+            { kind: 'tos', title: 'Terms of use', version: 1, accepted_at: expect.any(String), metadata: null },
+        ])
         const prefs = JSON.parse(files['sections/notificationPreferences.json'] ?? '{}') as {
             teams: { team: { slug: string }; rows: unknown[] }[]
         }

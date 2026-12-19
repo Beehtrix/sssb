@@ -3,12 +3,14 @@ import { describe, expect, it } from 'vitest'
 import type { SeedPerson } from '@sssb/app-config/seed'
 import type { AuditEntry } from '../components/simulator/events-app'
 import type { PersonalDataPolicy } from '../core/personal-data'
+import { FRAMEWORK_EXPORT_COLUMNS, FRAMEWORK_EXPORT_SECTIONS } from '../core/personal-data-copy'
 import {
     approveErasure,
     buildDemoArchive,
     buildSelfView,
     type DemoErasedPerson,
     type DemoPersonalDataRequest,
+    type PersonalDataSources,
     downloadExport,
     erasureOf,
     holdRecipients,
@@ -520,6 +522,75 @@ describe('a copy', () => {
             },
         ])
         expect(files['README.html']).toContain('readme.made 2026-03-01')
+    })
+
+    it("holds exactly the server's columns in every section, and no other person's data (a payload, a subject id)", () => {
+        const full = {
+            ...sources,
+            notifications: [
+                {
+                    id: 'n1',
+                    recipientPersonId: 'team-member',
+                    tenantSlug: 'harbor',
+                    orgSlug: 'depot',
+                    kind: 'org.invited',
+                    payload: { email: 'invitee@example.test' },
+                    readAt: null,
+                    createdAt: 'then',
+                },
+            ],
+            notifPrefs: { 'team-member:depot': [{ kind: 'org.invited', channel: 'email', enabled: false }] },
+            audit: [{ ...sources.audit[0]!, subjectId: 'another-person-id' }],
+            jobs: [
+                {
+                    id: 'j1',
+                    kind: 'export',
+                    status: 'completed',
+                    tenantSlug: 'harbor',
+                    orgSlug: 'depot',
+                    createdAt: 'made',
+                    error: null,
+                    timeline: [{ status: 'completed', at: 'ended' }],
+                    requestedBy: 'team-member',
+                },
+            ],
+            inbound: [
+                {
+                    id: 'm1',
+                    toEmail: 'harbor.depot+desk@in.example.test',
+                    fromEmail: 'team-member@example.test',
+                    subject: 'Hi',
+                    status: 'processed',
+                    handler: 'desk',
+                    error: null,
+                    createdAt: 'sent',
+                    tenantSlug: 'harbor',
+                    orgSlug: 'depot',
+                },
+            ],
+        } as PersonalDataSources
+        const files = Object.fromEntries(
+            Object.entries(unzipSync(buildDemoArchive({ sources: full, locale: 'en', nowMs: NOW, t }))).map(
+                ([path, bytes]) => [path, strFromU8(bytes)],
+            ),
+        )
+        const judged: string[] = []
+        for (const name of FRAMEWORK_EXPORT_SECTIONS) {
+            const file = JSON.parse(files[`sections/${name}.json`] ?? '') as {
+                teams: { rows: Record<string, unknown>[] }[]
+                rows: Record<string, unknown>[]
+            }
+            const rows = [...file.teams.flatMap((group) => group.rows), ...file.rows]
+            if (rows.length > 0) judged.push(name)
+            for (const row of rows) expect(Object.keys(row), name).toEqual([...FRAMEWORK_EXPORT_COLUMNS[name]])
+        }
+        // Every section the demo keeps rows for was judged; it keeps none for schedules and webhook endpoints.
+        expect(judged).toEqual(
+            FRAMEWORK_EXPORT_SECTIONS.filter((name) => name !== 'schedules' && name !== 'webhookEndpoints'),
+        )
+        const copy = Object.values(files).join('\n')
+        expect(copy).not.toContain('invitee@example.test')
+        expect(copy).not.toContain('another-person-id')
     })
 
     it("is made for the person alone: an operator's own download never reaches theirs", () => {

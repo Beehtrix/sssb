@@ -7,6 +7,7 @@ import type { InboundEmailRow } from '../components/simulator/inbound-app'
 import { defineAbilitiesFor } from '../core/abilities'
 import type { NotificationPrefRow } from '../core/notifications'
 import type { PersonalDataPolicy } from '../core/personal-data'
+import { exportRow, FRAMEWORK_EXPORT_SECTIONS } from '../core/personal-data-copy'
 import {
     type PersonalDataAcceptanceHit,
     type PersonalDataHeldNotice,
@@ -845,23 +846,15 @@ export function buildHeldNotice(
 // ── The copy ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * The sections of a copy, in order: the names the framework's own copy uses (`FRAMEWORK_EXPORT_SECTIONS`, a database
- * module the demo cannot import), labelled from the catalog's `personalData.sections`. The demo holds nothing for
- * `schedules` and `webhookEndpoints` (no row names a person), so those two sections are empty. `personalTokens` holds
- * the person's tokens (./token-twin.ts), in the server's columns: never a token's text, which the demo does not keep.
+ * The sections of a copy, in order, and each one's columns, are the server's own list (`@sssb/kit/core/personal-data-copy`),
+ * labelled from the catalog's `personalData.sections`. Every row is made with `exportRow`, so it holds exactly the
+ * server's columns, null where the demo's world keeps no such value (a preference's `updated_at`, an acceptance's
+ * `metadata`, an audit row's `credential_kind`, an inbound mail's bodies), and never another person's data: no notice's
+ * `payload`, no audit row's `subject_id`. The demo holds nothing for `schedules` and `webhookEndpoints` (no row names a
+ * person), so those two sections are empty. `personalTokens` holds the person's tokens (./token-twin.ts): never a
+ * token's text, which the demo does not keep.
  */
-const SECTIONS = [
-    'notifications',
-    'notificationPreferences',
-    'agreements',
-    'activity',
-    'jobs',
-    'schedules',
-    'webhookEndpoints',
-    'inboundMail',
-    'peopleDirectory',
-    'personalTokens',
-] as const
+const SECTIONS = FRAMEWORK_EXPORT_SECTIONS
 
 type Row = Record<string, unknown>
 
@@ -896,66 +889,91 @@ function rowsOf(sources: PersonalDataSources): Record<(typeof SECTIONS)[number],
     return {
         notifications: sources.notifications
             .filter((n) => n.recipientPersonId === person.id)
-            .map((n) => ({
-                id: n.id,
-                org_id: n.orgSlug,
-                kind: n.kind,
-                payload: n.payload,
-                read_at: n.readAt,
-                created_at: n.createdAt,
-            })),
+            .map((n) =>
+                exportRow('notifications', {
+                    org_id: n.orgSlug,
+                    kind: n.kind,
+                    read_at: n.readAt,
+                    created_at: n.createdAt,
+                }),
+            ),
         notificationPreferences: Object.entries(sources.notifPrefs)
             .filter(([key]) => key.startsWith(`${person.id}:`))
             .flatMap(([key, prefs]) =>
-                prefs.map((p) => ({
-                    org_id: key.slice(person.id.length + 1),
-                    kind: p.kind,
-                    channel: p.channel,
-                    enabled: p.enabled,
-                })),
+                prefs.map((p) =>
+                    exportRow('notificationPreferences', {
+                        org_id: key.slice(person.id.length + 1),
+                        kind: p.kind,
+                        channel: p.channel,
+                        enabled: p.enabled,
+                        updated_at: null,
+                    }),
+                ),
             ),
         agreements: sources.acceptances
             .filter((a) => a.userId === person.id)
-            .map((a) => ({
-                agreement_id: a.agreementId,
-                title: sources.agreements.find((g) => g.id === a.agreementId)?.title ?? null,
-                version: a.version,
-                accepted_at: a.acceptedAt,
-            })),
+            .map((a) => {
+                const agreement = sources.agreements.find((g) => g.id === a.agreementId)
+                return exportRow('agreements', {
+                    kind: agreement?.kind ?? null,
+                    title: agreement?.title ?? null,
+                    version: a.version,
+                    accepted_at: a.acceptedAt,
+                    metadata: null,
+                })
+            }),
         activity: sources.audit
             .filter((e) => e.actorUserId === person.id)
-            .map((e) => ({
-                action: e.action,
-                subject_type: e.subjectType,
-                subject_id: e.subjectId,
-                org_id: e.orgSlug ?? null,
-                created_at: e.at,
-            })),
+            .map((e) =>
+                exportRow('activity', {
+                    org_id: e.orgSlug ?? null,
+                    action: e.action,
+                    subject_type: e.subjectType,
+                    credential_kind: null,
+                    at: e.at,
+                }),
+            ),
         jobs: sources.jobs
             .filter((j) => j.requestedBy === person.id)
-            .map((j) => ({ id: j.id, org_id: j.orgSlug, kind: j.kind, status: j.status, created_at: j.createdAt })),
+            .map((j) =>
+                exportRow('jobs', {
+                    id: j.id,
+                    org_id: j.orgSlug,
+                    kind: j.kind,
+                    status: j.status,
+                    attempt: j.attempt ?? 1,
+                    created_at: j.createdAt,
+                    updated_at: j.timeline.at(-1)?.at ?? j.createdAt,
+                }),
+            ),
         schedules: [],
         webhookEndpoints: [],
         inboundMail: sources.inbound
             .filter((m) => m.fromEmail.toLowerCase() === email)
-            .map((m) => ({
-                id: m.id,
-                org_id: m.orgSlug,
-                to_email: m.toEmail,
-                subject: m.subject,
-                status: m.status,
-                created_at: m.createdAt,
-            })),
+            .map((m) =>
+                exportRow('inboundMail', {
+                    id: m.id,
+                    org_id: m.orgSlug,
+                    from_email: m.fromEmail,
+                    subject: m.subject,
+                    body_text: null,
+                    body_html: null,
+                    status: m.status,
+                    received_at: m.createdAt,
+                }),
+            ),
         peopleDirectory: sources.directory
             .filter((d) => d.personId === person.id)
             .sort((a, b) => a.firstSeenAt.localeCompare(b.firstSeenAt))
-            .map((d) => ({
-                org_id: d.orgSlug,
-                name: d.name,
-                email: d.email,
-                first_seen_at: d.firstSeenAt,
-                last_seen_at: d.lastSeenAt,
-            })),
+            .map((d) =>
+                exportRow('peopleDirectory', {
+                    org_id: d.orgSlug,
+                    name: d.name,
+                    email: d.email,
+                    first_seen_at: d.firstSeenAt,
+                    last_seen_at: d.lastSeenAt,
+                }),
+            ),
         personalTokens: demoTokenExportRows(sources.tokens, person.id),
     }
 }

@@ -1,3 +1,4 @@
+import { exportRow } from '../core/personal-data-copy'
 import type { PersonalTokenRevokedReason, PersonalTokenRow } from '../db/personal-tokens'
 
 /**
@@ -212,13 +213,15 @@ export function demoTokenExportRows(rows: readonly DemoToken[], personId: string
     return rows
         .filter((row) => row.personId === personId)
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.seq - b.seq)
-        .map((row) => ({
-            org_id: row.orgSlug,
-            label: row.label,
-            created_at: row.createdAt,
-            expires_at: row.expiresAt,
-            last_used_at: row.lastUsedAt,
-            revoked_at: row.revokedAt,
-            revoked_reason: row.revokedReason,
-        }))
+        .map((row) =>
+            exportRow('personalTokens', {
+                org_id: row.orgSlug,
+                label: row.label,
+                created_at: row.createdAt,
+                expires_at: row.expiresAt,
+                last_used_at: row.lastUsedAt,
+                revoked_at: row.revokedAt,
+                revoked_reason: row.revokedReason,
+            }),
+        )
 }
