@@ -16,20 +16,31 @@ it never filters `http.target`. `scrubEvent` already cut the query off `request.
   `*secret*`, `state`) cannot name a parameter an app has not chosen yet, which is the reason the headers became an
   allowlist (`2026-12-19-sentry-header-allowlist.md`). `scrubEvent` already dropped the whole query from
   `request.url`, so this applies its rule everywhere: no parameter name is a debugging aid worth a credential.
-- **Where.** `scrubSpan` deletes `url.query`, `url.fragment`, `http.query`, `http.fragment`, `query` and every
-  `query.<key>`, and cuts at `?` or `#` every attribute that always holds a URL (`url.full`, `http.url`, `http.target`)
-  and every other string attribute whose value is one (a scheme and `//`, or a path from `/`: `sentry.request.url`,
-  `lcp.url`, a name Sentry adds later), and the query off any path in the span's name. `scrubEvent` does the same to
-  each breadcrumb's `data` (its `url`, `from` and `to` whatever they hold) and the event's `transaction`. A value that
-  is not a URL (`a ? b`) is left as written.
+- **Every string, not a list of fields.** Three review rounds in a row each found one more field that held a URL:
+  Next.js's `next.span_name` (`fetch GET <url>`), the segment's name and the trace context's `transaction`, then a
+  browser stack frame's `filename` (the page itself, for an inline script). So `scrubEvent` walks every string in
+  the event, and `scrubSpan` every attribute, its name and its links. Under a key that always holds a URL (`url.full`,
+  `http.url`, `http.target`, `url`, `from`, `to`, `filename`, `abs_path`) the whole value is cut at `?` or `#`;
+  anywhere else the query is cut off every path or URL in the text, to the next whitespace (a query can hold a raw
+  `"` or backtick, so stopping there would leave the rest); the query keys (`url.query`, `http.query`, `query.<key>`
+  and their fragments) are dropped. What is lost is the rest of a JSON or markup word that holds a URL, and the query
+  of a URL with no `/` before it (`host?q`), which no SDK producer writes.
+- **Three client hooks, for what neither callback reaches** (`packages/kit/src/adapters/sentry/hooks.ts`, registered
+  after `init`). `createDsc`: the trace context's `transaction`, the root span's name, goes in every envelope's header
+  and in the `baggage` of every request the app makes. `spanEnd`: the span buffer writes a segment's live name into its
+  children's `sentry.segment.name` after `beforeSendSpan` (`refreshSegmentName`), and `@sentry/nextjs` renames a root
+  it rendered `/_error` for to the raw request target, so a root's name is cut as it ends, after the SDK's own hooks.
+  `beforeSendSession`: a session's IP and its distinct id, the user's id, email or username.
 - **A secret in a path is not removed.** Nothing can tell a code from an id in a path segment. SSSB puts none there
   (its dynamic segments are row ids, storage keys and the Simulator's paths; the device login's code is typed, never in
   an address), and the app guide's callers-and-tokens topic now tells an app to keep a credential in the query.
-- **The user's name, and sessions.** `scrubSpan` also drops `user.name` and `scrubEvent` `user.username`, beside the
-  email and IP. A session envelope passes neither `beforeSend` nor `beforeSendSpan`; both inits register
-  `scrubSession` on the client's `beforeSendSession` hook (`client.js`, @sentry/core, emitted just before every session
-  envelope), which drops the session's IP and its distinct id, the user's id, email or username. Nothing in SSSB calls
-  `Sentry.setUser`, so both were empty; this keeps them so if an app sets a user.
+- **The user's name.** `scrubSpan` also drops `user.name` and `scrubEvent` `user.username`, beside the email and IP.
+  Nothing in SSSB calls `Sentry.setUser`, so these and the session's identity were empty; this keeps them so.
+- **Left as they are.** A trace context continued from an incoming `baggage` or trace state is not rebuilt, so it skips
+  `createDsc`; its source is SSSB's own browser or server, whose hooks cut it. In a browser tab that is hidden at load,
+  the SDK may send its first session during `init`, before the hooks are registered (`BrowserSession`'s `setupOnce`
+  calls back at once when hidden: `whenIdleOrHidden`, `@sentry/browser-utils`); it carries no identity while nothing
+  sets a user.
 - **Proof.** `url-credentials.test.ts` runs the real server init against a local ingest server and finds no secret in
-  any span, event or session it sends (it goes red with the URL scrubbing or the session hook removed); `scrub.test.ts`
-  covers the browser's shapes as seen on the wire.
+  any span, event, session, envelope header or outgoing `baggage` it sends; removing the URL scrubbing, the walk, or
+  any of the three hooks turns it red. `scrub.test.ts` covers the browser's shapes as seen on the wire.

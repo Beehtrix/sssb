@@ -132,8 +132,10 @@ the allowlist is a privacy decision, pinned by `scrub.test.ts`. An app's own har
 The 2026-11-17 addendum left request URLs "including query parameters outside the denylist" on spans. A credential
 rides in a query (an invitation link's ticket, the command-line login's `state`), so that is withdrawn
 (safeinsights/sssb#1028): `scrubSpan` and `scrubEvent` now drop every query string and fragment from every URL on a
-span, a breadcrumb or an error event, and the query keys outright, whatever the parameter's name. They also drop the
-user's name (`user.name`, `user.username`), and both inits register `scrubSession` on the client's
-`beforeSendSession` hook, which drops a session's IP and distinct id. A secret in a URL's path is not removed; the app
+span, a breadcrumb or an error event, and the query keys outright, whatever the parameter's name: `scrubEvent` walks
+every string in the event. They also drop the user's name (`user.name`, `user.username`). Both inits register three
+client hooks for what neither callback reaches: `createDsc` cuts the trace context's `transaction` (envelope headers,
+outgoing `baggage`), `spanEnd` cuts a root span's live name (which the SDK copies into its children after
+`beforeSendSpan`), and `beforeSendSession` drops a session's IP and distinct id. A secret in a URL's path is not removed; the app
 guide's callers-and-tokens topic keeps credentials out of paths. `docs/decisions/2026-12-19-sentry-url-credentials.md`
 has the reasoning; `url-credentials.test.ts` runs the real server init and checks what it sends.

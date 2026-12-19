@@ -9,11 +9,13 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
  * against a local ingest server, and searches every envelope it sends for a secret carried in a URL
  * (safeinsights/sssb#1028). The request is an invitation link (`__clerk_ticket`, the invitee's credential) with a
  * fragment; the handler fetches an upstream with a query (a signed storage URL's shape), names a span the way Next.js
- * does with its raw `http.target`, and raises an error after a navigation-shaped breadcrumb. Outside the request, a
- * fetch span shaped as Next.js names one (`fetch GET <url>`, also in `next.span_name`) is a segment of its own, so its
- * name is the trace context's `transaction` in the envelope headers. Last, a user whose email the SDK makes the
- * session's distinct id ends a session. The browser's fields (pageload and navigation URLs, fetch and XHR
- * breadcrumbs) have the same names and shapes; `scrub.test.ts` covers them.
+ * does with its raw `http.target`, and raises an error after a navigation-shaped breadcrumb. Outside the request, in
+ * a trace of its own, a fetch span shaped as Next.js names one (`fetch GET <url>`, also in `next.span_name`) is the
+ * segment, so its name is the trace context's `transaction`, in the span envelope's header and in the `baggage` the
+ * fetch sends. Then a root is renamed to its raw target after its child was captured, as `@sentry/nextjs` renames an
+ * `/_error` root, and raises an error whose text holds a URL. Last, a user whose email the SDK makes the session's
+ * distinct id ends a session. The browser's fields (pageload and navigation URLs, fetch and XHR breadcrumbs, a stack
+ * frame named after the page) have the same names and shapes; `scrub.test.ts` covers them.
  */
 const SECRET = 'fixture-url-secret'
 const TICKET = `__clerk_ticket=${SECRET}-ticket&cursor=${SECRET}-cursor`

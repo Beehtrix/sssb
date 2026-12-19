@@ -1,11 +1,12 @@
 /**
  * Sentry scrubbing (ADR-0010). Pure TypeScript so it unit-tests without the SDK. `scrubEvent` runs as `beforeSend` on
- * error events: it strips cookies, every request header not on {@link COLLECTED_HEADERS}, every query string and
- * fragment (the `query_string` field, `request.url`, and the URLs on the event's breadcrumbs), and the user's email,
- * IP and username. `scrubSpan` runs as `beforeSendSpan` on every span, which `beforeSend` never sees: it drops the same
- * headers from the span's `http.request.header.*` and `http.response.header.*` attributes, every query string and
- * fragment from its URLs, and the user's email, IP and name. `scrubSession` runs on `beforeSendSession`, which neither
- * sees: it drops the session's IP and the distinct id the SDK takes from the user's id, email or username.
+ * error events: it strips cookies, every request header not on {@link COLLECTED_HEADERS}, the user's email, IP and
+ * username, and every query string and fragment anywhere in the event. `scrubSpan` runs as `beforeSendSpan` on every
+ * span, which `beforeSend` never sees: it drops the same headers from the span's `http.request.header.*` and
+ * `http.response.header.*` attributes, every query string and fragment from its name, attributes and links, and the
+ * user's email, IP and name. Three client hooks reach what neither sees (`adapters/sentry/hooks.ts`): `scrubSession`
+ * drops a session's IP and the distinct id the SDK takes from the user's id, email or username; `scrubDsc` cuts the
+ * query off the trace context's `transaction`; and a root span's live name is cut as it ends.
  *
  * Query strings and fragments are dropped WHOLE, never filtered by parameter name, for the reason headers are
  * allowlisted: a credential's parameter is not always one SSSB names. SSSB's own are the invite link's
@@ -100,7 +101,7 @@ export function withoutQueries(text: string): string {
     return text.replace(PATH_WITH_QUERY, '$1')
 }
 
-// Deep enough for a stack frame's `filename` (`exception.values[].stacktrace.frames[].filename`), seven levels down.
+// Deep enough for a stack frame's `filename` (`exception.values[].stacktrace.frames[].filename`), with room to spare.
 const MAX_DEPTH = 12
 
 /**
