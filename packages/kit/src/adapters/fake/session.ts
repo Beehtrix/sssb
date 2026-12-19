@@ -50,7 +50,7 @@ export interface SimulatedSession {
 }
 
 /** A new simulated session: a random id, begun now. */
-export function newSession(): SimulatedSession {
+function newSession(): SimulatedSession {
     return { id: `sess_sim_${randomBytes(12).toString('hex')}`, startedAt: nowSeconds() }
 }
 
