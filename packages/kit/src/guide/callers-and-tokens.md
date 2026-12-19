@@ -90,7 +90,7 @@ Read this before accepting a personal API token, a service key, a machine upload
   `InboundRunInFlightError` (`@sssb/kit/inbound-email/intake`), a delivery that arrived while another runs the
   handler, with a 503, so the provider comes back later. A handler whose run was never recorded is filed `failed`, with
   a line in the server's log to alert on (`SssbApp` does; otherwise build the alarm from `@sssb/kit/core/log-terms`,
-  `inboundOutcomeLost`), and a person decides whether its work happened. Keep a handler's run inside `INBOUND_RUN_IN_FLIGHT_MS` (two minutes):
+  `inboundOutcomeLost`), and a person decides whether its work happened. Keep a handler's run inside `INBOUND_RUN_IN_FLIGHT_MS` (two minutes, or the server's limit plus 90 seconds when that is longer):
   past it, a redelivery takes the run for lost.
 - An inbound address names the team's tenant, `<tenant-slug>.<org-slug>+<handler>@<domain>`: build the addresses you
   hand out with `formatInboundRecipient({ tenantSlug, orgSlug, handler, domain })` (`@sssb/kit/core/inbound-email`),

@@ -1514,6 +1514,38 @@ describe('an export that cannot finish in a tick ends', () => {
         expect(copiesOf(request.id)).toEqual([])
     })
 
+    it('holds its claim the longer a longer server limit lets it run, from the tick or from the deployment (#951)', async () => {
+        for (const [given, env, extra] of [
+            [150_000, undefined, 150_000],
+            [undefined, '120', 90_000],
+            [undefined, undefined, 0],
+        ] as const) {
+            const person = newPerson()
+            const { request } = await ask(person)
+            let hooked = false
+            const hangs: AppPersonalData = {
+                ...personalData,
+                export: () => {
+                    hooked = true
+                    return new Promise(() => {})
+                },
+            }
+            if (env !== undefined) process.env['SERVER_TIMEOUT_SECONDS'] = env
+            try {
+                const d = { ...deps({ inventory: hangs }), ...(given !== undefined && { leaseExtraMs: given }) }
+                void runPersonalDataRequest(port, harbor, request.id, d, T0)
+                await until(() => hooked)
+            } finally {
+                delete process.env['SERVER_TIMEOUT_SECONDS']
+            }
+            expect(await getPersonalDataRequest(port, harbor, request.id), String(extra)).toMatchObject({
+                state: 'running',
+                attempts: 1,
+                nextRunAt: at(60_000 + extra).toISOString(),
+            })
+        }
+    })
+
     it('stops a build past its time budget before it stores anything: a failed attempt, export.timeout, backed off', async () => {
         const person = newPerson()
         const slow: AppPersonalData = {

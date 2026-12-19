@@ -14,6 +14,7 @@ import { databaseNameFor, SLUG } from './database-name.js'
 import { forwardedHostSource } from './forwarded-host.js'
 import { authEnvironment } from './auth-tenancy.js'
 import { uiEnvironment } from './display-time-zone.js'
+import { serverSettings } from './server-timeout.js'
 import { MACHINE_UPLOAD_STAGED_EXPIRY_DAYS, MACHINE_UPLOAD_STAGED_PREFIX } from './machine-upload-lifecycle.js'
 import { PERSONAL_DATA_COPY_EXPIRY_DAYS, PERSONAL_DATA_COPY_PREFIX } from './personal-data-lifecycle.js'
 import { portsEnvironment } from './optional-ports.js'
@@ -476,6 +477,9 @@ export class SssbApp extends Construct {
         assertUiTheme(props.params?.ui)
         // The display settings (DISPLAY_TIME_ZONE), from `params.ui`: validated here too.
         const uiEnv = uiEnvironment(props.params?.ui)
+        // The server's time limit (the function's timeout, and SERVER_TIMEOUT_SECONDS, from which the kit derives the
+        // tick's windows), from `params.server`: validated here too (./server-timeout.js, safeinsights/sssb#951).
+        const serverLimit = serverSettings(props.params?.server)
         // Storage left out is the framework's default, `s3`: the bucket below exists for `s3` alone. `s3-compatible`
         // keeps its objects in a store this stack does not own (R2, MinIO, B2), and `none` stores nothing.
         const storesObjects = (portsEnv['STORAGE_PROVIDER'] ?? 's3') === 's3'
@@ -696,7 +700,9 @@ export class SssbApp extends Construct {
             code: serverCode?.code ?? serverPlaceholderCode(),
             handler: 'run.sh',
             memorySize: 1769, // 1 vCPU-second per second — the sweet spot for SSR cold starts
-            timeout: cdk.Duration.seconds(30),
+            // `params.server.timeoutSeconds`, 30 when left out. Requests through the distribution still get CloudFront's
+            // own 30 seconds to answer; the longer limit is for what the tick (which invokes the server directly) runs.
+            timeout: cdk.Duration.seconds(serverLimit.timeoutSeconds),
             logGroup: logGroup('ServerLogs'),
             ...lambdaNetwork,
             layers: [
@@ -730,6 +736,7 @@ export class SssbApp extends Construct {
                 ...portsEnv,
                 ...authEnv,
                 ...uiEnv,
+                ...serverLimit.env,
             },
         })
         grantDatabase(server)
@@ -1024,6 +1031,7 @@ export class SssbApp extends Construct {
                   schedule: scheduledTick.schedule,
                   retries: scheduledTick.retries,
                   extraSchedules: scheduledTick.extraSchedules,
+                  serverTimeoutSeconds: serverLimit.timeoutSeconds,
                   logGroup: logGroup('ScheduledTickLogs'),
               })
             : undefined
