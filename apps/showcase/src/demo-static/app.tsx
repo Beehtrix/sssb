@@ -683,6 +683,8 @@ export function StaticDemoApp({ locale, onLocaleChange }: { locale: Locale; onLo
                 appName={tWelcome('appName')}
                 welcome={<WelcomeScreen dashboardHref="#/dashboard" />}
                 frame={AppFrame}
+                // The server's profile mounts the personal API tokens section and its routes, so the demo shows it too.
+                personalTokens
                 nav={<AppNav showPersonalData={world.personalData.isOperator} hrefFor={(target) => `#/${target}`} />}
                 dashboard={renderDashboard}
                 // The app's own pages: a ticket's page, scoped to the team the person acts in (`activeOrg`, which at sign-in

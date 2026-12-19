@@ -29,7 +29,7 @@ afterEach(() => {
     vi.useRealTimers()
 })
 
-async function mount(options: DemoWorldOptions = {}) {
+async function mount(options: DemoWorldOptions = {}, personalTokens = true) {
     vi.useFakeTimers({ toFake: ['Date'] })
     const messages = mergeMessages(enFramework, await loadAppMessages('en'))
     const world = {} as { current: World }
@@ -45,6 +45,7 @@ async function mount(options: DemoWorldOptions = {}) {
                 dashboard={() => <p data-testid="dashboard" />}
                 extraTabs={[]}
                 appName="Fixture"
+                personalTokens={personalTokens}
             />
         )
     }
@@ -160,5 +161,56 @@ describe("the static demo's profile and personal API tokens", () => {
         await submitMint(byId, 'my laptop')
         expect(byId('confirm-identity')).toBeNull()
         expect(world.current.tokens).toHaveLength(1)
+    })
+
+    it('shows no section on the profile, and offers no way to mint, unless the app asks for it', async () => {
+        const { world, byId } = await mount({}, false)
+        await toProfile(world)
+        expect(byId('your-data')).not.toBeNull()
+        expect(byId('personal-tokens')).toBeNull()
+    })
+
+    it("starts afresh for the next person: another person's just-made token is not shown to them", async () => {
+        const { world, byId } = await mount()
+        // The other person was last on their profile, where the Simulator's switch returns them.
+        await run(() => world.current.signIn(people[1]!.id))
+        await run(() => void (window.location.hash = '#/profile'))
+        await toProfile(world)
+        await submitMint(byId, 'my laptop')
+        expect(byId('personal-tokens-secret-text')?.textContent).toBe('demo-token-1-not-real')
+        // The Simulator's "become this person", on the same route.
+        await run(() => world.current.selectPerson(`person:${people[1]!.id}`))
+        expect(world.current.route).toBe('profile')
+        expect(byId('personal-tokens')).not.toBeNull()
+        expect(byId('personal-tokens-secret')).toBeNull()
+        expect(byId('personal-tokens-empty')).not.toBeNull()
+    })
+
+    it("judges a token's status by the world's clock: a day's token reads expired two days on, with no Revoke", async () => {
+        const { world, byId } = await mount()
+        await toProfile(world)
+        await run(() => void world.current.personalTokens.mint({ label: 'short', expiresInDays: 1 }))
+        expect(byId('personal-tokens-row')!.getAttribute('data-state')).toBe('active')
+        await run(() => world.current.clock.advance(2 * 86_400_000))
+        expect(byId('personal-tokens-row')!.getAttribute('data-state')).toBe('expired')
+        expect(byId('personal-tokens-revoke')).toBeNull()
+    })
+
+    it('refuses a bad label at once, before it asks a stale second factor for a code', async () => {
+        const { world, byId } = await mount({ secondFactor: 'all' })
+        await run(() => world.current.signIn(PERSON))
+        await run(async () => {
+            const started = await world.current.secondFactorClient.startAuthenticator()
+            if (started.status !== 'done') throw new Error('could not start')
+            await world.current.secondFactorClient.confirmAuthenticator(totpCode(started.value.secret, Date.now()))
+        })
+        await run(() => world.current.selectPerson(`person:${PERSON}`))
+        vi.setSystemTime(Date.now() + 20 * 60_000)
+        await run(() => void (window.location.hash = '#/profile'))
+
+        await submitMint(byId, 'bell\u0007')
+        expect(byId('confirm-identity')).toBeNull()
+        expect(byId('personal-tokens-error')?.textContent).toBe(enFramework.personalTokens.errors['invalid-label'])
+        expect(world.current.tokens).toHaveLength(0)
     })
 })

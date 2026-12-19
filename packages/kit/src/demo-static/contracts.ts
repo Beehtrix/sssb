@@ -201,15 +201,16 @@ export interface DemoWorldOptions {
 
 /**
  * The signed-in person's personal API tokens in the simulated world (./token-twin.ts): what the profile's section is
- * driven by. A refused move rejects with an Error whose message is the server's code (`invalid-label`, `invalid-expiry`,
- * `too-many`), or `failed`, which the section shows a reason for.
+ * driven by. The calls are synchronous: a refused move THROWS an Error whose message says why. A mint's is the server's
+ * code (`invalid-label`, `invalid-expiry`, `too-many`), or `failed` for a person in no team, which the section shows a
+ * reason for; a revoke's is `not-found`.
  */
 export interface DemoPersonalTokens {
     /** Every team's tokens of the person, as the server's list orders them: live first, newest first. */
     list: () => PersonalTokenRow[]
     /** Makes a token in the person's active team and returns its text, which is shown once and kept nowhere. */
     mint: (input: { label: string; expiresInDays: number | null }) => string
-    /** Revokes one of their own tokens (reason `owner`); any other id rejects, as the server's one 404. */
+    /** Revokes one of their own tokens (reason `owner`); any other id throws `not-found`, as the server's one 404. */
     revoke: (id: string) => void
 }
 
