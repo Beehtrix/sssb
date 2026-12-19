@@ -1,6 +1,7 @@
 import * as Sentry from '@sentry/nextjs'
-import { scrubEvent, scrubSpan } from '../../observability/scrub'
+import { scrubEvent, scrubSpan, scrubTelemetry } from '../../observability/scrub'
 import { SENTRY_V10_BASELINE } from './baseline'
+import { registerScrubHooks } from './hooks'
 
 /**
  * Server/edge Sentry init (ADR-0010). Loaded ONLY when a DSN is configured (cutover row
@@ -14,5 +15,8 @@ export function initServerSentry(): void {
         ...SENTRY_V10_BASELINE,
         beforeSend: (event) => scrubEvent(event),
         beforeSendSpan: (span) => scrubSpan(span),
+        beforeSendLog: (log) => scrubTelemetry(log),
+        beforeSendMetric: (metric) => scrubTelemetry(metric),
     })
+    registerScrubHooks(Sentry.getClient())
 }

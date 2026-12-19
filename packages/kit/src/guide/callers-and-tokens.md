@@ -157,3 +157,7 @@ Read this before accepting a personal API token, a service key, a machine upload
   carry it (the provider's member list does not say, and one call per member would): decide a grant from the person's own
   session or standing, never from a member list. Seed a person with `emailVerified: false` (`SeedPerson`) to see the
   refusing path in a simulated world.
+- A credential in a URL (an invitation's ticket, a one-time code, a signed link's signature) goes in its query string or
+  its fragment, never in a path segment: SSSB's error tracking drops every query string and fragment from what it sends
+  to Sentry, on spans, breadcrumbs and errors alike, and keeps the path. So a route that takes a code from its address
+  reads it from `searchParams`, never from a `[code]` segment.
