@@ -98,10 +98,11 @@ Read this before touching team management, member roles, or anything that shows 
 - The audit trail is append-only for the app: `app_user` reads it and adds to it, and nothing of the app's changes or
   deletes a row, nor holds a database role that could. A deployment that keeps it for a period sets
   `params.audit.retentionDays` (30 to 36,500; `SssbApp` passes it as `AUDIT_RETENTION_DAYS`), and the scheduled tick
-  deletes what is older itself, a batch per tenant per tick, through a database function only the server's own
-  connection may call, recording an `audit.purged` row in each team it purged and logging the counts (the
-  `auditPurged` record line, `@sssb/kit/core/log-terms`). Left undefined, the trail is kept forever. Every row goes at
-  the same age, an erasure's and a person's copy's included: the erasure log, the personal-data requests and the
-  agreement acceptances, which outlive them, are not audit rows. Under a legal hold, leave the period undefined until
-  it ends. A database restore brings purged rows back, and the next ticks purge them again. An app that purged its
-  trail with a role of its own drops that role's DELETE once the period is set.
+  deletes what is older itself, from the start of that UTC day, a batch per tenant per tick, through a database
+  function only the server's own connection may call. It records an `audit.purged` row in each team it purged (but for its own earlier rows) and logs
+  the counts (the `auditPurged` record line, `@sssb/kit/core/log-terms`). Left undefined, the trail is kept forever. An
+  erasure's rows and a person's copy's go at the same age as the rest, but not while their request is open or has a
+  run due, since SSSB reads them as the request's state; the erasure log, the request rows and the agreement
+  acceptances are not audit rows and stay. Under a legal hold, leave the period undefined until it ends. A database
+  restore brings purged rows back, and the next ticks purge them again. An app that purged its trail with a role of
+  its own drops that role's DELETE once the period is set.

@@ -17,18 +17,22 @@ import type { DbPort } from '../ports/db'
  * (`AUDIT_RETENTION_DAYS`, ../adapters/audit-retention.ts), last of its work, on what the rest leaves
  * (`AUDIT_RETENTION_WINDOW_MS`, ../db/drain-budget.ts). With no period set it does nothing at all.
  *
- * Each tenant's turn is one transaction over the raw handle, the database owner the server connects as: the family's
- * `purgeAuditEvents` names the tenant, calls `sssb_purge_audit_events` (migration 0038), which deletes at most
- * `AUDIT_RETENTION_BATCH` of the tenant's oldest rows past the cut-off (sparing those of a personal-data request still
- * open or due), and records, in the same transaction, one `audit.purged` row in each org it purged, by
- * `system:audit-retention`, saying how many and the period, but where all it deleted there were earlier
- * `audit.purged` rows. `app_user`
- * cannot call the function, so no request transaction can purge anything: this is the only caller.
+ * The cut-off is the start of the UTC day the period reaches back to, so a day's rows reach it together and the first
+ * tick after midnight takes them: a row is kept for up to a day longer than the period.
+ *
+ * Each tenant's turn is one transaction over the raw handle, the database owner the server connects as. The family's
+ * `purgeAuditEvents` names the tenant and calls `sssb_purge_audit_events` (migration 0038), which deletes at most
+ * `AUDIT_RETENTION_BATCH` of the tenant's oldest rows before the cut-off, sparing those of a personal-data request still
+ * open or due. In the same transaction, one statement records an `audit.purged` row, by `system:audit-retention`,
+ * saying how many rows went and the period, in each org where something other than earlier `audit.purged` rows went.
+ * `app_user` cannot call the function, so no request transaction can purge anything: this is the only caller.
  *
  * The tenants go in a fresh random order each tick, one batch each, until the window closes or `maxItems` tenants had
  * their turn, so a tenant with years of rows costs the others one batch per tick. A tenant whose batch fails is skipped
- * with a warning, and the rest go on; a database that is unavailable stops the run (a warning too, never the tick's
- * failure: the tick's other work is done by then), since every tenant would fail the same way. What a tick leaves stays old enough, and a later tick takes it.
+ * with a warning, and the rest go on. Two failures stop the run instead, since every tenant would meet them: a database
+ * that is unavailable, and the function refused to the server's role. Neither fails the tick, whose other work is done
+ * by then. What a tick leaves stays old enough, and a later tick takes it; a tick that left the purge no time to reach
+ * any tenant says so in a warning.
  *
  * A run that deleted anything says so in one line of the server's log, whose terms `@sssb/kit/core/log-terms` exports
  * (`auditPurged`), so a deployment can count what its purges delete without depending on the wording.

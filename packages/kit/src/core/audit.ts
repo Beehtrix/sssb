@@ -49,7 +49,7 @@ export const FRAMEWORK_AUDIT_ACTIONS = [
     // since the row holds the name and an audit row is never rewritten.
     'org.renamed',
     // The scheduled tick deleted the org's audit rows older than the deployment's period (safeinsights/sssb#982,
-    // ../db/audit-retention.ts), by `system:audit-retention`: subject `AuditEvent`, no id; detail `deleted`, how many of
+    // ../server-lib/audit-retention.ts), by `system:audit-retention`: subject `AuditEvent`, no id; detail `deleted`, how many of
     // the org's rows that run deleted, and `retentionDays`, the period.
     'audit.purged',
     // A personal-data erasure's life (safeinsights/sssb#101, `@sssb/kit/server-lib/personal-data`), each with the

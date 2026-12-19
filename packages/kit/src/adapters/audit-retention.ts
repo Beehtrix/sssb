@@ -12,7 +12,8 @@ export const AUDIT_RETENTION_MAX_DAYS = 36_500
 /**
  * How many days the deployment keeps its audit trail, `AUDIT_RETENTION_DAYS` (safeinsights/sssb#982), which `SssbApp`
  * sets from the app's `params.audit.retentionDays`: a whole number of days from `AUDIT_RETENTION_MIN_DAYS` to
- * `AUDIT_RETENTION_MAX_DAYS`, after which the scheduled tick deletes a row (../db/audit-retention.ts). Unset (or
+ * `AUDIT_RETENTION_MAX_DAYS`, after which (from the start of that UTC day) the scheduled tick deletes a row
+ * (../server-lib/audit-retention.ts). Unset (or
  * empty): null, the trail is kept forever, as before. Anything else throws, naming the variable, so a mistyped period
  * stops the purge, loudly, rather than deleting on a guess.
  */

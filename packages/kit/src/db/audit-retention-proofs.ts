@@ -14,13 +14,14 @@ import { runWithTenant } from './with-tenant'
  * - Over the connection the server runs as (the owner, in the owner pass), it deletes only the tenant the transaction
  *   names, only rows before the cut-off, the oldest first, at most the limit, and says how many in each org; another
  *   tenant's rows, as old, stay. That holds where the caller is a superuser, whom the policy does not hold, too.
+ * - A personal-data request's own events stay while it is open or has a run due, and go once it has nothing left to
+ *   run; `audit.purged` rows are counted apart from the others.
  * - It refuses no tenant, no cut-off, and a limit outside 1 to 10,000.
- * - The tick's run (`runAuditRetention`) records one `audit.purged` row per org it purged, in the same transaction.
+ * - The tick's run (`runAuditRetention`) records an `audit.purged` row, with its count and period, in the org it purged.
  *
- * Its rows are dated in the year 2000, which nothing else writes, and its cut-offs fall in it, so a contract run over a
- * live database touches nothing of the database's own; the superuser removes what the run wrote, whether or not it
- * passed.
- * - A personal-data request's own events stay while it is open or has a run due; `audit.purged` rows are counted apart.
+ * Its rows are dated in the year 2000, which nothing else writes, and its cut-offs fall in it, in two tenants the runner
+ * creates for each run, so a contract run over a live database touches nothing of the database's own; the superuser
+ * removes what the run wrote, whether or not it passed.
  */
 export const auditRetentionProofs: RlsProofSuite = async (context) => {
     const { db, appDb, expect, alphaTenantId, demoTenantId } = context

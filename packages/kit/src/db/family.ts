@@ -80,8 +80,9 @@ export interface DbFamily {
     idKeyedTables(trx: Transaction<DB>, tables: readonly string[]): Promise<Set<string>>
     /**
      * Deletes at most `limit` of the tenant's audit rows older than `cutoff`, the oldest first (sparing those of a
-     * personal-data request still open or due), and returns how many it deleted in each org (safeinsights/sssb#982): in Postgres the `SECURITY DEFINER` function
-     * `sssb_purge_audit_events` (migration 0038), which only its owner may execute. So `db` is the raw handle, the
+     * personal-data request still open or due), and returns, for each org it deleted from, how many rows went and how
+     * many of them were not `audit.purged` rows (`AuditPurgeCount`; safeinsights/sssb#982). In Postgres it is the
+     * `SECURITY DEFINER` function `sssb_purge_audit_events` (migration 0038), which only its owner may execute. So `db` is the raw handle, the
      * owner's connection, never a `withTenant` one: the transaction names the tenant without switching to `app_user`,
      * who may not call it. `then` runs in the same transaction after the delete, with the counts, so the purge's own
      * audit rows commit with it or not at all.

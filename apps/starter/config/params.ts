@@ -98,8 +98,9 @@ export const params = {
     },
     audit: {
         // How many days the audit trail is kept, from 30 to 36500; SssbApp sets AUDIT_RETENTION_DAYS from it, and the
-        // scheduled tick deletes what is older, a batch per tenant per tick. Left undefined, the trail is kept forever.
-        // Records the trail holds as evidence (an erasure's, a person's copy of their data) go with the rest.
+        // scheduled tick deletes what is older, from the start of that day, a batch per tenant per tick. Left undefined,
+        // the trail is kept forever. An erasure's rows and a person's copy's go with the rest once their request has
+        // nothing left to run.
         retentionDays: undefined as number | undefined,
     },
     clerk: {

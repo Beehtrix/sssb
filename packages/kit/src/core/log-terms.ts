@@ -75,8 +75,8 @@ export function recordLine(name: RecordLineName, fields: Readonly<Record<string,
 
 /**
  * A CloudWatch Logs filter pattern that matches `name`'s lines: each term quoted, all of them required
- * (`"SSSB tick: database unavailable"`). For an app that builds its alarms itself; `SssbApp` builds its own from the
- * same terms.
+ * (`"SSSB tick: database unavailable"`). For an app that builds its alarms itself (`SssbApp` builds its own from the
+ * warning lines' terms), or a metric from a record line, from which `SssbApp` builds nothing.
  */
 export function cloudWatchFilterPattern(name: LogTermName | RecordLineName): string {
     return termsOf(name)

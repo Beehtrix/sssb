@@ -3,7 +3,7 @@ import { type Kysely, sql } from 'kysely'
 /**
  * Audit retention: the one way a row leaves `audit_events` (safeinsights/sssb#982). The trail is append-only for
  * `app_user` (0008: SELECT and INSERT, nothing else), and stays so. A deployment that keeps its trail for a bounded
- * period sets `AUDIT_RETENTION_DAYS`, and the scheduled tick deletes what is older (../audit-retention.ts), through this
+ * period sets `AUDIT_RETENTION_DAYS`, and the scheduled tick deletes what is older (../../server-lib/audit-retention.ts), through this
  * function and nothing else.
  *
  * `public.sssb_purge_audit_events(p_cutoff timestamptz, p_limit integer) RETURNS jsonb`:
@@ -25,7 +25,8 @@ import { type Kysely, sql } from 'kysely'
  *   row-level security (a pglite world, a superuser's contract pass) is not held by the policy.
  *
  * WHO MAY CALL IT: its owner, the role that ran this migration, which is the role the server connects as (the raw
- * handle the tick's other owner-only work uses: `second_factor_sweep`, 0036). EXECUTE is revoked from PUBLIC and
+ * handle the inbound webhooks' replay store writes through: `webhook_replay_claims`, 0035; under `SssbApp` the migrator
+ * and the server use one secret). EXECUTE is revoked from PUBLIC and
  * granted to nobody, so `app_user`, and every request transaction, can never call it: a route cannot purge the trail
  * by any path, early or late. The coverage check (../rls-coverage.ts) sees no door, since `app_user` cannot execute it,
  * and fails the day anything grants it one (it is not among SSSB's own exposed definers). It is `SECURITY DEFINER` so

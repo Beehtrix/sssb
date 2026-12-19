@@ -244,10 +244,9 @@ export const PERSONAL_DATA_EXPORT_MIN_START_MS = PERSONAL_DATA_EXPORT_DEADLINE_M
 export const SECOND_FACTOR_SWEEP_WINDOW_MS = 24_000
 
 /**
- * How long after the tick's start the audit purge (safeinsights/sssb#982, ./audit-retention.ts) may start a tenant's
- * batch: 25 seconds, after everything else, the second-factor sweep included, on what they leave. A batch is one
- * transaction: one bounded DELETE (`AUDIT_RETENTION_BATCH` rows at most, found by an index) and an audit row per org it
- * purged, so the one started last is expected to end well inside the server's 30 seconds. What a tick leaves, the next
+ * How long after the tick's start the audit purge (safeinsights/sssb#982, ../server-lib/audit-retention.ts) may start a
+ * tenant's batch: 25 seconds, after everything else the tick does, on what it leaves. A batch is one transaction: one
+ * bounded DELETE (`AUDIT_RETENTION_BATCH` rows at most, found by an index) and one INSERT of its audit rows, so the one started last is expected to end well inside the server's 30 seconds. What a tick leaves, the next
  * purges: the rows stay old enough.
  */
 export const AUDIT_RETENTION_WINDOW_MS = 25_000
