@@ -106,6 +106,15 @@ const DERAIL_POLL_MS = 400
  * for that move (safeinsights/sssb#714): a slow server's answer, not a move that never unloaded (a download, a 204).
  */
 const OWN_MOVE_UNLOAD_MS = 15_000
+/**
+ * How long after a script's press started a move to another document the page must still be here before the press is
+ * the step's miss (`pageStayed`, safeinsights/sssb#1004). Longer than `OWN_MOVE_UNLOAD_MS`, after which the bar is at
+ * rest again: no page says whether a move is still loading or will never come (a 204, an attachment), and a cold route on
+ * a loaded machine can take more than 15 s, which would fail a walk at once (`walkTour`, `@sssb/kit/testing/tour-walk`).
+ * Under the walk's 60-second step timeout, so a press whose page never goes is still named as the step's miss there. A
+ * page that goes before it resumes after the press, as the press's own record says.
+ */
+const PRESS_STAYED_MS = 45_000
 
 /** A step's own move to another document, as its `navigate` event flagged it (#714): the step, when, how far its script got. */
 interface OwnMove {
@@ -1067,16 +1076,16 @@ export function useTours(
     /** The tour moved the page itself within the last poll: a move that lands now is its own, late (#527). */
     const justMoved = () => Date.now() - quietSinceRef.current <= DERAIL_POLL_MS
     /**
-     * Run `then` once a page that has started to leave has had `OWN_MOVE_UNLOAD_MS` to go: it is still here, so the move
-     * never unloaded it (a 204, a download, a declined `beforeunload`). Never after the engine unmounts, whose state is
-     * gone by then (safeinsights/sssb#785).
+     * Run `then` once a page that has started to leave has had `ms` (`OWN_MOVE_UNLOAD_MS` unless said) to go: it is still
+     * here, so the move never unloaded it (a 204, a download, a declined `beforeunload`), or is slow. Never after the
+     * engine unmounts, whose state is gone by then (safeinsights/sssb#785).
      */
-    const afterUnloadWait = (then: () => void) => {
+    const afterUnloadWait = (then: () => void, ms = OWN_MOVE_UNLOAD_MS) => {
         if (!engineMountedRef.current) return
         const wait = window.setTimeout(() => {
             unloadWaitsRef.current.delete(wait)
             then()
-        }, OWN_MOVE_UNLOAD_MS)
+        }, ms)
         unloadWaitsRef.current.add(wait)
     }
     // Bumped on every goto and end, so a script that finishes AFTER the viewer pressed Back cannot light that
@@ -1651,16 +1660,17 @@ export function useTours(
                     if (engineMountedRef.current) setEntering((current) => (current === token ? null : current))
                 }
                 // A press's document that never comes (a declined `beforeunload`, a 204, a download) leaves this one
-                // in place: it is at rest after all, once the wait for an unload has run out.
+                // in place: it is at rest after all, once the wait for an unload has run out, and the press is the step's
+                // miss once the longer wait for a slow page has too.
                 if (leavingRef.current === token) {
                     // What the story is when the wait begins: a Next pressed or a derail meanwhile has moved it on, though
                     // neither moves the run token until it lands.
                     const presses = nextPressesRef.current
+                    afterUnloadWait(clear)
                     afterUnloadWait(() => {
-                        clear()
                         if (nextPressesRef.current === presses && !derailedRef.current)
                             pageStayed(token + 1, target, step, next, lit)
-                    })
+                    }, PRESS_STAYED_MS)
                 } else clear()
             })
     }
@@ -1710,8 +1720,8 @@ export function useTours(
     }
 
     /**
-     * A press in the step's script started a move to another document, and the page is still here once the wait for its
-     * unload has run out (a 204, an attachment, a declined `beforeunload`; safeinsights/sssb#1004). The press ended the
+     * A press in the step's script started a move to another document, and the page is still here `PRESS_STAYED_MS`
+     * later (a 204, an attachment, a declined `beforeunload`; safeinsights/sssb#1004). The press ended the
      * script and moved the run on (`onPress`), so `token` is the run after it: if it is still the run (no Back, Exit or
      * remount since; the caller has checked that no Next was pressed and nothing derailed, which move no token), the press
      * is the step's miss, naming it and how many actions after it did not run, and the step finishes as one whose script
