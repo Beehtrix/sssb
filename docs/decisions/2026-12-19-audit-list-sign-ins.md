@@ -18,7 +18,8 @@ it.
 - **A server seam that fails to load refuses the list.** The read fails closed rather than falling back to the audit
   seam or to `AuditEvent`, which would judge the reader by a subject the app did not choose: `auditListSubjectFor` and
   `authorizeAuditList` throw. `canReadAuditList`, which only decides whether a link is offered, answers false instead,
-  with a warning in the log, so the page that offers the link is not turned into a 500.
+  with a warning in the log, so the page that offers the link is not turned into a 500; and so it does for any failure
+  of the judgement (an export that throws, rejects, or is refused), which the review found still threw there.
 - **One judgement, in an unpublished module.** `server-lib/audit-list-subject.ts` judges both seams' answers by the same
   rules (never one of SSSB's subjects but `AuditEvent`, a plain object, a copy with the judged type), so the
   conformance suite applies exactly those rules to a seam it substitutes.

@@ -74,8 +74,10 @@ async function subjectOver(server: unknown, user: AuthUser): Promise<AbilitySubj
 /**
  * Whether the person may read their org's audit trail, without throwing for a refusal: for a page that sends a person
  * who may not elsewhere, and a link that is offered only to those who may. The same subject as
- * {@link authorizeAuditList} (`auditListSubjectFor`, the app's own under a fixed org source), so the two never disagree.
- * A server seam that fails to load answers false, with a warning in the log, where the other two throw.
+ * {@link authorizeAuditList} (`auditListSubjectFor`, the app's own under a fixed org source), so the two never disagree
+ * on a person they both answer for. Where the subject cannot be had, it answers false, with a warning in the log, where
+ * the other two throw: a server seam that fails to load, and an app's `auditListSubject` that throws, rejects or is
+ * refused (exported from both seams, naming one of SSSB's other subjects, answering no subject).
  * It authorizes nothing: a page that shows the trail calls
  * `authorize(user, user.orgSlug, 'read', await auditListSubjectFor(user))` on its own path.
  */
@@ -89,7 +91,27 @@ export async function canReadAuditList(user: AuthUser): Promise<boolean> {
         warnSeamFailed(error, 'the audit list is offered to no one')
         return false
     }
-    return defineAbilitiesFor(abilityActorFromUser(user, user.orgSlug)).can('read', await subjectOver(server, user))
+    try {
+        return defineAbilitiesFor(abilityActorFromUser(user, user.orgSlug)).can('read', await subjectOver(server, user))
+    } catch (error) {
+        // The same for a subject the app's export cannot give: the link is hidden, and the list still refuses.
+        warnSubjectFailed(error)
+        return false
+    }
+}
+
+/** The judgements' messages already warned of, so a broken export is one line, not one per page that offers the list. */
+const warnedSubjects = new Set<string>()
+/** How many distinct messages are remembered before they are forgotten all at once. */
+const WARNED_SUBJECTS_MAX = 100
+
+/** Warns, once per message, that the list's subject could not be judged, naming the judgement's message. */
+function warnSubjectFailed(error: unknown): void {
+    const message = error instanceof Error ? error.message : String(error)
+    if (warnedSubjects.has(message)) return
+    if (warnedSubjects.size >= WARNED_SUBJECTS_MAX) warnedSubjects.clear()
+    warnedSubjects.add(message)
+    console.warn(`SSSB: the audit list's subject could not be judged, so the list is offered to no one: ${message}`)
 }
 
 /**

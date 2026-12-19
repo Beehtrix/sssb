@@ -185,6 +185,58 @@ describe("the subject the list is read on: the app's auditListSubject", () => {
         }
     })
 
+    it('offers the list to no one, with one warning each, for any export it cannot judge, where authorizing still throws', async () => {
+        class Desk {
+            readonly type = 'Docket'
+            readonly orgId = 'depot'
+        }
+        const failing: Array<{ seams: () => Promise<Awaited<ReturnType<typeof withSeam>>>; message: RegExp }> = [
+            {
+                seams: () => withServerSeam(async () => Promise.reject(new Error('the subject table is gone'))),
+                message: /the subject table is gone/,
+            },
+            {
+                seams: () =>
+                    withSeam(() => {
+                        throw new Error('the audit seam broke')
+                    }),
+                message: /the audit seam broke/,
+            },
+            {
+                seams: () => {
+                    vi.doMock('@sssb/app-config/server', () => ({
+                        auditListSubject: (u: AuthUser) => ({ type: 'Docket', orgId: u.orgSlug }),
+                    }))
+                    return withSeam((u: AuthUser) => ({ type: 'Docket', orgId: u.orgSlug }))
+                },
+                message: /export it from one seam/,
+            },
+            {
+                seams: () => withServerSeam((u: AuthUser) => ({ type: 'Notification', ownerId: u.id })),
+                message: /one of SSSB's own/,
+            },
+            { seams: () => withSeam(() => new Desk()), message: /class instance/ },
+        ]
+        const { db } = await deps()
+        for (const { seams, message } of failing) {
+            const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+            try {
+                const { canReadAuditList, authorizeAuditList } = await seams()
+                expect(await canReadAuditList(user({})), String(message)).toBe(false)
+                expect(await canReadAuditList(user({ role: 'none' })), String(message)).toBe(false)
+                expect(warn, String(message)).toHaveBeenCalledTimes(1)
+                expect(String(warn.mock.calls[0]![0])).toMatch(message)
+                expect(String(warn.mock.calls[0]![0])).toContain('the list is offered to no one')
+                await expect(authorizeAuditList({ db }, user({}))).rejects.toThrow(message)
+            } finally {
+                warn.mockRestore()
+                vi.doUnmock('@sssb/app-config/audit')
+                vi.doUnmock('@sssb/app-config/server')
+                vi.resetModules()
+            }
+        }
+    })
+
     it("refuses one that names one of SSSB's other subjects, which anyone may read, from either seam", async () => {
         const notification = (u: AuthUser) => ({ type: 'Notification', ownerId: u.id })
         const { auditListSubjectFor, authorizeAuditList } = await withSeam(notification)
