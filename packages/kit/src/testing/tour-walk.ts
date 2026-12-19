@@ -72,7 +72,7 @@ const STEP_TIMEOUT_MS = 60_000
 const FAULT_BINDING = '__sssbTourWatchFault'
 
 /** The faults each page's watchers have reported, and how many a check has already read. */
-const watched = new WeakMap<TourPage, { faults: string[]; read: number }>()
+const watched = new WeakMap<TourPage, { faults: string[]; read: number; options: Required<TourWatchers> }>()
 
 export interface StartTourOptions {
     /** The pace to start at. Fast by default. */
@@ -162,6 +162,8 @@ export async function waitForStep(
     await waitInPage(
         page,
         (n) => {
+            // A derailed tour runs nothing more until the viewer brings it back: no step of it will settle meanwhile.
+            if (document.querySelector('[data-testid="tour-derailed"]')) return true
             if (document.querySelector('[data-testid="tour-replay-veil"]')) return false
             const on = document.querySelector('[data-testid="tour-progress"]')?.getAttribute('data-step')
             const settled = document.querySelector('[data-testid="tour-bar"]')?.getAttribute('data-step-settled')
@@ -171,6 +173,25 @@ export async function waitForStep(
         timeout,
         async () => `${label}: the bar did not settle on step ${step} within ${timeout} ms (${await barState(page)})`,
     )
+    const bar = await readBar(page)
+    if (bar.step !== String(step) || bar.settled !== String(step))
+        throw new Error(`${label}: the tour derailed before step ${step} settled (${await barState(page)})`)
+}
+
+/** The step the bar is on, 1-based; fails while the tour's opening page is up, or with no bar. */
+async function currentStep(page: TourPage, label: string): Promise<number> {
+    const step = Number(
+        await inPage(
+            page,
+            () => document.querySelector('[data-testid="tour-progress"]')?.getAttribute('data-step') ?? '-1',
+            null,
+        ),
+    )
+    if (step < 1)
+        throw new Error(
+            `${label}: the bar is on no step (${await barState(page)}); start the tour with startTour, which presses the opening page's Start`,
+        )
+    return step
 }
 
 /** Press the bar's Next. */
@@ -183,13 +204,7 @@ export async function pressNext(page: TourPage) {
  * `last`. That step is left unread, for a spec that expects a miss there (`onStep` reads it).
  */
 export async function runTo(page: TourPage, last: number, options: Omit<OnStepOptions, 'label'> = {}) {
-    const from = Number(
-        await inPage(
-            page,
-            () => document.querySelector('[data-testid="tour-progress"]')?.getAttribute('data-step') ?? '1',
-            null,
-        ),
-    )
+    const from = await currentStep(page, `runTo ${last}`)
     for (let step = from; step < last; step += 1) {
         await onStep(page, step, options)
         await pressNext(page)
@@ -208,15 +223,7 @@ export async function runTo(page: TourPage, last: number, options: Omit<OnStepOp
  * (a Back, a reload) and does not name the step.
  */
 export async function expectStepClean(page: TourPage, label = 'the current step') {
-    const step = Number(
-        await inPage(
-            page,
-            () => document.querySelector('[data-testid="tour-progress"]')?.getAttribute('data-step') ?? '0',
-            null,
-        ),
-    )
-    if (step < 1) throw new Error(`${label}: no tour bar is on a step (${await barState(page)})`)
-    await onStep(page, step, { label })
+    await onStep(page, await currentStep(page, label), { label })
 }
 
 /** The run's report is up, and its tour missed nothing on any step: fails naming each miss otherwise. */
@@ -247,7 +254,10 @@ export async function expectReportClean(page: TourPage, { timeout = STEP_TIMEOUT
 export interface WalkTourOptions {
     /** How to start the tour, or `false` when the spec has started it already (the walk then goes on from the bar's step). */
     start?: StartTourOptions | false
-    /** The watchers to install, each on by default, or `false` for none. */
+    /**
+     * The watchers to install, each on by default, or `false` for none. A page whose watchers `watchTour` installed
+     * already keeps them when this is left out.
+     */
     watchers?: TourWatchers | false
     /** Fail a step whose bar says the viewer wandered off. On by default: the tour's own moves never read as that. */
     notDerailed?: boolean
@@ -263,16 +273,10 @@ export interface WalkTourOptions {
  * then read the run report. Answers how many steps it walked.
  */
 export async function walkTour(page: TourPage, tour: WalkableTour, options: WalkTourOptions = {}): Promise<number> {
-    const { start = {}, watchers = {}, notDerailed = true, stepTimeout = STEP_TIMEOUT_MS } = options
+    const { start = {}, watchers, notDerailed = true, stepTimeout = STEP_TIMEOUT_MS } = options
     if (watchers !== false) await watchTour(page, watchers)
     if (start !== false) await startTour(page, tour, start)
-    const from = Number(
-        await inPage(
-            page,
-            () => document.querySelector('[data-testid="tour-progress"]')?.getAttribute('data-step') ?? '1',
-            null,
-        ),
-    )
+    const from = await currentStep(page, `tour "${tour.id}"`)
     for (let step = from; step <= tour.steps.length; step += 1) {
         await onStep(page, step, { notDerailed, timeout: stepTimeout, label: `tour "${tour.id}", step ${step}` })
         await options.onStep?.(step)
@@ -284,27 +288,33 @@ export async function walkTour(page: TourPage, tour: WalkableTour, options: Walk
 
 /**
  * Install the watchers on the page, for every document it loads from now on and the one it holds: each on unless set
- * to `false`. Once per page; `onStep` and `expectReportClean` then fail on any fault they report. Answers the faults so far.
+ * to `false`. Once per page: a later call that names no watchers keeps them, and one that names others throws. `onStep`
+ * and `expectReportClean` then fail on any fault they report. Answers the faults so far.
  */
-export async function watchTour(
-    page: TourPage,
-    watchers: TourWatchers = {},
-): Promise<{ faults: () => readonly string[] }> {
+export async function watchTour(page: TourPage, watchers?: TourWatchers): Promise<{ faults: () => readonly string[] }> {
+    const options = {
+        hiddenPress: watchers?.hiddenPress !== false,
+        ringContrast: watchers?.ringContrast !== false,
+        typingOutsideLight: watchers?.typingOutsideLight !== false,
+    }
     let state = watched.get(page)
-    if (!state) {
-        const mine = { faults: [] as string[], read: 0 }
-        state = mine
-        watched.set(page, mine)
+    if (state) {
+        const installed = state.options
+        // Installed already: a call that names no watchers keeps them; one that names others cannot change them.
+        if (watchers !== undefined && JSON.stringify(installed) !== JSON.stringify(options))
+            throw new Error(
+                `watchTour: the page's watchers are installed already, as ${JSON.stringify(installed)}: install them once, with the options you want`,
+            )
+    } else {
+        const mine = { faults: [] as string[], read: 0, options }
         await page.exposeFunction(FAULT_BINDING, (text: string) => {
             mine.faults.push(text)
         })
-        const options = {
-            hiddenPress: watchers.hiddenPress !== false,
-            ringContrast: watchers.ringContrast !== false,
-            typingOutsideLight: watchers.typingOutsideLight !== false,
-        }
         await page.addInitScript(installWatchers, options)
         await inPage(page, installWatchers, options)
+        // Recorded once the watchers are in: a failed install is not taken for one.
+        watched.set(page, mine)
+        state = mine
     }
     const faults = state.faults
     return { faults: () => [...faults] }

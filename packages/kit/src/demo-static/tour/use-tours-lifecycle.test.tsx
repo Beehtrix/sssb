@@ -27,14 +27,20 @@ vi.mock('./driver', async (importOriginal) => {
  * A light that never settles while the test holds it (#711): a step that lights first stays in its wait for the light
  * until `release` is called. Hoisted: the spotlight mock uses it.
  */
-const lightGate = vi.hoisted(() => ({ held: null as Promise<void> | null, release: () => undefined as void }))
+const lightGate = vi.hoisted(() => ({
+    held: null as Promise<void> | null,
+    release: () => undefined as void,
+    /** A cap of the test's own for every wait on a light, in place of the engine's. */
+    capMs: null as number | null,
+}))
 
 vi.mock('./spotlight', async (importOriginal) => {
     const actual = await importOriginal<typeof import('./spotlight')>()
     return {
         ...actual,
         lightSettled: vi.fn(
-            (selector: string, capMs: number) => lightGate.held ?? actual.lightSettled(selector, capMs),
+            (selector: string, capMs: number) =>
+                lightGate.held ?? actual.lightSettled(selector, lightGate.capMs ?? capMs),
         ),
     }
 })
@@ -1111,6 +1117,9 @@ describe("useTours, the bar's settled signal (safeinsights/sssb#920)", () => {
     }
 
     it("names a step only once its script has run and its light has a verdict, with the step's misses all in", async () => {
+        // Every wait on a light far longer than the test: a light that misses settles its step only by giving up.
+        lightGate.capMs = 600_000
+        cleanups.push(() => (lightGate.capMs = null))
         const mounted = await mount()
         await act(async () => {
             mounted.handle.current.tab!.onStart('settling')
@@ -1165,7 +1174,8 @@ describe("useTours, the bar's settled signal (safeinsights/sssb#920)", () => {
         await until(() => settled() === '1')
         await press('tour-exit')
         await until(() => byTestId('tour-bar') === null)
-        expect(byTestId('tour-report')?.getAttribute('data-step-settled') ?? null).toBeNull()
+        expect(byTestId('tour-report')).not.toBeNull()
+        expect(document.querySelector('[data-step-settled]')).toBeNull()
     }, 30_000)
 })
 

@@ -1663,12 +1663,7 @@ export function useTours(
                     }
                     open(SCENE_PEOPLE_TRIES)
                 } else if (lit === null) settleStep(token, next)
-                else {
-                    // The light is asked for in the render this one commits: after it, the step waits for the light's
-                    // verdict (lit and checked, or given up as a miss), `lightSettleCapMs` at most.
-                    const committed = new Promise<void>((resolve) => commitWaitersRef.current.push(resolve))
-                    void committed.then(() => lightSettled(lit, lightSettleCapMs())).then(() => settleStep(token, next))
-                }
+                else settleOnLight(token, next, lit)
                 // The ghost leaves focus where it typed. Take it back to the page, so a key the viewer presses next
                 // scrolls rather than reaching the app's field (the guard holds it either way); the value stays.
                 releaseAppFocus()
@@ -1680,7 +1675,13 @@ export function useTours(
                 }
                 // A press's document that never comes (a declined `beforeunload`, a 204, a download) leaves this one
                 // in place: it is at rest after all, once the wait for an unload has run out.
-                if (leavingRef.current === token) afterUnloadWait(clear)
+                if (leavingRef.current === token)
+                    afterUnloadWait(() => {
+                        clear()
+                        // The page stayed, and nothing has moved the story since the press: the step rests here, its
+                        // script cut at the press, with nothing more to record.
+                        if (engineMountedRef.current && runTokenRef.current === token + 1) setSettledStep(next)
+                    })
                 else clear()
             })
     }
@@ -1688,6 +1689,15 @@ export function useTours(
     /** The step entered under `token` has settled (`settledStep`), unless the story has moved on since. */
     function settleStep(token: number, stepIndex: number) {
         if (runTokenRef.current === token && engineMountedRef.current) setSettledStep(stepIndex)
+    }
+
+    /**
+     * Settle the step entered under `token` once its light, asked for in the render this one commits, has a verdict (lit
+     * and checked, or given up as a miss), `lightSettleCapMs` at most.
+     */
+    function settleOnLight(token: number, stepIndex: number, lit: string) {
+        const committed = new Promise<void>((resolve) => commitWaitersRef.current.push(resolve))
+        void committed.then(() => lightSettled(lit, lightSettleCapMs())).then(() => settleStep(token, stepIndex))
     }
 
     /** End the run: its report (unless it never began, as an Exit while its world was being built), and the marker cleared. */
@@ -1799,6 +1809,7 @@ export function useTours(
         hideCursor()
         runTokenRef.current += 1
         setEntering(null)
+        setSettledStep(-1)
         settledRef.current = { idx: marker.idx, at: place }
         ranRef.current = marker.ran?.idx === marker.idx ? marker.ran : null
         stepLocationRef.current = place
@@ -1984,8 +1995,18 @@ export function useTours(
             setStageHold(null)
             hideCursor()
             settleDerail()
-            if (step?.switchTo) openScene(tour, step, idx)
-            else setSpotlight(step?.spotlight ?? null)
+            // The step settles again once its scene is back up, or its light has a verdict again.
+            setSettledStep(-1)
+            if (step?.switchTo) {
+                openScene(tour, step, idx)
+                settleStep(token, idx)
+            } else if (step?.spotlight) {
+                setSpotlight(step.spotlight)
+                settleOnLight(token, idx, step.spotlight)
+            } else {
+                setSpotlight(null)
+                settleStep(token, idx)
+            }
             return
         }
         // The advance may have moved the page (a switch's route lands a render later): that is the tour's doing.
