@@ -1,5 +1,5 @@
 import * as Sentry from '@sentry/nextjs'
-import { scrubEvent } from '../../observability/scrub'
+import { scrubEvent, scrubSpan } from '../../observability/scrub'
 import { SENTRY_V10_BASELINE } from './baseline'
 
 /**
@@ -13,5 +13,6 @@ export function initServerSentry(): void {
         tracesSampleRate: 0.1,
         ...SENTRY_V10_BASELINE,
         beforeSend: (event) => scrubEvent(event),
+        beforeSendSpan: (span) => scrubSpan(span),
     })
 }
