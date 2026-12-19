@@ -128,6 +128,32 @@ function erasuresUnderWay(selectFrom: ExpressionBuilder<DB, never>['selectFrom']
 }
 
 /**
+ * The condition that the team's `sign-in.failed` rows since `since` (the owner's alone, given `owner`) number fewer than
+ * `cap`. It counts at most `cap` rows, so the check reads no more of a busy team's window than that.
+ */
+function fewerFailedInWindow(tenantId: string, orgId: string, since: string, cap: number, owner?: string) {
+    return (eb: ExpressionBuilder<DB, never>) =>
+        eb(
+            eb
+                .selectFrom(
+                    eb
+                        .selectFrom('audit_events')
+                        .select('id')
+                        .where('tenant_id', '=', tenantId)
+                        .where('org_id', '=', orgId)
+                        .where('action', '=', REFUSED)
+                        .where('at', '>', since)
+                        .$if(owner !== undefined, (rows) => rows.where('actor_user_id', '=', owner ?? ''))
+                        .limit(cap)
+                        .as('in_window'),
+                )
+                .select((count) => count.fn.countAll().as('n')),
+            '<',
+            cap,
+        )
+}
+
+/**
  * Sets `idle_in_transaction_session_timeout` for the statement's own transaction, as a condition that always holds, so
  * a transaction left open after the write is ended within seconds, as the people directory's sightings are.
  */
@@ -197,14 +223,24 @@ export interface FailedSignIn {
 export const FAILED_SIGN_IN_WINDOW_MS = 15 * 60 * 1_000
 
 /**
- * The most `sign-in.failed` rows one team takes in a {@link FAILED_SIGN_IN_WINDOW_MS}, every token's together. Each
- * token writes at most one row in the window, so the cap is a hundred distinct dead tokens tried against one team in
- * fifteen minutes: far past any honest use (a person holds at most 25 live tokens in a team), and where the trail has
- * already said what it can. Without it, the rows a holder of many dead tokens could write had no bound but the number
- * of tokens (safeinsights/sssb#108's review); with it, a team takes at most 9,600 a day, which the retention purge keeps
- * up with.
+ * About the most `sign-in.failed` rows one person's tokens write in one team in a {@link FAILED_SIGN_IN_WINDOW_MS}: the
+ * binding limit (safeinsights/sssb#108's review). Each token writes one row in the window, so this is twenty of the
+ * person's dead tokens tried against the team in fifteen minutes, past any honest use; and it is per person, so one
+ * member replaying their own dead tokens cannot use up the team's room and silence everyone else's refusals.
  */
-export const FAILED_SIGN_IN_TEAM_CAP = 100
+export const FAILED_SIGN_IN_OWNER_CAP = 20
+
+/**
+ * About the most `sign-in.failed` rows one team takes in a {@link FAILED_SIGN_IN_WINDOW_MS}, every person's together:
+ * the backstop that keeps the team's trail bounded however many people's tokens are tried, at about 48,000 rows a day,
+ * which the retention purge keeps up with.
+ *
+ * Both caps are counted in the insert's own statement, which takes no lock: on real Postgres, statements that run at
+ * the same instant each count the same committed rows, so a window can pass a cap by about as many refusals as were
+ * written at once (on pglite, one connection, it never passes). A `standing` refusal, the one row that says an owner is
+ * gone from the team, is never capped: its owner's live tokens bound it, and it is revoked after it.
+ */
+export const FAILED_SIGN_IN_TEAM_CAP = 500
 
 /** What {@link recordFailedSignIn} did, and when it wrote nothing, why. */
 export type FailedSignInOutcome = 'written' | 'recent' | 'capped' | 'erasing' | 'late'
@@ -218,9 +254,10 @@ export type FailedSignInOutcome = 'written' | 'recent' | 'capped' | 'erasing' | 
  * It says what became of the refusal: `written`; `recent` (the token already has a row in the last
  * {@link FAILED_SIGN_IN_WINDOW_MS}, by the world clock where there is one, else the server's: the check is part of the
  * insert, so a token refused on many servers at once writes a row or two, never one per request; it reads migration
- * 0041's `audit_events_sign_in_failed_idx`); `capped` (the team already has {@link FAILED_SIGN_IN_TEAM_CAP} such rows in
- * the same window, counted in the same insert, from 0029's `audit_events_org_at_id_idx`: a soft bound, which refusals
- * on many servers at the same instant may each pass by one); `erasing` (an erasure of the owner in the tenant is running or settling,
+ * 0041's `audit_events_sign_in_failed_idx`); `capped` (the owner already has {@link FAILED_SIGN_IN_OWNER_CAP} such rows in
+ * the team in the same window, or the team {@link FAILED_SIGN_IN_TEAM_CAP}, counted in the same insert from 0029's
+ * `audit_events_org_at_id_idx`, without a lock, so refusals at the same instant may pass either by about their number;
+ * never for a `standing` refusal); `erasing` (an erasure of the owner in the tenant is running or settling,
  * and a refusal that outlives the erasure's start must not add a row naming them after its pass); or `late` (`deadline`
  * has passed by the database's clock, or is more than three minutes ahead of it, so a write held up, as by a server
  * function frozen mid-write, never lands after the erasure's settle pass). `late` is the one a caller may try again.
@@ -262,25 +299,10 @@ export async function recordFailedSignIn(
                     ),
                 ),
             )
-            .where((eb) =>
-                eb(
-                    // Counts at most the cap's rows, so the check reads no more of a busy team's window than that.
-                    eb
-                        .selectFrom(
-                            eb
-                                .selectFrom('audit_events')
-                                .select('id')
-                                .where('tenant_id', '=', tenantId)
-                                .where('org_id', '=', orgId)
-                                .where('action', '=', REFUSED)
-                                .where('at', '>', since)
-                                .limit(FAILED_SIGN_IN_TEAM_CAP)
-                                .as('in_window'),
-                        )
-                        .select((count) => count.fn.countAll().as('n')),
-                    '<',
-                    FAILED_SIGN_IN_TEAM_CAP,
-                ),
+            .$if(reason !== 'standing', (query) =>
+                query
+                    .where(fewerFailedInWindow(tenantId, orgId, since, FAILED_SIGN_IN_OWNER_CAP, userId))
+                    .where(fewerFailedInWindow(tenantId, orgId, since, FAILED_SIGN_IN_TEAM_CAP)),
             )
             .where(noErasureUnderWay(tenantId, userId))
             .where(withinDeadline(deadline))

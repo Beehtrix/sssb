@@ -93,23 +93,26 @@ describe('recording a refused token', () => {
         expect(asked).toBe(4)
     })
 
-    it("settles a token past its team's cap, and says so in the log at most once a minute, naming no team", async () => {
+    it('settles a token past a cap, and says so in the log at most once a minute, naming the teams by id', async () => {
         let clock = 0
         const lines: string[] = []
         const db = stand(() => Promise.resolve('capped'))
         const options = { now: () => clock, log: (line: string) => lines.push(line) }
+        const otherTeam = '00000000-0000-4000-8000-00000000000d'
         for (const id of ['one', 'two', 'three']) {
             await recordRefusedToken(db, { ...REFUSED, credentialId: id }, deadline(), options)
             await recordRefusedToken(db, { ...REFUSED, credentialId: id }, deadline(), options)
         }
-        expect(asked).toBe(3)
+        await recordRefusedToken(db, { ...REFUSED, orgId: otherTeam, credentialId: 'other' }, deadline(), options)
+        expect(asked).toBe(4)
         expect(lines).toHaveLength(1)
         clock += 60 * 1_000
         await recordRefusedToken(db, { ...REFUSED, credentialId: 'four' }, deadline(), options)
         expect(lines).toHaveLength(2)
-        expect(lines[1]).toMatch(/3 refused token\(s\) not recorded/)
-        expect(lines.join('\n')).not.toContain(REFUSED.orgId)
-        expect(lines.join('\n')).not.toContain(REFUSED.tenantId)
+        expect(lines[1]).toContain(`${REFUSED.orgId} (3)`)
+        expect(lines[1]).toContain(`${otherTeam} (1)`)
+        for (const secret of [REFUSED.userId, REFUSED.credentialId, REFUSED.tenantId])
+            expect(lines.join('\n')).not.toContain(secret)
     })
 
     it('waits for the whole of a refusal at most a second', async () => {

@@ -305,7 +305,8 @@ async function refused(tenantId: string, hash: string): Promise<void> {
  *
  * A token refused against its own row, revoked, expired, or its owner no longer a member of its team, is recorded on
  * the team's audit trail as `sign-in.failed` (reason `revoked`, `expired` or `standing`), as its owner, at most once
- * per token in 15 minutes and at most `FAILED_SIGN_IN_TEAM_CAP` rows per team in that window (./failed-sign-ins.ts):
+ * per token in 15 minutes, and about `FAILED_SIGN_IN_OWNER_CAP` rows per owner and `FAILED_SIGN_IN_TEAM_CAP` per team
+ * in that window but for a `standing` row (./failed-sign-ins.ts):
  * the tenant, team and person are the row's, never the request's. Not recorded: a token that stopped more than
  * `DEAD_TOKEN_RECORDED_DAYS` days ago, and one revoked because its owner left the team (`standing`, `member-removed`),
  * past the one `standing` row of the refusal that found them gone. A token matching no row is a line in the server's

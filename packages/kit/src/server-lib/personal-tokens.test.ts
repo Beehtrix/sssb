@@ -409,19 +409,16 @@ describe('a refused token on the audit trail (sign-in.failed, safeinsights/sssb#
         expect((await failedRows(recent.row.id)).map((r) => r.detail)).toEqual([{ reason: 'revoked' }])
     })
 
-    test("records nothing past the team's cap in the window, and again once the window has passed", async () => {
-        const { FAILED_SIGN_IN_TEAM_CAP } = await import('../db/sign-ins')
-        const annex = (await orgIdForSlug(fakeDb, harbor, 'annex'))!
+    /** Writes `count` `sign-in.failed` rows in the team `orgId` now, as `actor`'s; returns a function that removes them. */
+    async function fillWindow(orgId: string, actor: string, count: number) {
         const raw = fakeDb.getDb()
-        // The team's window already holds the cap's rows, from other tokens.
-        const filler = `cap-filler-${who}`
         await raw
             .insertInto('audit_events')
             .values(
-                Array.from({ length: FAILED_SIGN_IN_TEAM_CAP }, () => ({
+                Array.from({ length: count }, () => ({
                     tenant_id: harbor,
-                    org_id: annex,
-                    actor_user_id: filler,
+                    org_id: orgId,
+                    actor_user_id: actor,
                     action: 'sign-in.failed',
                     subject_type: 'PersonalToken',
                     subject_id: crypto.randomUUID(),
@@ -431,29 +428,63 @@ describe('a refused token on the audit trail (sign-in.failed, safeinsights/sssb#
                 })),
             )
             .execute()
+        return {
+            age: () =>
+                raw
+                    .updateTable('audit_events')
+                    .set({ at: new Date(Date.now() - 16 * 60 * 1_000).toISOString() as never })
+                    .where('actor_user_id', '=', actor)
+                    .where('org_id', '=', orgId)
+                    .execute(),
+            remove: () => raw.deleteFrom('audit_events').where('actor_user_id', '=', actor).execute(),
+        }
+    }
+
+    /** A token of `userId` in `orgId`, revoked by its owner, and refused once at a route. */
+    async function refuseRevoked(userId: string, orgId: string) {
+        const { token, row } = await issue({ userId, orgId })
+        expect(await tokens.revokeOwnPersonalToken({ tenantId: harbor, userId, id: row.id })).toBe(true)
+        await expect(requirePersonCaller(call(token), personalTokens)).rejects.toBeInstanceOf(AuthRequiredError)
+        return { token, row }
+    }
+
+    test("one person at their cap in a team writes nothing more there, and stops nobody else's row", async () => {
+        const { FAILED_SIGN_IN_OWNER_CAP } = await import('../db/sign-ins')
+        const annex = (await orgIdForSlug(fakeDb, harbor, 'annex'))!
+        // This case's person has already written their cap's rows in the team's window, from other tokens.
+        const filled = await fillWindow(annex, who, FAILED_SIGN_IN_OWNER_CAP)
         try {
-            const { token, row } = await issue({ orgId: annex })
-            expect(await tokens.revokeOwnPersonalToken({ tenantId: harbor, userId: who, id: row.id })).toBe(true)
-            await expect(requirePersonCaller(call(token), personalTokens)).rejects.toBeInstanceOf(AuthRequiredError)
-            expect(await failedRows(row.id)).toEqual([])
-            // Another team of the tenant is not held by this one's cap.
-            const other = await issue()
-            expect(await tokens.revokeOwnPersonalToken({ tenantId: harbor, userId: who, id: other.row.id })).toBe(true)
-            await expect(requirePersonCaller(call(other.token), personalTokens)).rejects.toBeInstanceOf(
-                AuthRequiredError,
-            )
+            const own = await refuseRevoked(who, annex)
+            expect(await failedRows(own.row.id)).toEqual([])
+            // Another member of the same team is not held by it.
+            const other = await refuseRevoked(`${who}-colleague`, annex)
             expect(await failedRows(other.row.id)).toHaveLength(1)
-            // Once the team's rows are older than the window, the token's refusal is written.
-            await raw
-                .updateTable('audit_events')
-                .set({ at: new Date(Date.now() - 16 * 60 * 1_000).toISOString() as never })
-                .where('actor_user_id', '=', filler)
-                .execute()
+            // Once the person's rows are older than the window, their token's refusal is written.
+            await filled.age()
             forgetRefusedTokens()
-            await expect(requirePersonCaller(call(token), personalTokens)).rejects.toBeInstanceOf(AuthRequiredError)
-            expect((await failedRows(row.id)).map((r) => r.org_id)).toEqual([annex])
+            await expect(requirePersonCaller(call(own.token), personalTokens)).rejects.toBeInstanceOf(AuthRequiredError)
+            expect((await failedRows(own.row.id)).map((r) => r.org_id)).toEqual([annex])
         } finally {
-            await raw.deleteFrom('audit_events').where('actor_user_id', '=', filler).execute()
+            await filled.remove()
+        }
+    })
+
+    test("a team at its cap writes nothing more but a standing row, and another team's are written", async () => {
+        const { FAILED_SIGN_IN_TEAM_CAP } = await import('../db/sign-ins')
+        const steward = (await orgIdForSlug(fakeDb, harbor, 'steward'))!
+        const filled = await fillWindow(steward, `cap-filler-${who}`, FAILED_SIGN_IN_TEAM_CAP)
+        try {
+            const capped = await refuseRevoked(who, steward)
+            expect(await failedRows(capped.row.id)).toEqual([])
+            const elsewhere = await refuseRevoked(who, depot)
+            expect(await failedRows(elsewhere.row.id)).toHaveLength(1)
+            // The one row that says an owner is gone from the team is never capped.
+            const { token, row } = await issue({ userId: `${who}-leaver`, orgId: steward })
+            standing.member = null
+            await expect(requirePersonCaller(call(token), personalTokens)).rejects.toBeInstanceOf(AuthRequiredError)
+            expect((await failedRows(row.id)).map((r) => r.detail)).toEqual([{ reason: 'standing' }])
+        } finally {
+            await filled.remove()
         }
     })
 
