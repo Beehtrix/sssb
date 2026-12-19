@@ -78,3 +78,14 @@ Read this before touching sign-in, the security page, the second-factor setting,
   `secondFactor` to `issuePersonalToken` (the callers-and-tokens topic).
 - An account with no factor set up is protected only once its owner sets one up: whoever holds its password can sign
   in as pending and enrol first.
+- A simulated world models an authenticator app (each code good once, one step ahead of the clock), backup codes, the
+  lockout after five wrong codes and the session's record of when it last passed a second factor. It does not model a
+  phone and its texted codes, an emailed code for a new device, a passkey, or the identity provider's reverification
+  window before a change to the account's factors (the simulated world asks for a code every time): walk those live
+  (cutover row `auth-second-factor`). Its secret fields carry the
+  demo fill, a button labelled as the demo's that types what the simulated person would type (the app's current code,
+  a backup code they wrote down, the set-up's code); a real build renders and ships none of it. A secret field of your
+  own renders the same slot beside its input,
+  `<DemoFill secret={{ kind: 'authenticator-code' }} onFill={(value) => setCode(value)} />` from
+  `@sssb/kit/components/demo-fill`, which renders nothing outside a simulated world. A tour step that needs a code
+  presses it (`demo-fill-<kind>`).

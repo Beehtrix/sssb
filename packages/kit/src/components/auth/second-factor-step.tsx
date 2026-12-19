@@ -4,6 +4,7 @@ import { Button, Stack, Text, TextInput, Title } from '@mantine/core'
 import { useTranslations } from 'next-intl'
 import { useEffect, useEffectEvent, useId, useRef, useState, type SubmitEvent } from 'react'
 import { normalizeBackupCode } from '../../core/second-factor'
+import { DemoFill } from '../demo-fill'
 
 /** A second factor the step can take a code for, in this app's words, never the identity provider's. */
 export type SecondFactorKind = 'authenticator' | 'phone' | 'email' | 'backup'
@@ -53,6 +54,9 @@ const COPY = {
  *
  * Opening the step moves focus to its code field, inside a group named and described by the heading and the lead, so a
  * screen reader hears the step change; a code's sending is told through a status region and an error as an alert.
+ *
+ * In a simulated world an authenticator or backup code field has the demo fill beside it (`DemoFill`), which types the
+ * code of `person` (else the session's own); everywhere else it renders nothing.
  */
 export function SecondFactorStep({
     factors,
@@ -61,6 +65,7 @@ export function SecondFactorStep({
     onSend,
     onVerify,
     onBack,
+    person,
 }: {
     factors: readonly [SecondFactor, ...SecondFactor[]]
     /** The provider asks because it does not know the device, not because the account has a second factor. */
@@ -70,6 +75,11 @@ export function SecondFactorStep({
     onSend: (kind: 'phone' | 'email') => Promise<boolean>
     onVerify: (kind: SecondFactorKind, code: string) => Promise<boolean>
     onBack: () => void
+    /**
+     * The person being signed in, by id, where the caller knows it: in a simulated world, whose code the demo fill
+     * (`DemoFill`) types. Absent, it is the session's own. Real mode renders no fill, and needs none.
+     */
+    person?: string | undefined
 }) {
     const t = useTranslations('auth')
     const id = useId()
@@ -209,6 +219,17 @@ export function SecondFactorStep({
                     autoCapitalize="none"
                     spellCheck={false}
                 />
+                {kind === 'authenticator' || kind === 'backup' ? (
+                    <DemoFill
+                        // Beside the field, a sibling of its own: a key the field's (`kind`) does not use.
+                        key={`fill-${kind}`}
+                        secret={{ kind: kind === 'backup' ? 'backup-code' : 'authenticator-code', person }}
+                        onFill={(value) => {
+                            setCode(value)
+                            input.current?.focus()
+                        }}
+                    />
+                ) : null}
                 <Text role="status" size="sm" c="gray.7" data-testid="second-factor-status">
                     {busy === 'sending'
                         ? t('codeSending')
