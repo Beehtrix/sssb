@@ -196,8 +196,18 @@ export interface FailedSignIn {
 /** How long one token's `sign-in.failed` row stands for every refusal after it: at most one row per token in it. */
 export const FAILED_SIGN_IN_WINDOW_MS = 15 * 60 * 1_000
 
+/**
+ * The most `sign-in.failed` rows one team takes in a {@link FAILED_SIGN_IN_WINDOW_MS}, every token's together. Each
+ * token writes at most one row in the window, so the cap is a hundred distinct dead tokens tried against one team in
+ * fifteen minutes: far past any honest use (a person holds at most 25 live tokens in a team), and where the trail has
+ * already said what it can. Without it, the rows a holder of many dead tokens could write had no bound but the number
+ * of tokens (safeinsights/sssb#108's review); with it, a team takes at most 9,600 a day, which the retention purge keeps
+ * up with.
+ */
+export const FAILED_SIGN_IN_TEAM_CAP = 100
+
 /** What {@link recordFailedSignIn} did, and when it wrote nothing, why. */
-export type FailedSignInOutcome = 'written' | 'recent' | 'erasing' | 'late'
+export type FailedSignInOutcome = 'written' | 'recent' | 'capped' | 'erasing' | 'late'
 
 /**
  * Records `sign-in.failed` for a refused token in its own tenant and team, in ONE statement, as
@@ -208,7 +218,9 @@ export type FailedSignInOutcome = 'written' | 'recent' | 'erasing' | 'late'
  * It says what became of the refusal: `written`; `recent` (the token already has a row in the last
  * {@link FAILED_SIGN_IN_WINDOW_MS}, by the world clock where there is one, else the server's: the check is part of the
  * insert, so a token refused on many servers at once writes a row or two, never one per request; it reads migration
- * 0041's `audit_events_sign_in_failed_idx`); `erasing` (an erasure of the owner in the tenant is running or settling,
+ * 0041's `audit_events_sign_in_failed_idx`); `capped` (the team already has {@link FAILED_SIGN_IN_TEAM_CAP} such rows in
+ * the same window, counted in the same insert, from 0029's `audit_events_org_at_id_idx`: a soft bound, which refusals
+ * on many servers at the same instant may each pass by one); `erasing` (an erasure of the owner in the tenant is running or settling,
  * and a refusal that outlives the erasure's start must not add a row naming them after its pass); or `late` (`deadline`
  * has passed by the database's clock, or is more than three minutes ahead of it, so a write held up, as by a server
  * function frozen mid-write, never lands after the erasure's settle pass). `late` is the one a caller may try again.
@@ -250,6 +262,26 @@ export async function recordFailedSignIn(
                     ),
                 ),
             )
+            .where((eb) =>
+                eb(
+                    // Counts at most the cap's rows, so the check reads no more of a busy team's window than that.
+                    eb
+                        .selectFrom(
+                            eb
+                                .selectFrom('audit_events')
+                                .select('id')
+                                .where('tenant_id', '=', tenantId)
+                                .where('org_id', '=', orgId)
+                                .where('action', '=', REFUSED)
+                                .where('at', '>', since)
+                                .limit(FAILED_SIGN_IN_TEAM_CAP)
+                                .as('in_window'),
+                        )
+                        .select((count) => count.fn.countAll().as('n')),
+                    '<',
+                    FAILED_SIGN_IN_TEAM_CAP,
+                ),
+            )
             .where(noErasureUnderWay(tenantId, userId))
             .where(withinDeadline(deadline))
             .where(endsIdleTransaction)
@@ -270,6 +302,16 @@ export async function recordFailedSignIn(
             .expression(source)
             .executeTakeFirst()
         if (Number(result.numInsertedOrUpdatedRows ?? 0) > 0) return 'written'
-        return whyNotWritten(trx, tenantId, userId, deadline, 'recent')
+        const why = await whyNotWritten(trx, tenantId, userId, deadline, 'held')
+        if (why !== 'held') return why
+        const own = await trx
+            .selectFrom('audit_events')
+            .select('id')
+            .where('tenant_id', '=', tenantId)
+            .where('action', '=', REFUSED)
+            .where('credential_id', '=', credentialId)
+            .where('at', '>', since)
+            .executeTakeFirst()
+        return own === undefined ? 'capped' : 'recent'
     })
 }

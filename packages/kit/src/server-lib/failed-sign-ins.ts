@@ -1,5 +1,10 @@
 import { describeFailure } from '../adapters/people-directory'
-import { FAILED_SIGN_IN_WINDOW_MS, type FailedSignIn, recordFailedSignIn } from '../db/sign-ins'
+import {
+    FAILED_SIGN_IN_TEAM_CAP,
+    FAILED_SIGN_IN_WINDOW_MS,
+    type FailedSignIn,
+    recordFailedSignIn,
+} from '../db/sign-ins'
 import type { DbPort } from '../ports/db'
 
 /**
@@ -12,6 +17,9 @@ import type { DbPort } from '../ports/db'
  *   ({@link REMEMBERED} at most, then forgotten all at once), and in the database, whose insert checks for a row of the
  *   token's in the window in the same statement, so a script retrying a dead token against many servers writes a row
  *   or two, never one per request.
+ * - **At most {@link FAILED_SIGN_IN_TEAM_CAP} rows per team in the same window**, every token's together, checked in the
+ *   same insert: past it a refusal writes nothing, and the server's log says so at most once a minute, naming no team.
+ *   Each token's own limit alone left the rows a holder of many dead tokens could write unbounded.
  * - **Never after an erasure.** The write declines while an erasure of the owner runs or settles in the tenant, and past
  *   a deadline the caller sets when it reads the request (`SIGN_IN_WRITE_DEADLINE_MS` ahead, by the database's clock),
  *   so a write frozen mid-flight cannot land after the erasure's settle pass (../db/sign-ins.ts).
@@ -29,9 +37,13 @@ const REMEMBERED = 10_000
 /** How often, at most, a line says how many tokens matching no row were refused. */
 const UNMATCHED_LOG_MS = 60 * 1_000
 
+/** How often, at most, a line says that refusals went unrecorded for a team's cap. */
+const CAPPED_LOG_MS = 60 * 1_000
+
 /** Token row id (within its tenant) → until when this process records nothing more for it. */
 const recordedUntil = new Map<string, number>()
 let unmatched = { count: 0, loggedAt: Number.NEGATIVE_INFINITY }
+let capped = { count: 0, loggedAt: Number.NEGATIVE_INFINITY }
 
 /** What {@link recordRefusedToken} is told: the matched row's tenant, team, owner and id, and why it was refused. */
 export type RefusedToken = FailedSignIn
@@ -64,6 +76,17 @@ export async function recordRefusedToken(
             // Past its deadline (held up, or the clocks differ): not recorded, so the token's next refusal may try
             // again. Written, already in its window, or declined for an erasure of the owner: settled.
             if (outcome === 'late') forget()
+            // Past the team's cap: settled for the token's window too, and said in the log, at most once a minute.
+            if (outcome === 'capped') {
+                capped.count += 1
+                const at = now()
+                if (at - capped.loggedAt >= CAPPED_LOG_MS) {
+                    log(
+                        `[personal-tokens] ${capped.count} refused token(s) not recorded: their team had ${FAILED_SIGN_IN_TEAM_CAP} sign-in.failed rows in ${FAILED_SIGN_IN_WINDOW_MS / 60_000} minutes`,
+                    )
+                    capped = { count: 0, loggedAt: at }
+                }
+            }
             return 'done' as const
         },
         (error: unknown) => {
@@ -124,4 +147,5 @@ export function noteUnmatchedToken(options: { now?: () => number; log?: (message
 export function forgetRefusedTokens(): void {
     recordedUntil.clear()
     unmatched = { count: 0, loggedAt: Number.NEGATIVE_INFINITY }
+    capped = { count: 0, loggedAt: Number.NEGATIVE_INFINITY }
 }

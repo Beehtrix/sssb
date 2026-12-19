@@ -93,6 +93,25 @@ describe('recording a refused token', () => {
         expect(asked).toBe(4)
     })
 
+    it("settles a token past its team's cap, and says so in the log at most once a minute, naming no team", async () => {
+        let clock = 0
+        const lines: string[] = []
+        const db = stand(() => Promise.resolve('capped'))
+        const options = { now: () => clock, log: (line: string) => lines.push(line) }
+        for (const id of ['one', 'two', 'three']) {
+            await recordRefusedToken(db, { ...REFUSED, credentialId: id }, deadline(), options)
+            await recordRefusedToken(db, { ...REFUSED, credentialId: id }, deadline(), options)
+        }
+        expect(asked).toBe(3)
+        expect(lines).toHaveLength(1)
+        clock += 60 * 1_000
+        await recordRefusedToken(db, { ...REFUSED, credentialId: 'four' }, deadline(), options)
+        expect(lines).toHaveLength(2)
+        expect(lines[1]).toMatch(/3 refused token\(s\) not recorded/)
+        expect(lines.join('\n')).not.toContain(REFUSED.orgId)
+        expect(lines.join('\n')).not.toContain(REFUSED.tenantId)
+    })
+
     it('waits for the whole of a refusal at most a second', async () => {
         const started = Date.now()
         await withinRefusalBudget(new Promise(() => undefined))
