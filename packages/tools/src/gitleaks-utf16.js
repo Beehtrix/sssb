@@ -13,7 +13,7 @@
 // gitleaks run, which must be reported: so the pass is seen to work in every run, including one whose range holds no
 // wide text (SSSB's history holds none). Node's own modules only, as the rest of the command.
 import { Buffer } from 'node:buffer'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { canaryCase, CheckError, plant } from './gitleaks-check.js'
@@ -116,33 +116,74 @@ export function headerPath(text) {
 
 /**
  * The wide text the range's commits add: for each commit and path, the runs `wideRuns` finds in its added lines that
- * hold a NUL, read from the diff the scan itself reads.
+ * hold a NUL, read from the diff the scan itself reads. The diff is read as git writes it, a line at a time, never
+ * whole: SSSB's own history is over 200 MB of it, and a larger one would outgrow any buffer, failing the push scan for
+ * good. What is held at once is the longest single line (a binary file read with `--text` can be one) and the runs found.
  *
  * @param {string} root the repository
  * @param {string} range what the scan reads (`HEAD` or `<commit id>..<commit id>`)
- * @returns {WideText[]}
+ * @returns {Promise<WideText[]>}
  */
-export function wideText(root, range) {
+export async function wideText(root, range) {
     // The prefixes and colour pinned, so a developer's own git config (diff.noprefix, color.ui) reads the same diff as CI.
     const args = ['log', '-p', '-U0', ...SCAN_LOG_OPTIONS, '--no-color', '--src-prefix=a/', '--dst-prefix=b/']
     args.push('--format=commit %H', range, '--')
-    const result = spawnSync('git', args, { cwd: root, maxBuffer: 4 * 1024 * 1024 * 1024 })
-    if (result.status !== 0) {
-        throw new CheckError(`git log for the wide-text pass exited ${result.status}: ${result.stderr?.toString()}`)
+    const child = spawn('git', args, { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] })
+    /** @type {Buffer[]} */
+    const stderr = []
+    let stderrBytes = 0
+    child.stderr.on('data', (/** @type {Buffer} */ chunk) => {
+        // git's diagnostics, for the error below; a run that writes more than this says enough in its first part
+        if (stderrBytes < 64 * 1024) stderr.push(chunk)
+        stderrBytes += chunk.length
+    })
+    /** @type {Promise<{ code: number | null, signal: NodeJS.Signals | null }>} */
+    const closed = new Promise((resolve, reject) => {
+        child.on('error', reject)
+        child.on('close', (code, signal) => resolve({ code, signal }))
+    })
+    // handled when awaited below; this keeps a spawn failure during the read from being an unhandled rejection
+    closed.catch(() => {})
+    let entries
+    try {
+        entries = await wideTextOf(child.stdout)
+    } catch (error) {
+        child.kill()
+        throw error
+    } finally {
+        // every line read or the read abandoned: either way git's output is no longer wanted
+        child.stdout.destroy()
     }
-    const out = result.stdout
+    let exit
+    try {
+        exit = await closed
+    } catch (error) {
+        throw new CheckError(`git log for the wide-text pass did not run: ${/** @type {Error} */ (error).message}`)
+    }
+    if (exit.code !== 0) {
+        throw new CheckError(
+            `git log for the wide-text pass exited ${exit.code ?? exit.signal}: ${Buffer.concat(stderr).toString()}`,
+        )
+    }
+    return entries
+}
+
+/**
+ * The wide text in a diff `git log -p -U0 --format='commit %H'` writes, read from `chunks` as they arrive, cut at any
+ * byte: a line is parsed once its newline (or the end) has arrived, and a line split across chunks is joined first.
+ *
+ * @param {AsyncIterable<Uint8Array>} chunks
+ * @returns {Promise<WideText[]>}
+ */
+export async function wideTextOf(chunks) {
     /** @type {Map<string, WideText>} */
     const found = new Map()
     let commit = ''
     /** @type {string | undefined} */
     let file
     let inHunk = false
-    let start = 0
-    while (start < out.length) {
-        let end = out.indexOf(0x0a, start)
-        if (end < 0) end = out.length
-        const line = out.subarray(start, end)
-        start = end + 1
+    /** @param {Buffer} line */
+    const take = (line) => {
         const first = line[0]
         // Inside a hunk (-U0) every line opens with `+`, `-` or `\`; the headers outside one are git's own.
         if (inHunk && (first === 0x2b || first === 0x2d || first === 0x5c)) {
@@ -155,7 +196,7 @@ export function wideText(root, range) {
                     found.set(key, entry)
                 }
             }
-            continue
+            return
         }
         const text = line.toString('latin1')
         if (/^commit [0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(text)) {
@@ -168,6 +209,22 @@ export function wideText(root, range) {
         } else if (text.startsWith('+++ ')) file = headerPath(text.slice(4))
         else if (text.startsWith('@@ ')) inHunk = true
     }
+    // The pieces of a line whose newline has not arrived yet, joined once it has: joining on every chunk would copy a
+    // long line over and over.
+    /** @type {Buffer[]} */
+    let pending = []
+    for await (const piece of chunks) {
+        const chunk = Buffer.from(piece.buffer, piece.byteOffset, piece.byteLength)
+        let start = 0
+        for (let end = chunk.indexOf(0x0a, start); end >= 0; end = chunk.indexOf(0x0a, start)) {
+            const tail = chunk.subarray(start, end)
+            take(pending.length === 0 ? tail : Buffer.concat([...pending, tail]))
+            pending = []
+            start = end + 1
+        }
+        if (start < chunk.length) pending.push(chunk.subarray(start))
+    }
+    if (pending.length > 0) take(Buffer.concat(pending))
     return [...found.values()]
 }
 
@@ -257,15 +314,15 @@ export function wideChunks(runs) {
  * it is given. A finding in both copies is said once.
  *
  * @param {{ gitleaks: string, config: string, root: string, range: string, workDir: string }} options
- * @returns {{ problems: string[], files: number }}
+ * @returns {Promise<{ problems: string[], files: number }>}
  */
-export function wideTextProblems({ gitleaks, config, root, range, workDir }) {
+export async function wideTextProblems({ gitleaks, config, root, range, workDir }) {
     const dir = path.join(workDir, 'wide')
     rmSync(dir, { recursive: true, force: true })
     mkdirSync(dir, { recursive: true })
     const canary = canaryCase()
     writeWide(dir, 'canary', canary.file, wideRuns(Buffer.from(plant(canary, canary.allowed), 'utf16le')))
-    const entries = wideText(root, range)
+    const entries = await wideText(root, range)
     for (const [index, entry] of entries.entries()) writeWide(dir, String(index), entry.file, entry.runs)
     const report = path.join(workDir, 'wide.json')
     rmSync(report, { force: true })

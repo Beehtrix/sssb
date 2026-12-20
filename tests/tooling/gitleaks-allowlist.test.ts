@@ -20,7 +20,7 @@ import {
     runProbe,
     type ProbeCase,
 } from '../../packages/tools/src/gitleaks-check.js'
-import { headerPath, wideChunks, wideRuns, wideText } from '../../packages/tools/src/gitleaks-utf16.js'
+import { headerPath, wideChunks, wideRuns, wideText, wideTextOf } from '../../packages/tools/src/gitleaks-utf16.js'
 import { makeTestTmpDir } from '../support/tmp-dir'
 
 /**
@@ -710,12 +710,67 @@ describe('the wide-text pass', () => {
         expect(headerPath('"b/x\\376.txt"')).toBe('x\xfe.txt')
     })
 
-    it("finds the range's wide text by commit and path, a copied blob at each of its paths", () => {
+    it("finds the range's wide text by commit and path, a copied blob at each of its paths", async () => {
         const { root, range } = repository()
-        const found = wideText(root, range).map((entry) => entry.file)
+        const found = (await wideText(root, range)).map((entry) => entry.file)
         for (const name of [...Object.keys(files()), 'decoy.pdf', 'copied.ts', 'a\x01b.ts'])
             expect(found).toContain(name)
-        expect(wideText(root, range.split('..')[0]!)).toEqual([])
+        expect(await wideText(root, range.split('..')[0]!)).toEqual([])
+    })
+
+    it('says why when git cannot read the range', async () => {
+        const { root } = repository()
+        await expect(wideText(root, `${'f'.repeat(40)}..${'e'.repeat(40)}`)).rejects.toThrow(
+            /git log for the wide-text pass exited 128: .*f{40}/s,
+        )
+    })
+
+    // The diff is read as git writes it, never whole (safeinsights/sssb#902: SSSB's history is over 200 MB of it, and a
+    // larger one outgrew the buffer it was read into), so a line can arrive in any number of pieces, cut at any byte.
+    it('reads the diff in pieces cut at any byte as it reads it whole', async () => {
+        const id = (c: string) => c.repeat(40)
+        const wide = (text: string) => Buffer.from(text, 'utf16le')
+        const diff = Buffer.concat([
+            Buffer.from(`commit ${id('a')}\ndiff --git a/one.ts b/one.ts\n+++ b/one.ts\n@@ -0,0 +1,2 @@\n+`),
+            wide('the first wide line\r\n'),
+            Buffer.from('\n+plain\0\n'),
+            Buffer.from(`commit ${id('b')}\ndiff --git a/two.ts b/two.ts\n+++ b/two.ts\n@@ -1 +1 @@\n-`),
+            wide('removed, never read'),
+            Buffer.from('\n+'),
+            wide('the second wide line'),
+        ])
+        async function* pieces(sizes: (at: number) => number) {
+            for (let at = 0; at < diff.length;) {
+                const size = Math.max(1, sizes(at))
+                yield diff.subarray(at, at + size)
+                at += size
+            }
+        }
+        const whole = await wideTextOf(pieces(() => diff.length))
+        // (each reading of the bytes finds its runs: the other alignment's `he first wide line` among them)
+        expect(whole.map((entry) => [entry.commit, entry.file])).toEqual([
+            [id('a'), 'one.ts'],
+            [id('b'), 'two.ts'],
+        ])
+        expect(whole[0]?.runs).toContain('the first wide line')
+        expect(whole[1]?.runs).toContain('the second wide line')
+        expect(whole.flatMap((entry) => entry.runs)).not.toContain('removed, never read')
+        expect(await wideTextOf(pieces(() => 1))).toEqual(whole)
+        for (let cut = 1; cut < diff.length; cut++) {
+            expect(await wideTextOf(pieces((at) => (at === 0 ? cut : diff.length))), String(cut)).toEqual(whole)
+        }
+        // a line far longer than a pipe's chunks (a binary read with --text can be one) arrives in thousands of pieces
+        const long = Buffer.concat([
+            Buffer.from(`commit ${id('c')}\n+++ b/big.bin\n@@ -0,0 +1 @@\n+`),
+            Buffer.alloc(4 * 1024 * 1024, 0x01),
+            wide('a wide run at the very end of it'),
+        ])
+        async function* longPieces() {
+            for (let at = 0; at < long.length; at += 1000) yield long.subarray(at, at + 1000)
+        }
+        const big = await wideTextOf(longPieces())
+        expect(big.map((entry) => [entry.commit, entry.file])).toEqual([[id('c'), 'big.bin']])
+        expect(big[0]?.runs).toContain('a wide run at the very end of it')
     })
 
     it('refuses a range that is not HEAD or <commit id>..<commit id>', async () => {

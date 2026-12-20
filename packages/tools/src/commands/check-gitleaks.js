@@ -123,7 +123,7 @@ export async function run(args, io = {}) {
         const wide =
             range === undefined || second === undefined
                 ? undefined
-                : wideTextProblems({
+                : await wideTextProblems({
                       gitleaks,
                       config: second.config,
                       root,
