@@ -63,8 +63,11 @@ export type {
  * current membership of the team began is refused and revoked too (`standing`; safeinsights/sssb#1009), and so is one
  * minted without a second factor once the deployment requires one of its owner (`second-factor`, #985). After a
  * database restore, the restore guard revokes every live token of the tenant (`restore`, #991,
- * ./personal-token-restore-guard.ts). It never wields an operator's `manageAll`, and reaches a session-only subject only where the app's
- * `nonSessionAdministration` widens that subject to `api-token`. It never mints, lists or revokes tokens: the
+ * ./personal-token-restore-guard.ts). Under the deployment's cap's `revoke-least-recently-used`, a mint past the cap
+ * revokes its owner's least recently used tokens in the team (`cap`, #1075, {@link issuePersonalToken}), and an app may
+ * revoke a person's tokens on its own transaction (`app`, #1076, `revokePersonalTokensIn`). It never wields an
+ * operator's `manageAll`, and reaches a session-only subject only where the app's `nonSessionAdministration` widens
+ * that subject to `api-token`. It never mints, lists or revokes tokens: the
  * `PersonalToken` subject takes a session for each (#1011).
  */
 
