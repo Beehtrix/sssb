@@ -6,12 +6,12 @@ import { conformanceSuite } from './index'
 
 /**
  * The conformance suite, run against the framework's OWN seam (packages/kit/test-fixture), exactly as every app runs
- * it against its own from `src/sssb.conformance.test.ts`. The fixture opts out of five checks, which also keeps the
+ * it against its own from `src/sssb.conformance.test.ts`. The fixture opts out of six checks, which also keeps the
  * opt-out path exercised: its routes are a reference tree under `test-fixture/api`, not an app's `src/app`, and the
  * kit's own scan (packages/kit/src/authz/authorized-mutations.test.ts) is what walks them; and with no `src/app` it
- * renders no page to hold to `real-auth-provider`, `second-factor-page` or `theme-provider`, which
- * ./conformance/auth-provider.test.ts, ./conformance/second-factor-page.test.ts and ./conformance/theme-provider.test.ts
- * run on scratch apps; nor any `src` for `org-id-sources` to read, which ./conformance/org-id-sources.test.ts runs on
+ * renders no page to hold to `real-auth-provider`, `second-factor-page`, `simulated-only` or `theme-provider`, which
+ * ./conformance/auth-provider.test.ts, ./conformance/second-factor-page.test.ts, ./conformance/simulated-only.test.ts and
+ * ./conformance/theme-provider.test.ts run on scratch apps; nor any `src` for `org-id-sources` to read, which ./conformance/org-id-sources.test.ts runs on
  * scratch apps too.
  */
 registerConformanceSuite({
@@ -24,6 +24,8 @@ registerConformanceSuite({
             'the fixture has no src/app and renders no page; auth-provider.test.ts runs the check on scratch apps',
         'second-factor-page':
             'the fixture has no src/app and renders no page; second-factor-page.test.ts runs the check on scratch apps',
+        'simulated-only':
+            'the fixture has no src/app for a real build to load; simulated-only.test.ts runs the check on scratch apps',
         'theme-provider':
             'the fixture has no src and renders no theme; theme-provider.test.ts runs the check on scratch apps',
         'org-id-sources':

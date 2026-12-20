@@ -1,35 +1,62 @@
 import { isSimulated } from '../adapters/index'
+import { serverSeam, warnSeamFailed } from '../adapters/server-seam'
 
 /**
- * The SMS channel seam — app-owned server machinery, NOT a vendor port (this slice ships ZERO
- * vendor code). It is the same shape as the outbound-webhook DISPATCH seam (packages/kit/src/server-lib/webhook-
- * dispatch.ts): a thin interface with the fake selected behind `isSimulated`. The fake records each
- * message into `.data/sms/` (the mail/webhooks catch-store pattern) for the Simulator Messages tab; the
- * real branch is a deliberate NO-OP stub — an instance turns SMS on by following SSSB's SMS recipe (https://github.com/safeinsights/sssb/blob/main/docs/recipes/sms-twilio.md)
- * (drop a Twilio adapter behind THIS function and add the credential cutover rows). Keeping the fake as
- * the only shipped consumer is what keeps the channel abstraction honest without a vendor adapter nobody
- * in the template uses. See the decision log for why this lives in server-lib + adapters/fake, not a port.
+ * The SMS channel. SSSB ships no SMS vendor: an app that delivers SMS (`'sms'` in its notifications seam's
+ * `notificationChannels`, `@sssb/kit/core/notifications`) supplies the channel itself, as the server-only seam's
+ * `smsChannel` export (`src/app-config/server.ts`), over an adapter of its own in its `adapters/real/`, and real mode
+ * sends through it. The simulated world never calls it: it records every message to `.data/sms/` (`fakeSendSms`,
+ * `@sssb/kit/adapters/fake/sms`), which the Simulator's Messages tab shows. SSSB's SMS recipe, in its repository
+ * (`docs/recipes/sms-twilio.md`), writes the channel for Twilio. The conformance suite's `sms-channel` check fails an
+ * app that lists `'sms'` and whose server seam exports no `smsChannel`.
  */
 export interface SmsMessage {
-    /** A display address for the recipient (a name/email stand-in — seed people carry no phone). */
+    /**
+     * The recipient as the notice names them: their name, else their address, else their id. A display label, never a
+     * phone number: SSSB holds none. The channel finds the number for `recipientUserId` in the app's own data or the
+     * identity provider's.
+     */
     to: string
-    /** The composed message text (i18n'd by the fan-out before it reaches here). */
+    /** The composed message text, in the recipient's language (the fan-out translates it). */
     body: string
-    /** The NotificationKind that produced this message (packages/kit/src/core/notifications.ts) — for the tab filter. */
+    /** The notification kind that produced it (`@sssb/kit/core/notifications`). */
     kind: string
-    /** The opaque recipient actor id — lets the Simulator tab scope messages per person. */
+    /** The recipient's user id, as the auth port gives it: whom to send to. */
     recipientUserId: string
 }
 
-/** The SMS channel signature the fan-out (packages/kit/src/server-lib/notify.ts) depends on, so it can be injected
- *  in tests and the twin exactly like WebhookDispatch. */
+/**
+ * An SMS channel: sends one message, and throws when it was not sent. The fan-out (`./notify.ts`) runs it after the
+ * response, so in a deployment a throw is a line in the server's log (`SSSB deferred work "notify-sms:<kind>" failed`),
+ * never an answer to anyone. The type
+ * of the server-only seam's `smsChannel`.
+ */
 export type SmsChannel = (message: SmsMessage) => Promise<void>
 
+/** Why a real send failed when the app delivers SMS and supplies no channel: what the server's log says. */
+export const NO_SMS_CHANNEL =
+    "notificationChannels lists 'sms' and the server-only seam (src/app-config/server.ts) exports no smsChannel, " +
+    "so no SMS is sent: export your SMS adapter's send function there as smsChannel (SSSB's SMS recipe), or take 'sms' " +
+    'out of notificationChannels'
+
+/** The app's channel, from the server-only seam, or a throw saying why there is none. */
+async function appSmsChannel(): Promise<SmsChannel> {
+    let seam: Record<string, unknown>
+    try {
+        seam = (await serverSeam()) as Record<string, unknown>
+    } catch (error) {
+        warnSeamFailed(error, 'no SMS is sent')
+        throw error
+    }
+    const channel = seam['smsChannel']
+    if (typeof channel !== 'function') throw new Error(NO_SMS_CHANNEL)
+    return channel as SmsChannel
+}
+
 /**
- * Send an SMS through whichever channel run mode selects. Simulated mode dynamically imports the catch-store
- * recorder (its node `fs` code is never reached in a real build — the /api/simulator first-line-404
- * containment shape, and the dispatchWebhook precedent). Real mode is a no-op stub: an instance replaces
- * this branch with a Twilio adapter per SSSB's SMS recipe (https://github.com/safeinsights/sssb/blob/main/docs/recipes/sms-twilio.md).
+ * Sends an SMS: in simulated mode to the catch-store (imported only there, so its `fs` code never reaches a real
+ * build's path), and in real mode through the app's `smsChannel`. Real mode throws when the app supplies none, so a
+ * missing channel is a line in the server's log on every send, never a silent drop.
  */
 export const sendSms: SmsChannel = async (message) => {
     if (isSimulated) {
@@ -37,7 +64,6 @@ export const sendSms: SmsChannel = async (message) => {
         await fakeSendSms(message)
         return
     }
-    // REAL MODE: no vendor is shipped. An instance wires Twilio (or another gateway) here — the seam is
-    // the single swap point. Until then, real mode drops SMS silently rather than pretending to send.
-    // See SSSB's SMS recipe (https://github.com/safeinsights/sssb/blob/main/docs/recipes/sms-twilio.md) for the adapter shape and the credential cutover rows.
+    const channel = await appSmsChannel()
+    await channel(message)
 }

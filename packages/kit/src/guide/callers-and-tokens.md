@@ -130,7 +130,9 @@ Read this before accepting a personal API token, a service key, a machine upload
 - An inbound-email handler (`src/app-config/inbound-email.ts`) matches a person only by `ctx.fromEmail`, which is null
   unless the message's `From` header names one plain address and the mail provider verified a DKIM signature made by
   that address's domain itself (`ctx.senderAuthenticated`). File anything else `unmatched`, or attribute it to a system
-  actor of your own, never to a person found by `ctx.claimedFrom`, which anyone can write. A provider's webhook
+  actor of your own, never to a person found by `ctx.claimedFrom`, which anyone can write. A handler's static-demo half
+  (`DemoInboundHandler`, `@sssb/kit/demo-static/contracts`) gets the same three fields by the same rule, so it matches by
+  `fromEmail` too; the Simulator's compose can send mail whose sender is not authenticated. A provider's webhook
   signature proves only that the provider posted the message. A route that feeds intake passes the `From` header as
   `from` and the provider's verdict as `senderVerdict` (for Mailgun, `mailgunSenderVerdict(form)` from
   `@sssb/kit/service-auth/mailgun`), never the envelope sender, which no signature covers. It passes the message's
@@ -164,3 +166,9 @@ Read this before accepting a personal API token, a service key, a machine upload
   its fragment, never in a path segment: SSSB's error tracking drops every query string and fragment from what it sends
   to Sentry, on spans, breadcrumbs and errors alike, and keeps the path. So a route that takes a code from its address
   reads it from `searchParams`, never from a `[code]` segment.
+- Under `pnpm dev` the fakes differ from a deployment in four places that touch a caller. The auth port's `getMember`
+  never gives `memberSince`, so a token issued before its person's current membership is never refused there. A device
+  login's per-network rates do not apply, since the server cannot know the visitor's address off `SssbApp`'s
+  distribution: requests share one ceiling of 1,000 waiting per tenant. A message composed in the Simulator passes sender
+  authentication unless the compose says it does not, and replay claims are held in memory, not in the database. There
+  is no banned account to simulate.

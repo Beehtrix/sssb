@@ -26,10 +26,20 @@ afterEach(() => {
 })
 
 describe('the channels an app delivers on', () => {
-    it('are every channel when the seam declares none, as before the setting existed', async () => {
+    it('are in-app and email when the seam declares none: SMS needs the app to list it, and supply the channel', async () => {
         const core = await load(undefined)
-        expect(core.NOTIFICATION_CHANNELS_IN_USE).toEqual(['in_app', 'email', 'sms'])
-        expect(core.resolveEnabledChannels([], 'org.invited')).toEqual(['in_app', 'email', 'sms'])
+        expect(core.NOTIFICATION_CHANNELS_IN_USE).toEqual(['in_app', 'email'])
+        expect(core.resolveEnabledChannels([], 'org.invited')).toEqual(['in_app', 'email'])
+        expect(core.isChannelEnabled([], 'org.invited', 'sms')).toBe(false)
+    })
+
+    it('include SMS only where the seam lists it', async () => {
+        expect((await load(['in_app', 'email', 'sms'])).NOTIFICATION_CHANNELS_IN_USE).toEqual([
+            'in_app',
+            'email',
+            'sms',
+        ])
+        expect((await load(['sms'])).NOTIFICATION_CHANNELS_IN_USE).toEqual(['sms'])
     })
 
     it("are the seam's, in the registry's order, and the fan-out's resolver enables no other", async () => {
@@ -39,9 +49,9 @@ describe('the channels an app delivers on', () => {
         expect(core.isChannelEnabled([], 'org.invited', 'sms')).toBe(false)
     })
 
-    it('are every channel when the declaration is not a non-empty list of channels', async () => {
-        for (const bad of ['in_app', ['in_app', 'pager'], [1], []]) {
-            expect((await load(bad)).NOTIFICATION_CHANNELS_IN_USE).toEqual(['in_app', 'email', 'sms'])
+    it('are the default, in-app and email, when the declaration is not a non-empty list of channels', async () => {
+        for (const bad of ['in_app', ['in_app', 'pager'], ['sms', 'pager'], [1], []]) {
+            expect((await load(bad)).NOTIFICATION_CHANNELS_IN_USE).toEqual(['in_app', 'email'])
         }
     })
 })

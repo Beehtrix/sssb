@@ -10,7 +10,7 @@ import {
 } from 'kysely'
 import { describe, expect, it } from 'vitest'
 import { dbPortFor } from '../adapters/real/db-port'
-import { family } from './family'
+import { currentInstant, family, setWorldClock } from './family'
 import { familySuite } from './family-suite'
 import { jsonb } from './jsonb'
 import type { DB } from './schema'
@@ -64,6 +64,37 @@ describe('the Postgres family sends the SQL its call sites wrote inline', () => 
         expect(sent(set(family.currentTime())).text).toBe(
             'update "jobs" set "status" = $1, "updated_at" = now() where "id" = $2',
         )
+    })
+
+    it('currentTime is the world clock, bound as a timestamp, once the simulated database sets one; realTime and writeTime never are', () => {
+        const set = (updatedAt: ReturnType<typeof sql<string>>) =>
+            db.updateTable('jobs').set({ status: 'running', updated_at: updatedAt }).where('id', '=', ID)
+        const world = new Date('2031-02-03T04:05:06.789Z')
+        setWorldClock(() => world)
+        try {
+            expect(sent(set(family.currentTime()))).toEqual({
+                text: 'update "jobs" set "status" = $1, "updated_at" = $2::timestamptz where "id" = $3',
+                parameters: ['running', '2031-02-03T04:05:06.789Z', ID],
+            })
+            expect(currentInstant()).toBe(world)
+            expect(sent(set(family.realTime())).text).toBe(
+                'update "jobs" set "status" = $1, "updated_at" = now() where "id" = $2',
+            )
+            expect(sent(set(family.writeTime())).text).toBe(
+                'update "jobs" set "status" = $1, "updated_at" = clock_timestamp() where "id" = $2',
+            )
+        } finally {
+            setWorldClock(null)
+        }
+        expect(sent(set(family.currentTime())).text).toContain('"updated_at" = now()')
+        expect(Math.abs(currentInstant().getTime() - Date.now())).toBeLessThan(1_000)
+    })
+
+    it('loading the simulated database sets no clock: the registry loads it in a deployment too, which keeps now()', async () => {
+        await import('../adapters/fake/db')
+        const set = (updatedAt: ReturnType<typeof sql<string>>) =>
+            db.updateTable('jobs').set({ status: 'running', updated_at: updatedAt }).where('id', '=', ID)
+        expect(sent(set(family.currentTime())).text).toContain('"updated_at" = now()')
     })
 
     it('json is the jsonb encoding, for an array and for an object', () => {

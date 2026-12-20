@@ -10,11 +10,11 @@ import { dataDir } from './data-dir'
 import { readSimulatorState, writeViewpointCookie } from './simulator'
 
 /**
- * The fake identity provider's session cookie: how a simulated sign-in is written, shared by the checked sign-in
- * (`devSignIn` in ./auth.ts), the simulated world's own controls (./world-sign-in.ts), and the session changes of
- * ./auth.ts that sign in no existing person without a session (`acceptInvite`, a person who did not exist before;
- * `setActiveOrg`, the session's own person). INTERNAL: no `exports` entry, so an app writes a session only through
- * those exported functions and a demo preset's replay (`@sssb/kit/server-lib/demo-presets`), never directly.
+ * The fake identity provider's session cookie: how a simulated sign-in is written, shared by the checked sign-ins
+ * of ./auth.ts (`devSignIn`, and `acceptInvite`, which signs in a person who did not exist before, or an existing
+ * account under `devSignIn`'s second-step rule), the simulated world's own controls (./world-sign-in.ts), and
+ * `setActiveOrg`, which keeps the session's own person. INTERNAL: no `exports` entry, so an app writes a session only
+ * through those exported functions and a demo preset's replay (`@sssb/kit/server-lib/demo-presets`), never directly.
  */
 export const SESSION_COOKIE = `${APP_SLUG}_session`
 export const SESSION_ISSUER = `${APP_SLUG}-fake-auth`
@@ -60,18 +60,23 @@ function newSession(): SimulatedSession {
  * seconds, the `sf` claim): the fake's twin of Clerk's `fva`, read back as `AuthUser.sessionSecondFactor`. A rewrite
  * for the same session carries it over (an org switch) or sets it to now (a step-up the session just passed,
  * `markSessionSecondFactorPassed` in ./auth.ts); a new sign-in writes it only when a second factor was passed then.
+ * `firstFactorAt` (the `ff` claim, epoch seconds) is when the session last proved the person's password, for the
+ * reverification window (`markSessionPasswordPassed` in ./auth.ts): the first factor's half of `fva`, which never counts
+ * as a second factor. A rewrite carries it over too.
  */
 export async function writeSession(
     personId: string,
     orgSlug: string,
     secondFactorAt?: number,
-    session: SimulatedSession = newSession(),
+    session: SimulatedSession | null = newSession(),
+    firstFactorAt?: number,
 ): Promise<void> {
     const token = await new SignJWT({
         org: orgSlug,
-        sid: session.id,
-        sst: session.startedAt,
+        // `null` is a cookie written before sessions had ids, rewritten as it was: no new session, no new window.
+        ...(session === null ? {} : { sid: session.id, sst: session.startedAt }),
         ...(secondFactorAt === undefined ? {} : { sf: secondFactorAt }),
+        ...(firstFactorAt === undefined ? {} : { ff: firstFactorAt }),
     })
         .setProtectedHeader({ alg: 'HS256' })
         .setSubject(personId)

@@ -3,12 +3,14 @@ import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { APP_SLUG } from '@sssb/app-config/identity'
 import {
+    formatBackupCode,
     generateBackupCodes,
     normalizeBackupCode,
     secondFactorState,
     type SecondFactorState,
 } from '../../core/second-factor'
-import { base32Decode, generateTotpSecret, hotp, otpauthUri, totpStep, verifyTotp } from '../../core/totp'
+import { DEFAULT_REVERIFICATION_MINUTES, LOCKOUT_MS, MAX_FAILED_ATTEMPTS } from '../../core/simulated-identity'
+import { base32Decode, generateTotpSecret, hotp, otpauthUri, totpCode, totpStep, verifyTotp } from '../../core/totp'
 import type { SecondFactorProof } from '../../ports/second-factor'
 import { writeJsonAtomic } from './atomic-write'
 import { dataDir } from './data-dir'
@@ -43,11 +45,18 @@ interface StoredSecondFactor {
     lockedUntil?: number
 }
 
-/** How many wrong codes in a row a person may give before they are locked out. */
-export const MAX_FAILED_ATTEMPTS = 5
+// The lockout (how many wrong codes in a row, and for how long) is shared with the static demo's twin.
+export { LOCKOUT_MS, MAX_FAILED_ATTEMPTS }
 
-/** How long a lockout lasts, in milliseconds. */
-export const LOCKOUT_MS = 5 * 60_000
+/**
+ * The reverification window of this simulated world, in minutes: `SIMULATED_REVERIFICATION_MINUTES` when it is a number
+ * above zero, else `DEFAULT_REVERIFICATION_MINUTES` (10, Clerk's default). Read on each call, so a test or a dev server
+ * started with another sees it.
+ */
+export function reverificationWindowMinutes(): number {
+    const configured = Number(process.env['SIMULATED_REVERIFICATION_MINUTES'])
+    return Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_REVERIFICATION_MINUTES
+}
 
 function secondFactorFile(): string {
     return path.join(dataDir('auth'), 'second-factor.json')
@@ -364,32 +373,36 @@ export function startAuthenticator(
  * `invalid-code` with no pending secret or a wrong code (which counts towards the lockout); `too-many-attempts` while
  * locked out; `failed` when an authenticator is already set up.
  */
-export function confirmAuthenticator(
+export async function confirmAuthenticator(
     personId: string,
     code: string,
     now: number = Date.now(),
 ): Promise<StoreOutcome<{ backupCodes: string[] }>> {
-    return withEntry(
+    return notedBackupCodes(
         personId,
-        (
-            entry,
-            existed,
-        ): { result: StoreOutcome<{ backupCodes: string[] }>; next?: StoredSecondFactor | undefined } => {
-            if (setUpAlready(entry, existed)) return { result: { status: 'refused', reason: 'failed' } }
-            if (entry && isLockedOut(entry, now)) return { result: { status: 'refused', reason: 'too-many-attempts' } }
-            const pending = entry?.pendingSecret
-            if (!entry || !usableSecret(pending)) return { result: { status: 'refused', reason: 'invalid-code' } }
-            const verified = verifyAfterStep(pending, typeof code === 'string' ? code : '', now, -1)
-            if (!verified.ok)
-                return { result: { status: 'refused', reason: 'invalid-code' }, next: afterFailure(entry, now) }
-            const rest = afterSuccess(entry)
-            delete rest.pendingSecret
-            const issued = issueBackupCodes()
-            return {
-                result: { status: 'done', value: { backupCodes: issued.codes } },
-                next: { ...rest, secret: pending, lastStep: verified.step, ...issued.fields },
-            }
-        },
+        await withEntry(
+            personId,
+            (
+                entry,
+                existed,
+            ): { result: StoreOutcome<{ backupCodes: string[] }>; next?: StoredSecondFactor | undefined } => {
+                if (setUpAlready(entry, existed)) return { result: { status: 'refused', reason: 'failed' } }
+                if (entry && isLockedOut(entry, now))
+                    return { result: { status: 'refused', reason: 'too-many-attempts' } }
+                const pending = entry?.pendingSecret
+                if (!entry || !usableSecret(pending)) return { result: { status: 'refused', reason: 'invalid-code' } }
+                const verified = verifyAfterStep(pending, typeof code === 'string' ? code : '', now, -1)
+                if (!verified.ok)
+                    return { result: { status: 'refused', reason: 'invalid-code' }, next: afterFailure(entry, now) }
+                const rest = afterSuccess(entry)
+                delete rest.pendingSecret
+                const issued = issueBackupCodes()
+                return {
+                    result: { status: 'done', value: { backupCodes: issued.codes } },
+                    next: { ...rest, secret: pending, lastStep: verified.step, ...issued.fields },
+                }
+            },
+        ),
     )
 }
 
@@ -399,10 +412,12 @@ export function confirmAuthenticator(
  * person (./auth.ts `deleteAccount`). In the same queue as every other change, so no confirmed factor or backup code is
  * written back after it; a request that resolved the person before the erasure and queues behind it may still leave a
  * pending secret or an attempt count, which nothing can reach once the account is deleted. A snapshot restore keeps
- * this file as it is (./simulator-admin.ts), so a forgotten factor does not come back with one.
+ * this file as it is (./simulator-admin.ts), so a forgotten factor does not come back with one. The person's page of
+ * the backup-code notebook (below) goes too.
  */
-export function forgetSecondFactor(personId: string): Promise<void> {
-    return withEntry(personId, (_entry, existed) => ({ result: undefined, next: existed ? null : undefined }))
+export async function forgetSecondFactor(personId: string): Promise<void> {
+    await withEntry(personId, (_entry, existed) => ({ result: undefined, next: existed ? null : undefined }))
+    await besideTheStore(forgetNotebook(personId))
 }
 
 /**
@@ -410,12 +425,12 @@ export function forgetSecondFactor(personId: string): Promise<void> {
  * replay floor and every backup code go, since codes are worth nothing without a factor and must never work again
  * after a new setup.
  */
-export function removeAuthenticator(
+export async function removeAuthenticator(
     personId: string,
     proof: SecondFactorProof,
     now: number = Date.now(),
 ): Promise<StoreOutcome<void>> {
-    return withEntry(
+    const outcome = await withEntry(
         personId,
         (entry): { result: StoreOutcome<void>; next?: StoredSecondFactor | null | undefined } => {
             const checked = proofStep(entry, proof, now)
@@ -424,30 +439,36 @@ export function removeAuthenticator(
             return { result: { status: 'done', value: undefined }, next: null }
         },
     )
+    // The codes are worth nothing now: their page of the person's notebook goes with them.
+    if (outcome.status === 'done') await besideTheStore(forgetNotebook(personId))
+    return outcome
 }
 
 /** Replaces `personId`'s whole set of backup codes once `proof` is taken (`checkProof`'s rules); the new codes, once. */
-export function regenerateBackupCodes(
+export async function regenerateBackupCodes(
     personId: string,
     proof: SecondFactorProof,
     now: number = Date.now(),
 ): Promise<StoreOutcome<{ backupCodes: string[] }>> {
-    return withEntry(
+    return notedBackupCodes(
         personId,
-        (entry): { result: StoreOutcome<{ backupCodes: string[] }>; next?: StoredSecondFactor | undefined } => {
-            const checked = proofStep(entry, proof, now)
-            if (!checked.result.ok || !checked.next) {
-                return {
-                    result: { status: 'refused', reason: checked.result.ok ? 'failed' : checked.result.reason },
-                    next: checked.next,
+        await withEntry(
+            personId,
+            (entry): { result: StoreOutcome<{ backupCodes: string[] }>; next?: StoredSecondFactor | undefined } => {
+                const checked = proofStep(entry, proof, now)
+                if (!checked.result.ok || !checked.next) {
+                    return {
+                        result: { status: 'refused', reason: checked.result.ok ? 'failed' : checked.result.reason },
+                        next: checked.next,
+                    }
                 }
-            }
-            const issued = issueBackupCodes()
-            return {
-                result: { status: 'done', value: { backupCodes: issued.codes } },
-                next: { ...checked.next, ...issued.fields },
-            }
-        },
+                const issued = issueBackupCodes()
+                return {
+                    result: { status: 'done', value: { backupCodes: issued.codes } },
+                    next: { ...checked.next, ...issued.fields },
+                }
+            },
+        ),
     )
 }
 
@@ -476,4 +497,110 @@ export function currentAuthenticatorCode(personId: string, now: number = Date.no
     if (floor === null) return null
     const step = Math.max(totpStep(now), floor + 1)
     return step > totpStep(now) + 1 ? null : hotp(secret, step)
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The demo fill: what the simulated person would type
+
+/**
+ * The code `personId`'s authenticator app shows now for the secret they are setting up (the pending one, not yet
+ * confirmed), which `confirmAuthenticator` takes: the person has just scanned it from the set-up page, which shows the
+ * secret. `null` with no pending secret. THE SIMULATED WORLD'S OWN CONTROL, for the demo fill
+ * (`@sssb/kit/components/demo-fill`), as `currentAuthenticatorCode` is for the People tab.
+ */
+export function pendingAuthenticatorCode(personId: string, now: number = Date.now()): string | null {
+    const entry = entryObject(rawEntry(readSecondFactorStore(), personId))
+    const pending = entry?.pendingSecret
+    return usableSecret(pending) ? totpCode(pending, now) : null
+}
+
+/**
+ * The backup-code notebook, `<data dir>/auth/backup-code-notebook.json`: the codes each person was shown when they were
+ * issued, as a person writes them down. It is the simulated PERSON's, not the identity provider's: the store above
+ * keeps only salted hashes, as a provider does, and nothing reads this file to check a code. The demo fill reads it
+ * (`writtenBackupCode`) to type one, as the person would from their notes. A code spent or replaced stays written, and
+ * is never offered, since only a code whose hash the store still holds is. A snapshot restore keeps it as the store is
+ * kept (./simulator-admin.ts), a reset wipes it, and removing the authenticator or an erasure that forgets the person's
+ * factor drops their page.
+ */
+function notebookFile(): string {
+    return path.join(dataDir('auth'), 'backup-code-notebook.json')
+}
+
+/** The notebook, or an empty one when there is none or it cannot be read: it is a demo's convenience, never a record. */
+function readNotebook(): Record<string, string[]> {
+    const file = notebookFile()
+    if (!existsSync(file)) return {}
+    let stored: unknown
+    try {
+        stored = JSON.parse(readFileSync(file, 'utf8'))
+    } catch {
+        return {}
+    }
+    return typeof stored === 'object' && stored !== null && !Array.isArray(stored)
+        ? (stored as Record<string, string[]>)
+        : {}
+}
+
+/**
+ * Runs a notebook change after the store's own change has been written, and never fails that change: a notebook that
+ * cannot be written leaves the demo fill without a backup code to type, and says so in the server's log.
+ */
+async function besideTheStore(change: Promise<void>): Promise<void> {
+    try {
+        await change
+    } catch (error) {
+        console.warn('SSSB simulated second factor: the backup-code notebook could not be written', error)
+    }
+}
+
+/** Writes the notebook with `personId`'s page set to `codes`, or removed for `null`, in the store's one queue. */
+function writeNotebookPage(personId: string, codes: string[] | null): Promise<void> {
+    return serialised(async () => {
+        const notebook = readNotebook()
+        if (codes === null && !Object.hasOwn(notebook, personId)) return
+        // Own properties defined, never assigned, so `__proto__` as a person id is a key and not the prototype.
+        const written: Record<string, string[]> = {}
+        for (const [id, value] of Object.entries(notebook)) {
+            if (id === personId) continue
+            Object.defineProperty(written, id, { value, enumerable: true, writable: true, configurable: true })
+        }
+        if (codes !== null) {
+            Object.defineProperty(written, personId, {
+                value: codes,
+                enumerable: true,
+                writable: true,
+                configurable: true,
+            })
+        }
+        await writeJsonAtomic(notebookFile(), written)
+    })
+}
+
+/** Writes down the codes an outcome issued, and hands the outcome back as it was. */
+async function notedBackupCodes(
+    personId: string,
+    outcome: StoreOutcome<{ backupCodes: string[] }>,
+): Promise<StoreOutcome<{ backupCodes: string[] }>> {
+    if (outcome.status === 'done') await besideTheStore(writeNotebookPage(personId, outcome.value.backupCodes))
+    return outcome
+}
+
+function forgetNotebook(personId: string): Promise<void> {
+    return writeNotebookPage(personId, null)
+}
+
+/**
+ * A backup code `personId` wrote down that the store still takes: the first of their notebook's codes whose hash the
+ * store holds (unspent, and of the current set), as the backup-codes panel showed it (`xxxxx-xxxxx`). `null` when they
+ * have none left, or no factor (codes count only behind one). THE SIMULATED WORLD'S OWN CONTROL, for the demo fill.
+ */
+export function writtenBackupCode(personId: string): string | null {
+    const entry = entryObject(rawEntry(readSecondFactorStore(), personId))
+    if (!entry || !usableSecret(entry.secret)) return null
+    const notebook = readNotebook()
+    const page: unknown = Object.hasOwn(notebook, personId) ? notebook[personId] : undefined
+    if (!Array.isArray(page)) return null
+    const unspent = page.find((code): code is string => typeof code === 'string' && matchBackupCode(entry, code) >= 0)
+    return unspent === undefined ? null : formatBackupCode(unspent)
 }

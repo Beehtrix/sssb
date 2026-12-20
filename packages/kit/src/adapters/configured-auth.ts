@@ -243,7 +243,40 @@ export interface ProviderIdentitySource {
     orgId(orgSlug: string): Promise<string | null>
     /** The provider's raw operations for a personal-data request (`accountMethods`). */
     accounts: ProviderAccounts
+    /**
+     * The signed-in account's teams that an invitation put it in, each with the tenant the invitation named
+     * (safeinsights/sssb#1064), for a multi tenancy to write the claim of an invitee who holds none. Empty when the
+     * account holds anything under the tenant key, an empty value included, so a claim an operator blanked stays blank;
+     * and empty for an account that once held a claim beside such a membership (one `writeTenantClaim` wrote, or one the
+     * source saw held there and marked), so an invitation is a one-time bootstrap and a claim an operator removed (by
+     * blanking the key, deleting it, or both) is never written back from the membership the invitation left. Such an
+     * account invited again is the source's to log. Left out by a source whose accounts always hold a claim (the fake's).
+     */
+    invitedTenants?(userId: string): Promise<InvitedTeam[]>
+    /**
+     * Writes the account's tenant claim, only once `invitedTenants` named one tenant this deployment binds, and marks the
+     * account in the same write as claimed from an invitation, so `invitedTenants` names nothing for it again.
+     */
+    writeTenantClaim?(userId: string, tenantSlug: string): Promise<void>
 }
+
+/** A team an invitation put an account in, as the provider's membership records it. */
+export interface InvitedTeam {
+    orgSlug: string
+    providerOrgId: string
+    tenantSlug: string
+}
+
+/** People whose invited teams named several tenants, each logged once per process: a bounded set. */
+const AMBIGUOUS_INVITEES_REMEMBERED = 500
+
+/**
+ * How long, and for how many people, an account found to have no tenant to write is not asked again: the question
+ * reads the account and its memberships, which a route handler pays for again on each request, and an account of
+ * another product on a shared instance never gets one. Short, so an invitation accepted meanwhile places them soon.
+ */
+const UNCLAIMABLE_REMEMBERED_MS = 60_000
+const UNCLAIMABLE_REMEMBERED = 1000
 
 /** An org row as the binding check reads it (`organizations`, migration 0026). */
 export interface OrgBinding {
@@ -727,10 +760,59 @@ export function configuredAuth(
         } else {
             user = await base.getCurrentUser()
             if (!user) return null
+            if (user.tenantSlug === '') user = await claimInvitedTenant(user)
         }
         if (user.orgSlug === '') return { user: inNoOrg(user), row: null }
         const row = await bound(user.orgSlug, user.providerOrgId, { tenantSlug: user.tenantSlug }, user.id)
         return row ? { user, row } : { user: inNoOrg(user), row: null }
+    }
+
+    const ambiguousInvitees = new Set<string>()
+    /**
+     * A multi tenancy's invitee who holds no tenant claim yet (safeinsights/sssb#1064): Clerk keeps an invitation's
+     * metadata on the membership it makes (its guide to organization invitations), so nothing else writes the claim. The
+     * tenant the invitation named counts only where that team is this deployment's: an org row in that tenant, bound to
+     * the very organization the membership is in. Another deployment sharing the instance invites too, and its tenants
+     * are not this one's to grant. One such tenant is written to the account and used; none leaves the person in no
+     * team; several are left for an operator, logged once. Either is not asked again for a minute
+     * (`UNCLAIMABLE_REMEMBERED_MS`). A failed write leaves them in no team for this request, and the next one tries
+     * again. A claim the account holds, even an empty one, is never asked about, so none is moved; and an account that
+     * once held a claim beside an invitation is never claimed from one again, so revoking the claim (an empty value, the
+     * key removed, or the membership removed) holds: the invitation is a one-time bootstrap, not a standing grant.
+     */
+    const unclaimable = new Map<string, number>()
+    const claimInvitedTenant = async (user: AuthUser): Promise<AuthUser> => {
+        if (!source.invitedTenants || !source.writeTenantClaim) return user
+        const until = unclaimable.get(user.id)
+        if (until !== undefined && until > Date.now()) return user
+        unclaimable.delete(user.id)
+        const tenants = new Set<string>()
+        for (const team of await source.invitedTenants(user.id)) {
+            if (await bound(team.orgSlug, team.providerOrgId, { tenantSlug: team.tenantSlug }))
+                tenants.add(team.tenantSlug)
+        }
+        if (tenants.size > 1 && !ambiguousInvitees.has(user.id)) {
+            if (ambiguousInvitees.size >= AMBIGUOUS_INVITEES_REMEMBERED) ambiguousInvitees.clear()
+            ambiguousInvitees.add(user.id)
+            console.error(
+                `[auth] ${user.id} holds no tenant claim, and invitations placed them in teams of ${tenants.size} ` +
+                    'tenants: write their claim by hand; until then they act in no team',
+            )
+        }
+        if (tenants.size !== 1) {
+            // In insertion order, so the oldest is forgotten first once it is full.
+            if (unclaimable.size >= UNCLAIMABLE_REMEMBERED) unclaimable.delete(unclaimable.keys().next().value!)
+            unclaimable.set(user.id, Date.now() + UNCLAIMABLE_REMEMBERED_MS)
+            return user
+        }
+        const tenantSlug = [...tenants][0]!
+        try {
+            await source.writeTenantClaim(user.id, tenantSlug)
+        } catch (error) {
+            console.error(`[auth] could not write the tenant claim of ${user.id}, who joined by invitation`, error)
+            return user
+        }
+        return { ...user, tenantSlug }
     }
 
     /**
@@ -902,12 +984,23 @@ export function configuredAuth(
             // binding, for every tenancy: the invitation is to the provider organization holding the slug, so it must be
             // the one the org's row is bound to.
             if (tenancy.kind === 'single') await port.requireUser()
-            if (!(await boundBySlug(invite.orgSlug, scopeOf(invite.tenant)))) {
+            const row = await rowOf(invite.orgSlug, scopeOf(invite.tenant))
+            if (!row?.providerOrgId || !bindingHolds(row.providerOrgId, await source.orgId(invite.orgSlug))) {
                 throw new ForbiddenError(`no organization of the identity provider is bound to org: ${invite.orgSlug}`)
             }
             // `none` is a fixed org source's placement, never a membership: no invitation offers it.
             if (!hasStanding(invite.role)) throw new ForbiddenError('not a role a membership can hold')
-            return base.createInvite(invite)
+            // Under a multi tenancy the adapter is told the tenant by the slug of the row the invitation is to, whatever
+            // the caller named it by: Clerk's carries it on the invitation, so the invitee's claim can be written once
+            // they join (`claimInvitedTenant`, safeinsights/sssb#1064). A single tenancy's is configured: none is carried.
+            const { email, role, orgSlug, acceptPageUrl } = invite
+            return base.createInvite({
+                email,
+                role,
+                orgSlug,
+                acceptPageUrl,
+                ...(tenancy.kind === 'multi' && row.tenantSlug ? { tenant: { tenantSlug: row.tenantSlug } } : {}),
+            })
         },
 
         async updateMemberRole(change): Promise<Membership | null> {

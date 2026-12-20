@@ -1,13 +1,15 @@
 # Hermetic checks — no cloud credentials, everything runs on fakes.
 #
 # pull_request validates every PR (against the merge commit, and for forks); push covers
-# post-merge validation on main. Feature branches without a PR rely on the local `pnpm verify`
-# gate (see /sssb:pre-pr) — this avoids running the whole suite twice on same-repo PRs.
+# post-merge validation on main and on the integration branches (`integration`, `int-*`), where no job takes a fast path, so
+# the tree two pull requests make together is proved after each merge. Feature branches without a PR rely on the local
+# `pnpm verify` gate (see /sssb:pre-pr) — this avoids running the whole suite twice on same-repo PRs.
 name: checks
 
 on:
     push:
-        branches: [main]
+        # `int-*` as the "integration and int-*" ruleset names them: its `*` matches no `/`, as this filter's does.
+        branches: [main, integration, 'int-*']
     pull_request:
 
 # Least privilege: nothing by default, and each job below states its own. None needs more than a read of the
@@ -21,13 +23,25 @@ permissions: {}
 # below, knip and jscpd, both pack and consume shapes and the licence scan) run only a step that says they skipped. The
 # release rehearsal's four jobs (none of them required) are skipped whole, as they are on any pull request whose base is
 # not `main`, so a rehearsal that did not run reads as skipped, never as a pass. The lint, typecheck and unit-test job
-# (its lint and tests read the docs) and the cheap gates always run in full, and so does every push to main.
+# (its lint and tests read the docs) and the cheap gates always run in full, and so does every push.
+#
+# A pull request into an integration branch (`integration`, `int-*`; `.github/scripts/int-pr.sh` decides) takes a
+# second, narrower fast path (docs/decisions/2026-12-19-int-pr-fast-path.md): the two whole-workspace jobs,
+# adoption-probe (the longest of the run) and pack-and-consume, run only a step that says they skipped, again under their
+# own names. Everything a slice usually breaks still runs before the merge: lint, typecheck, the unit shards, the
+# contract tests, the e2e shards, the static demos, synth, knip, jscpd and the cheap gates. The push of the merge then
+# runs both of them, and every other check, in full on the merged tree, so what only the two skipped jobs catch shows up there, after the merge and
+# before the pull request from that branch into `main`, which runs everything again. A push to an integration branch
+# rehearses no release (the `changes` job says why).
 
 concurrency:
-    # A PR's newer push cancels its older run. A push to main never does: release.yml waits for this workflow to
-    # pass on each merge commit and on each release commit, and a cancelled run there would hold a release back.
-    group: checks-${{ github.event_name == 'push' && github.sha || github.ref }}
-    cancel-in-progress: true
+    # A PR's newer push cancels its older run. A push never cancels anything, and is never cancelled: its group is its
+    # branch and commit, so each pushed commit has a run of its own. release.yml waits for this workflow to pass on each
+    # merge commit and on each release commit of `main`, and a cancelled run there would hold a release back; the
+    # branch is in the group because an integration branch is cut at `main`'s release commit, and a group of the commit
+    # alone would let that branch's first push cancel `main`'s run on the same commit.
+    group: checks-${{ github.event_name == 'push' && format('{0}@{1}', github.ref, github.sha) || github.ref }}
+    cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
     # SSSB's checks for both apps, through the REUSABLE WORKFLOW an adopter's own CI calls (app-checks.yml, ADR-0014
@@ -54,12 +68,13 @@ jobs:
             docs-only: ${{ needs.changes.outputs.docs-only == 'true' }}
             # The unit tests are the longest job by far (Vitest was 8 to 13 of its 11 to 17 minutes, December 2026), so
             # they run in two shards, and lint, typecheck and the checks in a job beside them. Two is enough while a pull
-            # request still waits on adoption-probe (8 to 12 minutes).
+            # request into `main` still waits on adoption-probe (8 to 12 minutes). Into an integration branch, which skips
+            # adoption-probe, the first shard is the longest job (6.7 to 9.7 minutes on three such runs of 2026-12-19; safeinsights/sssb#1091).
             unit-shards: 2
             # Coverage only on a push to `main`, where its totals land on the run's page: nothing gates on it (no
-            # thresholds, which tests/tooling/app-checks-workflow.test.ts holds to this), and a pull request's unit run
-            # is faster without it.
-            coverage: ${{ github.event_name == 'push' }}
+            # thresholds, which tests/tooling/app-checks-workflow.test.ts holds to this), and a pull request's unit run,
+            # or an integration branch's push run, is faster without it.
+            coverage: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
     # Whether this run is a pull request that changes only documentation (.github/scripts/docs-only.sh says what that
     # is), for the reusable workflow's `docs-only` input above, which has to be known when the call starts. The jobs
@@ -92,7 +107,8 @@ jobs:
             # branch) is not rehearsed: the pull request from that branch into `main` is, with every changeset of the
             # branch and `main` merged in, and what skipping here loses is earliness, not coverage. Nor is a pull request
             # that changes only documentation (docs-only.sh's list, which leaves out the docs/releases/ the rehearsal
-            # reads). A push to `main` is always rehearsed. The rehearsal is then skipped
+            # reads). A push to `main` is always rehearsed; a push to any other branch (an integration branch's merge) is
+            # not, for the same reason as a pull request into one. The rehearsal is then skipped
             # whole, reported as skipped and never as a pass, and the reason is this job's summary. Like the step before,
             # a failure writes no answer, and an empty answer rehearses.
             - name: rehearse the release?
@@ -101,11 +117,15 @@ jobs:
               env:
                   EVENT_NAME: ${{ github.event_name }}
                   BASE_REF: ${{ github.base_ref }}
+                  REF: ${{ github.ref }}
                   DOCS_ONLY: ${{ steps.docs.outputs.docs-only }}
               run: |
                   set -euo pipefail
                   if [ "$EVENT_NAME" = pull_request ] && [ "$BASE_REF" != main ]; then
                       echo "The release rehearsal (release-dry-run) is skipped: this pull request's base is $BASE_REF, not main. Nothing merged into it is released; the pull request from it into main rehearses the release, with every changeset of the branch." >> "$GITHUB_STEP_SUMMARY"
+                      echo "rehearse=false" >> "$GITHUB_OUTPUT"
+                  elif [ "$EVENT_NAME" = push ] && [ -n "$REF" ] && [ "$REF" != refs/heads/main ]; then
+                      echo "The release rehearsal (release-dry-run) is skipped: this is a push to $REF, not to main. Nothing merged into it is released; the pull request from it into main rehearses the release, with every changeset of the branch." >> "$GITHUB_STEP_SUMMARY"
                       echo "rehearse=false" >> "$GITHUB_OUTPUT"
                   elif [ "$EVENT_NAME" = pull_request ] && [ "$DOCS_ONLY" = true ]; then
                       echo "The release rehearsal (release-dry-run) is skipped: this pull request changes only documentation (docs-only.sh), which nothing a release publishes reads." >> "$GITHUB_STEP_SUMMARY"
@@ -452,34 +472,8 @@ jobs:
                   done
                   echo "A merge of this commit to main would publish v$version: $(jq -r '[.[].name] | join(", ")' <<<"$todo")" >> "$GITHUB_STEP_SUMMARY"
 
-    # A PR that changes what SSSB hands an adopter (every `@sssb/*` package's shipped files, today the kit, and the starter) adds a changeset: its
-    # release-note entry, which ADR-0014 P7's notes are assembled from. Path-based, because what ships includes the
-    # starter and the plugin, which no package's `changeset status` sees (and, until P14, every package was private,
-    # which `status` ignores). The script, its exemptions and its tests:
-    # .github/scripts/require-changeset.sh, tests/tooling/changesets.test.ts. A newer push to the PR re-runs it, so
-    # adding the file turns it green. A PR that changes a release snapshot (packages/*/release-snapshots/, ADR-0014
-    # part 10) needs a changeset that files `minor`.
-    changeset-required:
-        if: github.event_name == 'pull_request'
-        runs-on: ubuntu-latest
-        timeout-minutes: 10
-        permissions:
-            contents: read
-        steps:
-            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-              with:
-                  # The gate diffs from the merge-base and reads when the gate reached the base branch.
-                  fetch-depth: 0
-                  persist-credentials: false
-            - name: Require a changeset
-              env:
-                  BASE_REF: ${{ github.base_ref }}
-                  HEAD_REF: ${{ github.head_ref }}
-                  CREATED_AT: ${{ github.event.pull_request.created_at }}
-                  ACTOR: ${{ github.event.pull_request.user.login }}
-                  HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-                  REPO: ${{ github.repository }}
-              run: bash .github/scripts/require-changeset.sh
+    # The changeset gate, `changeset-required`, is a workflow of its own (changeset.yml), started by pull requests
+    # alone, so no push leaves a skipped check of its name beside a pull request's real one.
 
     # ADR-0014 P12: a new adopter's workspace, as `pnpm create @sssb` makes it. Packs every @sssb package, runs the
     # PACKED @sssb/create (extracted from its tarball, under plain Node) into a scratch directory with the tarballs as
@@ -508,27 +502,36 @@ jobs:
               run: bash .github/scripts/docs-only.sh
               env:
                   EVENT_NAME: ${{ github.event_name }}
+            - name: into an integration branch?
+              id: int
+              run: bash .github/scripts/int-pr.sh
+              env:
+                  EVENT_NAME: ${{ github.event_name }}
+                  BASE_REF: ${{ github.base_ref }}
             - name: Skipped (docs-only change)
               if: steps.docs.outputs.docs-only == 'true'
               run: echo "The pull request changes only documentation (docs-only.sh), so this job skips the generated workspace and its gates."
+            - name: Skipped (pull request into an integration branch)
+              if: steps.docs.outputs.docs-only != 'true' && steps.int.outputs.int-pr == 'true'
+              run: echo "The pull request's base is an integration branch (int-pr.sh), so this job skips the generated workspace and its gates. The push of the merge runs it in full."
             - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-              if: steps.docs.outputs.docs-only != 'true'
+              if: steps.docs.outputs.docs-only != 'true' && steps.int.outputs.int-pr != 'true'
             - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-              if: steps.docs.outputs.docs-only != 'true'
+              if: steps.docs.outputs.docs-only != 'true' && steps.int.outputs.int-pr != 'true'
               with:
                   node-version-file: .nvmrc
             - name: locate the pnpm store
-              if: steps.docs.outputs.docs-only != 'true'
+              if: steps.docs.outputs.docs-only != 'true' && steps.int.outputs.int-pr != 'true'
               id: pnpm-store
               run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
             - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-              if: steps.docs.outputs.docs-only != 'true'
+              if: steps.docs.outputs.docs-only != 'true' && steps.int.outputs.int-pr != 'true'
               with:
                   path: ${{ steps.pnpm-store.outputs.path }}
                   key: adoption-probe-pnpm-${{ runner.os }}-${{ hashFiles('scripts/pack-and-consume/consumer-lock.yaml') }}
                   restore-keys: adoption-probe-pnpm-${{ runner.os }}-
             - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-              if: steps.docs.outputs.docs-only != 'true'
+              if: steps.docs.outputs.docs-only != 'true' && steps.int.outputs.int-pr != 'true'
               with:
                   path: ~/.cache/ms-playwright
                   key: adoption-probe-playwright-${{ runner.os }}-${{ hashFiles('scripts/pack-and-consume/consumer-lock.yaml') }}
@@ -536,12 +539,12 @@ jobs:
             # The same install as pack-and-consume's below: packing every package needs the kit's dependencies (its
             # prepack) and the cdk's `workspace:*` link to @sssb/tools.
             - name: install the kit's dependencies, for its prepack build, and the cdk's workspace link
-              if: steps.docs.outputs.docs-only != 'true'
+              if: steps.docs.outputs.docs-only != 'true' && steps.int.outputs.int-pr != 'true'
               run: pnpm install --frozen-lockfile --ignore-scripts --filter @sssb/kit --filter @sssb/cdk
             - run: node scripts/pack-and-consume.mjs --shape generated --dir "$RUNNER_TEMP/adoption-probe"
-              if: steps.docs.outputs.docs-only != 'true'
+              if: steps.docs.outputs.docs-only != 'true' && steps.int.outputs.int-pr != 'true'
             - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-              if: ${{ steps.docs.outputs.docs-only != 'true' && failure() }}
+              if: ${{ steps.docs.outputs.docs-only != 'true' && steps.int.outputs.int-pr != 'true' && failure() }}
               with:
                   name: adoption-probe-e2e
                   path: |
@@ -582,28 +585,37 @@ jobs:
               run: bash .github/scripts/docs-only.sh
               env:
                   EVENT_NAME: ${{ github.event_name }}
+            - name: into an integration branch?
+              id: int
+              run: bash .github/scripts/int-pr.sh
+              env:
+                  EVENT_NAME: ${{ github.event_name }}
+                  BASE_REF: ${{ github.base_ref }}
             - name: Skipped (docs-only change)
               if: steps.docs.outputs.docs-only == 'true'
               run: echo "The pull request changes only documentation (docs-only.sh), so this job skips the multi-app workspace and its checks."
+            - name: Skipped (pull request into an integration branch)
+              if: steps.docs.outputs.docs-only != 'true' && steps.int.outputs.int-pr == 'true'
+              run: echo "The pull request's base is an integration branch (int-pr.sh), so this job skips the multi-app workspace and its checks. The push of the merge runs it in full."
             - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-              if: steps.docs.outputs.docs-only != 'true'
+              if: steps.docs.outputs.docs-only != 'true' && steps.int.outputs.int-pr != 'true'
             - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-              if: steps.docs.outputs.docs-only != 'true'
+              if: steps.docs.outputs.docs-only != 'true' && steps.int.outputs.int-pr != 'true'
               with:
                   node-version-file: .nvmrc
             - name: locate the pnpm store
-              if: steps.docs.outputs.docs-only != 'true'
+              if: steps.docs.outputs.docs-only != 'true' && steps.int.outputs.int-pr != 'true'
               id: pnpm-store
               run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
             - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-              if: steps.docs.outputs.docs-only != 'true'
+              if: steps.docs.outputs.docs-only != 'true' && steps.int.outputs.int-pr != 'true'
               with:
                   path: ${{ steps.pnpm-store.outputs.path }}
                   key: pack-and-consume-pnpm-${{ runner.os }}-${{ hashFiles('scripts/pack-and-consume/consumer-lock.yaml') }}
                   restore-keys: pack-and-consume-pnpm-${{ runner.os }}-
             # The consumer's own Playwright, pinned by the same seed, has its own browser revision.
             - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-              if: steps.docs.outputs.docs-only != 'true'
+              if: steps.docs.outputs.docs-only != 'true' && steps.int.outputs.int-pr != 'true'
               with:
                   path: ~/.cache/ms-playwright
                   key: pack-and-consume-playwright-${{ runner.os }}-${{ hashFiles('scripts/pack-and-consume/consumer-lock.yaml') }}
@@ -613,23 +625,24 @@ jobs:
             # @sssb/cdk too: its `workspace:*` peer (and dev dependency) on @sssb/tools is resolved to a version when
             # packed, which needs the link an install makes.
             - name: install the kit's dependencies, for its prepack build, and the cdk's workspace link
-              if: steps.docs.outputs.docs-only != 'true'
+              if: steps.docs.outputs.docs-only != 'true' && steps.int.outputs.int-pr != 'true'
               run: pnpm install --frozen-lockfile --ignore-scripts --filter @sssb/kit --filter @sssb/cdk
             - run: node scripts/pack-and-consume.mjs --shape multi-app --dir "$RUNNER_TEMP/pack-and-consume"
-              if: steps.docs.outputs.docs-only != 'true'
-            # ADR-0014 P7: on a push to main, the tarballs this job just packed and tested are this run's artifact. A
+              if: steps.docs.outputs.docs-only != 'true' && steps.int.outputs.int-pr != 'true'
+            # ADR-0014 P7: on a push to main (not to an integration branch: no release is cut from one), the tarballs this
+            # job just packed and tested are this run's artifact. A
             # release candidate's tag run (release.yml's `candidate`) waits for this run to pass on the release commit
             # and attaches exactly these, never a second pack. Flat, one per fixed-group package, as the script packs
             # them (side by side, the directory the generator's `--sssb` takes).
             - name: keep the tested tarballs
-              if: ${{ steps.docs.outputs.docs-only != 'true' && github.event_name == 'push' }}
+              if: ${{ steps.docs.outputs.docs-only != 'true' && steps.int.outputs.int-pr != 'true' && github.ref == 'refs/heads/main' }}
               run: |
                   set -euo pipefail
                   mkdir -p "$RUNNER_TEMP/sssb-tarballs"
                   cp "$RUNNER_TEMP"/pack-and-consume/tarballs/*.tgz "$RUNNER_TEMP/sssb-tarballs/"
                   ls -l "$RUNNER_TEMP/sssb-tarballs"
             - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-              if: ${{ steps.docs.outputs.docs-only != 'true' && github.event_name == 'push' }}
+              if: ${{ steps.docs.outputs.docs-only != 'true' && steps.int.outputs.int-pr != 'true' && github.ref == 'refs/heads/main' }}
               with:
                   name: sssb-tarballs
                   path: ${{ runner.temp }}/sssb-tarballs/*.tgz
@@ -641,7 +654,7 @@ jobs:
             # On CI the starter's Playwright reporter is `github`, so the evidence on a failure is the
             # traces under test-results/ (trace: on-first-retry), not an HTML report.
             - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-              if: ${{ steps.docs.outputs.docs-only != 'true' && failure() }}
+              if: ${{ steps.docs.outputs.docs-only != 'true' && steps.int.outputs.int-pr != 'true' && failure() }}
               with:
                   name: pack-and-consume-e2e
                   path: |

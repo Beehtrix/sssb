@@ -1,4 +1,5 @@
 import { findOrg } from '@sssb/app-config/seed'
+import { simulatedPassword } from '../core/simulated-identity'
 import { authSettings } from '../adapters/auth-tenancy'
 import { refuseNonLocalDevHost } from '../adapters/dev-host'
 import { addressedOrigin, publicOrigin } from '../adapters/edge-headers'
@@ -11,7 +12,12 @@ import { advanceClockMs, readClockOffsetMs, resetClock, worldNow } from '../adap
 import { type CaughtEmail, clearCaughtEmails, listCaughtEmails } from '../adapters/fake/email'
 import { JOBS_HELD_FLAG, listWorldJobs, runPendingJobs } from '../adapters/fake/jobs'
 import { listLlmFixtures, listRecentLlmRequests, llmRecordCommand } from '../adapters/fake/llm'
-import { currentAuthenticatorCode, secondFactorStateFor } from '../adapters/fake/second-factor-store'
+import {
+    currentAuthenticatorCode,
+    pendingAuthenticatorCode,
+    secondFactorStateFor,
+    writtenBackupCode,
+} from '../adapters/fake/second-factor-store'
 import { listCaughtSms } from '../adapters/fake/sms'
 import {
     type PersonKey,
@@ -74,7 +80,8 @@ import { dispatchWebhook } from './webhook-dispatch'
 /**
  * The Simulator panel's server side, as one handler an app mounts at `src/app/api/simulator/[...path]/route.ts`
  * (`@sssb/kit/components/simulator/simulator-host` is the client that calls it). It serves the tabs a new app uses
- * first: People (`summary`, `viewpoint`, and `second-factor/code`, a person's current authenticator code), Mail
+ * first: People (`summary`, `viewpoint`, and `second-factor/code`, what a person would type into a second-factor field:
+ * the People tab's readout and the demo fill's source), Mail
  * (`mail`, `mail/clear`, `mail/seen`) and Jobs with the world clock (`jobs`, `jobs/run-pending`, `schedules`, `clock`, `schedules/run-due`); and Snapshots, the world's knobs: a reset
  * (`reset`), named snapshots (`snapshots`, `snapshots/restore`, `snapshots/delete`), the feature flags (`flags`), the
  * access-gate agreements (`agreements`, `agreements/bump`) and the app's demo presets (`presets`), which with a reset
@@ -424,17 +431,57 @@ export interface SimulatorAuthenticatorCode {
 }
 
 /**
- * GET `second-factor/code?person=person:<id>`: the code that person's authenticator app would show now, which the fake
- * takes (`currentAuthenticatorCode`), for the People tab's readout; `null` when they have none. It takes a person from
- * the query, unlike the self-only `second-factor/*` routes: THE SIMULATED WORLD'S OWN CONTROL, as `viewpoint` ("become
- * this person") is, which already signs the operator in as anyone with no code at all.
+ * What `second-factor/code` types: the app's current code, a written-down backup code, a set-up's first code, or the
+ * account's simulated password (for the reverification step).
+ */
+export type SimulatorCodeKind = 'authenticator' | 'backup' | 'setup' | 'password'
+
+/** The session's own person: signed in, or signed in but for a second factor the deployment requires. */
+async function sessionPersonId(): Promise<string | null> {
+    const user = await auth.getCurrentUser()
+    if (user) return user.id
+    return (await auth.pendingSecondFactor?.())?.id ?? null
+}
+
+/**
+ * GET `second-factor/code?kind=&person=`: what a simulated person would type into a second-factor field, `null` when
+ * they have nothing to type. `kind` is `authenticator` (the default: the code their app shows now, which the fake
+ * takes, `currentAuthenticatorCode`), `backup` (a backup code they wrote down and have not spent, `writtenBackupCode`)
+ * or `setup` (the code their app shows for the secret they are setting up, `pendingAuthenticatorCode`), or `password`
+ * (their account's simulated password, `simulatedPassword`, which the reverification step before a set-up asks for).
+ *
+ * `person=person:<id>` names whose: the People tab's readout, and the demo fill on a sign-in's code step, where the
+ * person being signed in has no session yet. That is THE SIMULATED WORLD'S OWN CONTROL, as `viewpoint` ("become this
+ * person") is, which already signs the operator in as anyone with no code at all. Without `person` it is the session's
+ * own person, and nobody when signed out: the demo fill on the security screen and the step-up. A set-up, and the
+ * reverification before one, are only ever the session's own, so `setup` and `password` take no `person`.
  */
 async function authenticatorCode(request: Request): Promise<Response> {
-    const person = new URL(request.url).searchParams.get('person')
-    if (!person?.startsWith('person:')) return badRequest('unsupported person key')
-    const personId = person.slice('person:'.length)
-    if (!listAllPeople().some((candidate) => candidate.id === personId)) return badRequest('unknown person')
-    const body: SimulatorAuthenticatorCode = { code: currentAuthenticatorCode(personId) }
+    const params = new URL(request.url).searchParams
+    const kind = params.get('kind') ?? 'authenticator'
+    if (kind !== 'authenticator' && kind !== 'backup' && kind !== 'setup' && kind !== 'password')
+        return badRequest('unsupported kind')
+    const person = params.get('person')
+    let personId: string | null
+    if (person === null) {
+        personId = await sessionPersonId()
+    } else {
+        if (kind === 'setup' || kind === 'password') return badRequest("a set-up is the session's own")
+        if (!person.startsWith('person:')) return badRequest('unsupported person key')
+        personId = person.slice('person:'.length)
+        if (!listAllPeople().some((candidate) => candidate.id === personId)) return badRequest('unknown person')
+    }
+    const code =
+        personId === null
+            ? null
+            : kind === 'password'
+              ? simulatedPassword(personId)
+              : kind === 'backup'
+                ? writtenBackupCode(personId)
+                : kind === 'setup'
+                  ? pendingAuthenticatorCode(personId)
+                  : currentAuthenticatorCode(personId)
+    const body: SimulatorAuthenticatorCode = { code }
     return Response.json(body)
 }
 
@@ -715,7 +762,8 @@ function trimmed(body: Record<string, unknown> | null, key: string): string {
 }
 
 /**
- * POST `inbound/compose` `{ from, tenantSlug, orgSlug, handler, subject, body }`: the world emails the app. It is
+ * POST `inbound/compose` `{ from, tenantSlug, orgSlug, handler, subject, body, senderAuthenticated? }`: the world emails
+ * the app. It is
  * addressed to the tenant's org's handler on the demo domain and taken in by `intakeInboundEmail`, the same intake the real inbound webhook calls,
  * so it reaches the app's registered handlers through their registry and no other way. The outcome says what intake did
  * with it (`handled`, `unmatched` or `failed`); a reply the handler sends lands in the Mail tab.
@@ -729,6 +777,9 @@ async function inboundCompose(request: Request): Promise<Response> {
     if (!from || !tenantSlug || !orgSlug || !handler) return badRequest('invalid-payload')
     const subject = body?.['subject']
     const text = body?.['body']
+    // Signed by its own domain unless the compose says it is not (`senderAuthenticated: false`), as a domain that does
+    // not sign its mail is: then there is no verdict, and intake treats the sender as unauthenticated.
+    const authenticated = body?.['senderAuthenticated'] !== false
     // A demo's message, not a mailbox's: bounded, since each one is a row, a handler run and often a reply.
     const oversized =
         from.length > COMPOSE_LIMITS.address ||
@@ -740,8 +791,9 @@ async function inboundCompose(request: Request): Promise<Response> {
         intakeInboundEmail(db, auth, {
             to: formatInboundRecipient({ tenantSlug, orgSlug, handler, domain: DEMO_INBOUND_DOMAIN }),
             from,
-            // The simulated world's mail is signed by its sender's domain: the same intake, verdict and all.
-            senderVerdict: simulatedSenderVerdict(from),
+            // The simulated world's mail is signed by its sender's domain unless composed as not: the same intake,
+            // verdict and all.
+            senderVerdict: authenticated ? simulatedSenderVerdict(from) : null,
             subject: typeof subject === 'string' ? subject : '',
             bodyText: typeof text === 'string' ? text : '',
         })

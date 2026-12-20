@@ -306,6 +306,7 @@ async function readSession(): Promise<{
     person: SeedPerson
     orgSlug: string
     secondFactorAt?: number
+    firstFactorAt?: number
     session?: SimulatedSession
 } | null> {
     const jar = await cookies()
@@ -321,6 +322,9 @@ async function readSession(): Promise<{
         // When this session passed a second factor (written by ./session.ts `writeSession`); anything else is none.
         const sf = payload['sf']
         const secondFactorAt = typeof sf === 'number' && Number.isInteger(sf) && sf > 0 ? sf : undefined
+        // When it last proved the person's password (`ff`, the reverification window's); anything else is none.
+        const ff = payload['ff']
+        const firstFactorAt = typeof ff === 'number' && Number.isInteger(ff) && ff > 0 ? ff : undefined
         // Which session (./session.ts `writeSession`); a cookie written before sessions had ids names none.
         const sid = payload['sid']
         const sst = payload['sst']
@@ -332,6 +336,7 @@ async function readSession(): Promise<{
             person,
             orgSlug,
             ...(secondFactorAt === undefined ? {} : { secondFactorAt }),
+            ...(firstFactorAt === undefined ? {} : { firstFactorAt }),
             ...(session === undefined ? {} : { session }),
         }
     } catch {
@@ -348,8 +353,34 @@ async function readSession(): Promise<{
 export async function markSessionSecondFactorPassed(personId: string): Promise<boolean> {
     const session = await readSession()
     if (!session || session.person.id !== personId) return false
-    await writeSession(personId, session.orgSlug, nowSeconds(), session.session)
+    await writeSession(personId, session.orgSlug, nowSeconds(), session.session ?? null, session.firstFactorAt)
     return true
+}
+
+/**
+ * Records that the session of `personId` proved the person's password just now (its `ff` claim): the reverification
+ * step's twin of Clerk updating the first factor's half of `fva` (`../../server-lib/simulated-second-factor.ts`, a
+ * set-up past the window). It is no second factor: `sf` is kept as it was. The same session, its person and org; nothing
+ * when the browser holds no session, or one of somebody else. INTERNAL, as the session module is.
+ */
+export async function markSessionPasswordPassed(personId: string): Promise<boolean> {
+    const session = await readSession()
+    if (!session || session.person.id !== personId) return false
+    await writeSession(personId, session.orgSlug, session.secondFactorAt, session.session ?? null, nowSeconds())
+    return true
+}
+
+/**
+ * When the session of `personId` last proved the person's first factor, in epoch milliseconds: the later of its
+ * sign-in (`sst`) and a password (`ff`); undefined when the browser holds no such session, or one that names neither.
+ * What the reverification window of a person with no second factor is measured from, as Clerk measures it from the
+ * first factor's half of `fva` (`../../core/simulated-identity.ts`): a code given before a removal does not count.
+ */
+export async function sessionFirstFactorCheckMs(personId: string): Promise<number | undefined> {
+    const session = await readSession()
+    if (!session || session.person.id !== personId) return undefined
+    const checks = [session.session?.startedAt, session.firstFactorAt].filter((at): at is number => at !== undefined)
+    return checks.length === 0 ? undefined : Math.max(...checks) * 1000
 }
 
 /** How a simulated sign-in ended (`devSignIn`). */
@@ -388,18 +419,48 @@ export async function devSignIn(personId: string, proof?: SecondFactorProof): Pr
     return { status: 'complete' }
 }
 
+/** How accepting an invitation ended (`acceptInvite`). */
+export type AcceptInviteResult =
+    /**
+     * The person is signed in: `id` is theirs, and `tenantSlug` the tenant of the team they joined, whose agreements the
+     * accept page showed; null for an account of another tenant, which acts in its own and joined no team it can act in.
+     */
+    | { status: 'complete'; id: string; tenantSlug: string | null }
+    /**
+     * The invited address is an existing account's, `personId`, and it has a second factor: accept again with a code
+     * from one of `factors`. Nothing changed: no membership, no session, and the invitation is still pending. The id is
+     * the simulated world's, which its people picker shows anyone: the accept page hands it to the demo fill, which types
+     * that person's code.
+     */
+    | { status: 'needs-second-factor'; factors: ('authenticator' | 'backup')[]; personId: string }
+    /** The code was not taken (`ProofRefusal`, the port's words). Nothing changed. */
+    | { status: 'refused'; reason: ProofRefusal }
+
 /**
  * Simulated-mode-only surface used by /api/auth/accept-invite (NOT part of AuthPort — same doc-comment
- * convention as devSignIn). The real analog is Clerk's client-side ticket-strategy sign-up
+ * convention as devSignIn). The real analog is Clerk's client-side ticket flow
  * (packages/kit/src/adapters/real/accept-invite-form.tsx), which isn't expressible as a server port method:
- * there's no session yet to call it against. Turns a pending invite into a full person, appends
- * it to the people.json overlay, removes the invite, signs the new person in, and points the
- * Simulator viewpoint cookie at them so the panel follows the switch.
+ * there's no session yet to call it against.
+ *
+ * - **An address no account holds:** the invitation becomes a new person, appended to the people.json overlay, in the
+ *   team's tenant, signed in (a ticket sign-up, which has no second step).
+ * - **An address an account holds**, in any tenant (Clerk keeps one account per address per instance): that account
+ *   gains the membership, as Clerk adds it to the account rather than making another. It is a sign-in as that
+ *   account, so the fake's own second-step rule applies, as `devSignIn`'s does and as the real ticket form handles a
+ *   second step Clerk asks for (safeinsights/sssb#194; whether a ticket sign-in asks is cutover row `auth-dev`'s): an account with a second factor gets `needs-second-factor` without a `proof`, and is
+ *   signed in, and joined, only once the store takes one. The account keeps its own tenant: an account of another
+ *   tenant joins a team its tenant claim does not name, and so, under a multi tenancy, acts in no team of the
+ *   invitation's tenant, as a Clerk account that claims another tenant does (safeinsights/sssb#1064). The invitation
+ *   is used up all the same; the account is signed in to its own team, and the answer's `tenantSlug` is null, so no
+ *   agreement of the inviting tenant is recorded for it.
+ *
+ * Either way the invitation is used up only on `complete`, and the Simulator viewpoint cookie follows the person.
  */
 export async function acceptInvite(
     inviteId: string,
     profile: { name: string; locale?: string },
-): Promise<{ id: string; tenantSlug: string }> {
+    proof?: SecondFactorProof,
+): Promise<AcceptInviteResult> {
     const invite = findInvite(inviteId)
     if (!invite) throw new ForbiddenError(`unknown invite: ${inviteId}`)
     if (typeof profile.name !== 'string') throw new ForbiddenError('invalid name')
@@ -408,14 +469,20 @@ export async function acceptInvite(
     // The same bound updateProfile keeps, so a person cannot get a name at sign-up that they could not set later.
     if (!isProfileName(name)) throw new ForbiddenError('invalid name')
 
-    // An account that already holds the address in the team's tenant (a member removed and invited back, or one of
-    // another team) gains the membership, as Clerk adds it to the account rather than making another: two accounts of
-    // one address would share an inbox and confuse a personal-data request by address.
+    // The tenant of the team the invitation is to: the clickwrap the accept page showed is that tenant's.
     const tenantSlug = findOrg(invite.orgSlug)?.tenantSlug ?? ''
-    const existing = listAllPeople().find(
-        (p) => p.tenantSlug === tenantSlug && p.email.toLowerCase() === invite.email.toLowerCase(),
-    )
+    // One account per address, whatever its tenant: two accounts of one address would share an inbox and confuse a
+    // personal-data request by address. A world written before that held one per tenant: the team's own comes first.
+    const holders = listAllPeople().filter((p) => p.email.toLowerCase() === invite.email.toLowerCase())
+    const existing = holders.find((p) => p.tenantSlug === tenantSlug) ?? holders[0]
     if (existing) {
+        const challenge = signInChallengeFor(existing.id)
+        if (challenge) {
+            if (proof === undefined)
+                return { status: 'needs-second-factor', factors: challenge.factors, personId: existing.id }
+            const checked = await checkProof(existing.id, proof)
+            if (!checked.ok) return { status: 'refused', reason: checked.reason }
+        }
         const team = readTeam()
         team.removed[existing.id] = (team.removed[existing.id] ?? []).filter((slug) => slug !== invite.orgSlug)
         if (team.roles[existing.id]) delete team.roles[existing.id]![invite.orgSlug]
@@ -433,9 +500,15 @@ export async function acceptInvite(
             invitesFile(),
             readInvites().filter((i) => i.id !== inviteId),
         )
-        await writeSession(existing.id, invite.orgSlug)
+        // The session has passed a second factor only when one was asked for and given, as `devSignIn`'s. An account of
+        // another tenant is signed in where it acts, its own team, not in the team it cannot act in.
+        if (existing.tenantSlug !== tenantSlug) {
+            await startSession(existing, { secondFactorPassed: challenge !== null })
+            return { status: 'complete', id: existing.id, tenantSlug: null }
+        }
+        await writeSession(existing.id, invite.orgSlug, challenge ? nowSeconds() : undefined)
         await writeViewpointCookie(`person:${existing.id}`)
-        return { id: existing.id, tenantSlug: existing.tenantSlug }
+        return { status: 'complete', id: existing.id, tenantSlug }
     }
 
     const person: SeedPerson = {
@@ -458,7 +531,7 @@ export async function acceptInvite(
     )
     await writeSession(person.id, invite.orgSlug)
     await writeViewpointCookie(`person:${person.id}`)
-    return { id: person.id, tenantSlug: person.tenantSlug }
+    return { status: 'complete', id: person.id, tenantSlug: person.tenantSlug }
 }
 
 export const fakeAuth: AuthPort = {
@@ -628,7 +701,13 @@ export const fakeAuth: AuthPort = {
             throw new ForbiddenError(`no membership in org: ${orgSlug}`)
         }
         // The same session in another org: what it has passed, it keeps.
-        await writeSession(session.person.id, orgSlug, session.secondFactorAt, session.session)
+        await writeSession(
+            session.person.id,
+            orgSlug,
+            session.secondFactorAt,
+            session.session ?? null,
+            session.firstFactorAt,
+        )
         updatePersonState(`person:${session.person.id}`, { activeOrgSlug: orgSlug })
     },
 

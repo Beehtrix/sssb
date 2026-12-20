@@ -1,7 +1,7 @@
 import type { Transaction } from 'kysely'
 import type { DbPort } from '../ports/db'
 import { recordAuditEventIn } from './audit'
-import { family } from './family'
+import { currentInstant, family } from './family'
 import type { DB } from './schema'
 
 /**
@@ -42,7 +42,8 @@ export interface NewDeviceLogin {
  */
 export async function insertDeviceLogin(db: DbPort, login: NewDeviceLogin): Promise<'stored' | 'too-many' | 'taken'> {
     const { tenantId } = login
-    const now = Date.now()
+    // The clock the expiry is later judged on (`family.currentTime()`): the Simulator's, in a simulated world.
+    const now = currentInstant().getTime()
     return db.withTenant(tenantId, async (trx) => {
         // A known network is held by its own cap; the tenant's ceiling holds only requests from unknown addresses, so no
         // set of known networks can fill a pool everyone shares.

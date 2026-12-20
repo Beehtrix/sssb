@@ -16,7 +16,11 @@ const ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const read = (file: string) => readFileSync(path.join(ROOT, file), 'utf8')
 
 /** The workflows a pull request is judged on, each a section of the map. */
-const WORKFLOWS = ['.github/workflows/app-checks.yml', '.github/workflows/checks.yml'] as const
+const WORKFLOWS = [
+    '.github/workflows/app-checks.yml',
+    '.github/workflows/checks.yml',
+    '.github/workflows/changeset.yml',
+] as const
 
 /** The other workflow files, each with why it is not mapped. */
 const NOT_MAPPED: Record<string, string> = {
@@ -38,7 +42,8 @@ const SETUP_ACTIONS = new Set([
  * The keys of commands that set a job up, plan it or report on it rather than check anything (see `commandKey`):
  * installs, Playwright's browsers, the git plumbing the workflows use (by subcommand: `git diff --exit-code` would be
  * a check), the shell's own tools and the words that end a block, an inline `node -e` summary, and
- * `.github/scripts/docs-only.sh`, which only decides whether a job skips (the map says so once). The words that open a
+ * `.github/scripts/docs-only.sh` and `.github/scripts/int-pr.sh`, which only decide whether a job skips (the map says
+ * so once). The words that open a
  * block or negate (`if`, `then`, `do`, `{`, `!`) are not here: `commandsIn` drops them, so the command after one is
  * read.
  */
@@ -49,6 +54,7 @@ const SETUP_COMMANDS = new Set([
     'playwright install-deps',
     'node -e',
     '.github/scripts/docs-only.sh',
+    '.github/scripts/int-pr.sh',
     ...['git add', 'git bundle', 'git checkout', 'git commit', 'git fetch', 'git merge', 'git merge-base'],
     ...['git rev-parse', 'git tag'],
     ...['echo', 'printf', 'cp', 'mv', 'mkdir', 'ls', 'rm', 'cat', 'cd', 'jq', 'curl', 'tar', 'sha256sum'],

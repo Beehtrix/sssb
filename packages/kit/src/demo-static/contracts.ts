@@ -14,6 +14,7 @@ import type { SmsMessageRow } from '../components/simulator/messages-app'
 import type { FeatureFlag } from '../components/simulator/snapshots-app'
 import type { PickerChallenge, PickerVerifyResult } from '../components/auth/people-picker'
 import type { SecondFactorKind } from '../components/auth/second-factor-step'
+import type { DemoFillSources } from '../components/demo-fill/context'
 import type { PendingAgreement } from '../core/agreements'
 import type { DemoSecondFactorRequirement } from './second-factor-requirement'
 import type {
@@ -65,8 +66,15 @@ import type {
 export interface DemoInboundContext {
     org: SeedOrg
     members: SeedPerson[]
-    /** Normalized sender addr-spec (lowercased, display name stripped). */
-    fromEmail: string
+    /**
+     * The sender's address, normalized, and only when intake authenticated it (`senderAuthenticated`), as the server's
+     * `InboundContext.fromEmail` is: null otherwise. The one address to match a person by; anyone can write any `From`.
+     */
+    fromEmail: string | null
+    /** What the `From` header says, normalized: for a record or a reply, never to match a person by. */
+    claimedFrom: string
+    /** Whether `fromEmail` is set: one plain `From` address, signed by exactly its domain (`inboundSender`). */
+    senderAuthenticated: boolean
     subject: string
     /** Normalized plain-text body (quoted reply chain stripped — ../core/inbound-email.ts). */
     bodyText: string
@@ -313,6 +321,11 @@ export interface DemoWorld {
     stepUpNeeded(maxAgeMinutes: number): { enrol: boolean } | null
     /** The code an authenticator app would show for a Simulator People-tab key (`person:<id>`) now, or none. */
     authenticatorCode: (key: string) => Promise<string | null>
+    /**
+     * The demo fill's sources (`@sssb/kit/components/demo-fill`): what the person a field names (a sign-in's code step),
+     * else the signed-in person, would type there. Stable across renders.
+     */
+    demoFillSources: DemoFillSources
     signOut: () => void
     saveProfile: (values: { name: string }) => void
 
@@ -350,8 +363,8 @@ export interface DemoWorld {
     /** Cross-tenant queued/running/completed counts — the Actors tab's world strip. */
     jobCounts: { queued: number; running: number; completed: number }
     /** Twin of POST /api/jobs + the fake executor: honours the 'jobs-held' knob and, unheld, runs the first
-     *  attempt at once (`jobOutcome`, `jobRetry`), emitting the same terminal webhook + notification the server
-     *  emits. */
+     *  attempt at once (`jobOutcome`, `jobRetry`), emitting what the server emits: the job.status_changed webhook at
+     *  each hop (into running, and to the end) and the notification at the end. */
     startJob: (kind: string) => void
     /** Stable factories for the two actor-driver shapes; scope comes from the app's actor registry. */
     serviceDriver: (scope: DemoServiceScope, log: ActorLog) => ServiceDriver
@@ -384,6 +397,7 @@ export interface DemoWorld {
     endpoints: DemoEndpoint[]
     newWebhookSecret: string | null
     dismissNewWebhookSecret: () => void
+    /** Throws `DemoWebhookEndpointRefused` (./world.ts) where the server's route answers 400. */
     createEndpoint: (input: { url: string; eventKinds: string[] }) => void
     toggleEndpoint: (id: string, enabled: boolean) => void
     deleteEndpoint: (id: string) => void

@@ -3,7 +3,7 @@ import { Kysely, type Transaction } from 'kysely'
 import { migrateToLatest } from '../../db/migrate'
 import type { DB } from '../../db/schema'
 import { seedDb } from '../../db/seed'
-import { family } from '../../db/family'
+import { family, setWorldClock } from '../../db/family'
 import type { DbPort } from '../../ports/db'
 import { worldNow } from './clock'
 import { dataDir } from './data-dir'
@@ -19,7 +19,31 @@ const globalStore = globalThis as unknown as {
     __appFakeDb?: { db: Kysely<DB>; ready: Promise<void>; client: PGlite; dialect: PGliteDialect }
 }
 
+/**
+ * The Simulator's world clock: see `fakeDb.now` below.
+ */
+function worldInstant(): Date {
+    try {
+        const world = worldNow()
+        const year = world.getUTCFullYear() // NaN for an Invalid Date, which fails both comparisons
+        if (year >= 0 && year <= 9999) return world
+    } catch {
+        // an unreadable clock file: real time
+    }
+    return new Date()
+}
+
+/**
+ * Makes the world clock the one the kit judges every expiry on (`family.currentTime()`). Called where the simulated
+ * database is chosen (`adapters/index.ts`, in a simulated world only) and again whenever it is used, never when this
+ * module loads, which the registry also does in a deployment.
+ */
+export function installWorldClock(): void {
+    setWorldClock(worldInstant)
+}
+
 function instance() {
+    installWorldClock()
     if (!globalStore.__appFakeDb) {
         // Persisted under .data so dev data survives restarts; delete .data/pglite to reset. A directory another
         // PostgreSQL major wrote fails here with what to do (`pgliteReady`).
@@ -34,6 +58,9 @@ function instance() {
         const ready = pgliteReady(client, directory)
             // A fresh world must always open: a hosted demo's size bound (./world-budget.ts) never refuses these.
             .then(() => exemptFromDemoWorldBound(() => migrateToLatest(db)))
+            // The fakes whatever the app declares (./declared.ts): a seed is the simulated world's own fixture, which a
+            // deployment never runs, and a world that failed to boot over it would serve nothing at all. What it
+            // stores under storage `none` is out of the app's reach, since the registry hands out the absent port.
             .then(() => exemptFromDemoWorldBound(() => seedDb(db, { storage: fakeStorage, email: fakeEmail })))
         globalStore.__appFakeDb = { db, ready, client, dialect }
     }
@@ -86,14 +113,5 @@ export const fakeDb: DbPort = {
      * is not enough: past year 9999 (or before year 0) `toISOString()` prints an extended-year string, which
      * a timestamptz column rejects.
      */
-    now() {
-        try {
-            const world = worldNow()
-            const year = world.getUTCFullYear() // NaN for an Invalid Date, which fails both comparisons
-            if (year >= 0 && year <= 9999) return world
-        } catch {
-            // an unreadable clock file: real time
-        }
-        return new Date()
-    },
+    now: worldInstant,
 }

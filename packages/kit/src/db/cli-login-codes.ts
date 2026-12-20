@@ -1,7 +1,7 @@
 import type { Transaction } from 'kysely'
 import type { DbPort } from '../ports/db'
 import { recordAuditEventIn } from './audit'
-import { family } from './family'
+import { currentInstant, family } from './family'
 import type { DB } from './schema'
 
 /**
@@ -69,6 +69,7 @@ export async function insertCliLoginCode(
 ): Promise<'stored' | 'erasing' | 'too-many' | 'late'> {
     const { tenantId, orgId, userId } = code
     const now = Date.now()
+    const issuedAt = currentInstant().getTime()
     const deadline = new Date(now + APPROVE_DEADLINE_MS)
     // The audit rows counted are stamped by the database port's clock, the Simulator's in a simulated world.
     const since = new Date((db.now?.() ?? new Date(now)).getTime() - DAY_MS)
@@ -83,10 +84,12 @@ export async function insertCliLoginCode(
                 eb.cast<string>(eb.val(code.redirectUri), 'text').as('redirect_uri'),
                 eb.cast<string>(eb.val(code.label), 'text').as('label'),
                 eb.cast<number | null>(eb.val(code.expiresInDays), 'integer').as('expires_in_days'),
-                // Both ends on the server's clock, so the table's CHECK holds whatever the database's says; the take
-                // judges expiry by the database's.
-                eb.cast<string>(eb.val(new Date(now).toISOString()), 'timestamptz').as('created_at'),
-                eb.cast<string>(eb.val(new Date(now + code.lifetimeMs).toISOString()), 'timestamptz').as('expires_at'),
+                // Both ends on one clock, so the table's CHECK holds whatever the database's says; the take judges expiry
+                // by `family.currentTime()`, which is the world clock in a simulated world, so this is too.
+                eb.cast<string>(eb.val(new Date(issuedAt).toISOString()), 'timestamptz').as('created_at'),
+                eb
+                    .cast<string>(eb.val(new Date(issuedAt + code.lifetimeMs).toISOString()), 'timestamptz')
+                    .as('expires_at'),
                 eb.cast<boolean>(eb.val(code.secondFactor), 'boolean').as('second_factor'),
             ])
             .where(({ not, exists, selectFrom }) =>
@@ -190,7 +193,7 @@ async function whyNotStored(
     if (erasing) return 'erasing'
     const approved = await trx
         .selectFrom('audit_events')
-        .select((eb) => eb.fn.countAll<string | number>().as('n'))
+        .select((eb) => eb.fn.countAll<string>().as('n'))
         .where('tenant_id', '=', tenantId)
         .where('org_id', '=', orgId)
         .where('actor_user_id', '=', userId)

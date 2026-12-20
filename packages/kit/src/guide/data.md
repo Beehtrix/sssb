@@ -24,6 +24,11 @@ Read this before writing a query, a migration, a table, a database role or funct
 - The keyset's order column is a NOT NULL `timestamptz` (`created_at` unless `orderBy` names another). A list in the
   order of a date of your own (a visit's day) keeps a `timestamptz` column for it, written with the date (its midnight
   UTC, say), and orders by that; ordering by `created_at` instead lists by when rows were written, not by that date.
+- A count arrives as a string: `count(*)`, `sum` of an integer and every `bigint` column are `int8`, which `pg` and the
+  RDS Data API return as digits (a number cannot hold them all), and the simulated database and your unit tests return
+  the same. Type it `eb.fn.countAll<string>()` and wrap it in `Number(...)` where you read it, never `row.n === 0` or
+  `total + row.n`. `numeric` is a string too, `bytea` a `Buffer`, `date` a `'2026-10-03'` string. The conformance suite's
+  RLS proofs read one row of these on every engine and fail a driver that drifts.
 - App migrations live in `src/app-config/db/migrations/`, numbered 1001 and up (0001–0999 are the framework's), and
   are listed in `src/app-config/db/migrations/index.ts`. A new tenant table copies the RLS pattern of
   `src/app-config/db/migrations/1001_items.ts`, the generated app's first migration (once you have removed it, read it
@@ -65,3 +70,7 @@ Read this before writing a query, a migration, a table, a database role or funct
 - After any migration or database change, run the contract tests on real Postgres (`pnpm test:contract` from the
   workspace root). After renumbering or renaming a migration, wipe
   the local `.data` first.
+- The simulated database is one connection behind a mutex, so transactions never overlap under `pnpm dev` or in unit
+  tests, and a race (two mints at the same instant that both pass a count, a `FOR UPDATE` or `SKIP LOCKED` path) cannot
+  show there; a deployment's pooled connections can overlap at READ COMMITTED. Prove a path that depends on it with the
+  contract tests on real Postgres (`pnpm test:contract`).

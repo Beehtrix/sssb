@@ -138,3 +138,7 @@ Read this before touching team management, member roles, or anything that shows 
   acceptances are not audit rows and stay. Under a legal hold, leave the period undefined until it ends. A database
   restore brings purged rows back, and the next ticks purge them again. An app that purged its trail with a role of
   its own drops that role's DELETE once the period is set.
+- Under `pnpm dev`, a person who accepts an invitation has the team's agreements recorded then (once any second-factor
+  step completes, and never for an account of another tenant, which keeps its own), and in a deployment they meet the
+  agreements gate on their first visit instead; the fake signs a person out by deleting the cookie, where the identity
+  provider revokes the session. Neither shows in dev what a deployment will.

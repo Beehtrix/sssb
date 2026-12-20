@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import { makeTestTmpDir } from '../../testing/tmp-dir'
 import { NotFoundError, PreconditionFailedError } from '../../ports/errors'
 import type { PostUploadTarget, UploadConstraints, UploadTarget } from '../../ports/storage'
@@ -548,9 +548,107 @@ describe('fake storage', () => {
         })
     })
 
-    test('signed url points at the local storage route', async () => {
-        const { fakeStorage } = await import('./storage')
-        expect(await fakeStorage.getSignedDownloadUrl('reports/hello.txt')).toBe('/api/storage/reports/hello.txt')
+    describe('signed download links', () => {
+        const KEY = 'reports/a b/hello.txt'
+        const get = (url: string): Request => new Request(`http://localhost${url}`)
+        const errorOf = async (response: Response | null): Promise<unknown> =>
+            response ? ((await response.json()) as { error: string }).error : null
+        // Seconds from `mintedAt` (read before the mint) to the link's expiry; the mint may cross one whole second.
+        const lifetimeOf = (url: string, mintedAt: number): number =>
+            Number(new URL(`http://localhost${url}`).searchParams.get('expires')) - Math.floor(mintedAt / 1000)
+
+        afterEach(() => {
+            vi.useRealTimers()
+        })
+
+        test('points at the local storage route, with its expiry and signature in the query', async () => {
+            const { fakeStorage } = await import('./storage')
+            const url = await fakeStorage.getSignedDownloadUrl(KEY)
+            const parsed = new URL(`http://localhost${url}`)
+            expect(parsed.pathname).toBe('/api/storage/reports/a%20b/hello.txt')
+            expect([...parsed.searchParams.keys()].sort()).toEqual(['expires', 'signature'])
+        })
+
+        test('lives 900 seconds unless the caller says otherwise, as the real adapter does', async () => {
+            const { fakeStorage } = await import('./storage')
+            const before = Date.now()
+            expect(lifetimeOf(await fakeStorage.getSignedDownloadUrl(KEY), before)).toBeGreaterThanOrEqual(900)
+            expect(lifetimeOf(await fakeStorage.getSignedDownloadUrl(KEY), before)).toBeLessThanOrEqual(901)
+            expect(lifetimeOf(await fakeStorage.getSignedDownloadUrl(KEY, 300), before)).toBeGreaterThanOrEqual(300)
+            expect(lifetimeOf(await fakeStorage.getSignedDownloadUrl(KEY, 300), before)).toBeLessThanOrEqual(301)
+        })
+
+        test('a valid link passes, and keeps passing until its expiry', async () => {
+            const { fakeStorage, refuseUnsignedDownload } = await import('./storage')
+            const url = await fakeStorage.getSignedDownloadUrl(KEY, 60)
+            expect(refuseUnsignedDownload(get(url), KEY)).toBeNull()
+            vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 59_000 })
+            expect(refuseUnsignedDownload(get(url), KEY)).toBeNull()
+        })
+
+        test('an expired link is a 403', async () => {
+            const { fakeStorage, refuseUnsignedDownload } = await import('./storage')
+            const url = await fakeStorage.getSignedDownloadUrl(KEY, 60)
+            vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 61_000 })
+            const refused = refuseUnsignedDownload(get(url), KEY)
+            expect(refused?.status).toBe(403)
+            expect(await errorOf(refused)).toBe('link-expired')
+        })
+
+        test('a link whose expiry was edited is a 403: the expiry is inside the signature', async () => {
+            const { fakeStorage, refuseUnsignedDownload } = await import('./storage')
+            const url = new URL(`http://localhost${await fakeStorage.getSignedDownloadUrl(KEY, 60)}`)
+            url.searchParams.set('expires', String(Number(url.searchParams.get('expires')) + 86_400))
+            const refused = refuseUnsignedDownload(new Request(url), KEY)
+            expect(refused?.status).toBe(403)
+            expect(await errorOf(refused)).toBe('signature-invalid')
+        })
+
+        test('a link used for another key, or with a changed signature, is a 403', async () => {
+            const { fakeStorage, refuseUnsignedDownload } = await import('./storage')
+            const url = await fakeStorage.getSignedDownloadUrl(KEY)
+            expect(refuseUnsignedDownload(get(url), 'reports/other.txt')?.status).toBe(403)
+            const parsed = new URL(`http://localhost${url}`)
+            for (const signature of ['', 'forged', `${parsed.searchParams.get('signature')}00`]) {
+                parsed.searchParams.set('signature', signature)
+                expect(refuseUnsignedDownload(new Request(parsed), KEY)?.status).toBe(403)
+            }
+        })
+
+        test('a bare path with no signature, or no expiry, or a junk expiry, is a 403', async () => {
+            const { fakeStorage, refuseUnsignedDownload } = await import('./storage')
+            const parsed = new URL(`http://localhost${await fakeStorage.getSignedDownloadUrl(KEY)}`)
+            expect(refuseUnsignedDownload(get('/api/storage/reports/a%20b/hello.txt'), KEY)?.status).toBe(403)
+            const noExpiry = new URL(parsed)
+            noExpiry.searchParams.delete('expires')
+            expect(refuseUnsignedDownload(new Request(noExpiry), KEY)?.status).toBe(403)
+            const junk = new URL(parsed)
+            junk.searchParams.set('expires', 'soon')
+            expect(refuseUnsignedDownload(new Request(junk), KEY)?.status).toBe(403)
+        })
+
+        test("an upload target's signature is not a download link's, even for a key built to collide", async () => {
+            const { fakeStorage, refuseUnsignedDownload } = await import('./storage')
+            const target = postTarget(
+                await fakeStorage.createUploadTarget(KEY, { contentType: 'text/plain', maxBytes: 5 }),
+            )
+            const query = new URLSearchParams({
+                expires: target.fields['expires']!,
+                signature: target.fields['signature']!,
+            })
+            expect(refuseUnsignedDownload(get(`/api/storage/x?${query}`), KEY)?.status).toBe(403)
+            // An upload signs `key\ncontent-type\nmax-bytes\nexpires`; a download of the key `key\ncontent-type\nmax-bytes`
+            // signs the same string. Only a signing key of its own for downloads keeps the two apart.
+            expect(refuseUnsignedDownload(get(`/api/storage/x?${query}`), `${KEY}\ntext/plain\n5`)?.status).toBe(403)
+        })
+
+        test('refuses a lifetime that is not above zero, or past the 7 days S3 allows', async () => {
+            const { fakeStorage } = await import('./storage')
+            for (const seconds of [0, -5, Number.NaN, Number.POSITIVE_INFINITY, 604_801, 1e9]) {
+                await expect(fakeStorage.getSignedDownloadUrl(KEY, seconds)).rejects.toThrow(/expiresInSeconds/)
+            }
+            await expect(fakeStorage.getSignedDownloadUrl(KEY, 604_800)).resolves.toContain('signature=')
+        })
     })
 
     test('createUploadTarget mints the local endpoint + signed fields that verify round-trip', async () => {

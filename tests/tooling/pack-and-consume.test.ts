@@ -15,7 +15,10 @@ import {
     expectedConformanceTests,
     GENERATED_VERIFY_GATES,
     generatedPinProblems,
+    filteredRun,
+    heldReporterArgs,
     heldUnitScripts,
+    jobRunProblems,
     lockfileFromSeed,
     lockfileMoves,
     packagesBeyondSeed,
@@ -24,8 +27,11 @@ import {
     SEED_VERSION,
     seedFromLockfile,
     seedMachinePathProblems,
+    rootScriptRun,
+    shimDecision,
     templateAppProblems,
     verifyGateProblems,
+    verifyRunProblems,
     pluginManifestProblems,
     pluginShippedFileProblems,
     seamPeerProblems,
@@ -813,6 +819,100 @@ describe('the scripts held to the conformance suite', () => {
         expect(heldUnitScripts({ 'test:unit': 'vitest run' }, new Map([['unit tests', 'test:unit']]))).toEqual([
             'test:unit',
         ])
+    })
+
+    it('holds a root script run by name alone, and passes every other pnpm command line through', () => {
+        const root = {
+            'test:coverage': 'vitest run --coverage',
+            'test:contract': 'vitest run -c c.ts',
+            lint: 'eslint .',
+        }
+        const policy = {
+            held: { 'test:coverage': '/r/unit.json', 'test:contract': '/r/contract.json' },
+            skip: ['lint'],
+        }
+        expect(shimDecision(['run', 'test:coverage'], root, policy)).toEqual({
+            action: 'held',
+            script: 'test:coverage',
+            report: '/r/unit.json',
+        })
+        expect(shimDecision(['test:contract'], root, policy)).toMatchObject({
+            action: 'held',
+            report: '/r/contract.json',
+        })
+        expect(shimDecision(['run', 'lint'], root, policy)).toEqual({ action: 'skip', script: 'lint' })
+        // Another package's script of the same name, an argument passed on, an `exec`, a name the root does not define.
+        for (const args of [
+            ['--filter', './apps/*', 'test:coverage'],
+            ['run', 'test:coverage', '--coverage.enabled=false'],
+            ['exec', 'lint'],
+            ['run', 'knip'],
+            [],
+        ]) {
+            expect(shimDecision(args, root, policy), args.join(' ')).toEqual({
+                action: 'pass',
+                script: rootScriptRun(args, root),
+            })
+        }
+        expect(rootScriptRun(['run', 'lint'], root)).toBe('lint')
+        expect(rootScriptRun(['exec', 'lint'], root)).toBeNull()
+        expect(heldReporterArgs('/r/unit.json')).toEqual([
+            '--reporter=default',
+            '--reporter=json',
+            '--outputFile.json=/r/unit.json',
+        ])
+    })
+
+    it('reads a filtered run, and skips one of a script the policy names', () => {
+        const root = { synth: "pnpm --filter './apps/*/infra' --fail-if-no-match synth" }
+        expect(filteredRun(['--filter', './apps/*/infra', '--fail-if-no-match', 'synth'])).toEqual({
+            selection: ['--filter', './apps/*/infra', '--fail-if-no-match'],
+            script: 'synth',
+        })
+        expect(filteredRun(['--filter', './apps/a/infra', '--fail-if-no-match', 'run', 'synth'])).toEqual({
+            selection: ['--filter', './apps/a/infra', '--fail-if-no-match'],
+            script: 'synth',
+        })
+        expect(filteredRun(['-F', 'a', 'synth'])?.script).toBe('synth')
+        // Run-only options are no part of the selection a `pnpm <selection> list` repeats.
+        expect(
+            filteredRun(['--filter=./a', '--parallel', '--fail-if-no-match', 'run', '--if-present', 'synth']),
+        ).toEqual({
+            selection: ['--filter=./a', '--fail-if-no-match'],
+            script: 'synth',
+        })
+        expect(filteredRun(['--parallel', 'run', 'synth'])).toBeNull()
+        expect(filteredRun(['run', 'synth'])).toBeNull()
+        expect(filteredRun(['--filter', 'a', 'synth', '--watch'])).toBeNull()
+        const policy = { skipFiltered: ['synth'] }
+        expect(shimDecision(['--filter', 'a', 'run', 'synth'], root, policy)).toEqual({ action: 'skip', script: null })
+        expect(shimDecision(['--filter', 'a', 'run', 'build'], root, policy)).toEqual({ action: 'pass', script: null })
+        // The root's own synth script is a root script run, which skipFiltered leaves alone.
+        expect(shimDecision(['run', 'synth'], root, policy)).toEqual({ action: 'pass', script: 'synth' })
+    })
+
+    it("fails a verify run that missed a gate's script or ran one twice", () => {
+        const runBy = new Map([
+            ['typecheck', 'typecheck'],
+            ['unit tests', 'test:coverage'],
+            ['doctor', 'verify'],
+        ])
+        expect(verifyRunProblems(['typecheck', 'test:coverage'], runBy)).toEqual([])
+        expect(verifyRunProblems(['typecheck'], runBy)).toEqual(['verify did not run test:coverage (unit tests)'])
+        expect(verifyRunProblems(['typecheck', 'test:coverage', 'test:coverage'], runBy)).toEqual([
+            'verify ran test:coverage 2 times',
+        ])
+        // A shim that saw nothing fails every gate a script meets.
+        expect(verifyRunProblems([], runBy)).toHaveLength(2)
+    })
+
+    it('fails a CI job that ran no root script, or one this pass did not run', () => {
+        const ran = ['typecheck', 'lint', 'test:coverage', 'knip']
+        expect(jobRunProblems('ci', ['lint', 'typecheck', 'test:coverage'], ran)).toEqual([])
+        expect(jobRunProblems('ci', ['lint', 'test:unit', 'test:unit'], ran)).toEqual([
+            'ci runs test:unit, which verify did not run',
+        ])
+        expect(jobRunProblems('ci', [], ran)).toEqual(['ci ran no root script'])
     })
 
     it("names the scripts `sssb ci lint-typecheck-unit` looks for, in @sssb/tools' order", () => {

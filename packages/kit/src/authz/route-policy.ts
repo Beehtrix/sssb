@@ -193,9 +193,21 @@ export const EXEMPT_FILES: Readonly<Record<string, Exemption>> = {
     'storage/[...key]/route.ts': {
         reason:
             'simulated-mode-only (404 in real) download endpoint — the local twin of an S3 signed GET URL, serving the ' +
-            'fake storage adapter by key; in real mode an object is read through a signed URL that an authorized app ' +
-            'route minted',
-        mustMatch: SIMULATED_404,
+            'fake storage adapter by key, to a link whose HMAC and expiry `getSignedDownloadUrl` signed and the route ' +
+            'checks (no session); in real mode an object is read through a signed URL that an authorized app route minted',
+        // Pinned as the command-line login's trade is (safeinsights/sssb#1069): the opening 404 alone let an app's copy
+        // that skipped the link check pass, so the gate is the kit's serving function, which 404s outside simulated
+        // mode and checks the link before it reads; its module is not published, so the route re-exports the handler.
+        mustMatch: {
+            kind: 'calls',
+            callees: [
+                {
+                    kitFile: 'src/server-lib/simulated-download.ts',
+                    name: 'serveSimulatedDownload',
+                    reach: 'export { simulatedDownloadGET as GET } from @sssb/kit/server-lib/simulated-storage-handlers',
+                },
+            ],
+        },
     },
 }
 

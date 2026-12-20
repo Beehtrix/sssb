@@ -17,7 +17,8 @@ import type {
  * session's person.
  *
  * Every POST sends `content-type: application/json`, which the routes' cross-site guard asks for. A removal or a
- * renewal first answers `confirm` (a code is asked for), and that outcome's `confirm(proof)` posts again with the proof.
+ * renewal first answers `confirm` (a code is asked for), and that outcome's `confirm(proof)` posts again with the proof;
+ * a set-up past the reverification window answers `confirm` asking for the password, posted to `start` again.
  * A network failure, a 5xx, an answer that is not an outcome of the expected shape, and a `done` with a status that is
  * not a success are `refused` with `failed`.
  */
@@ -35,7 +36,16 @@ export function simulatedSecondFactorClient(basePath: string = '/api/simulator/s
             if (!response.ok) throw new Error(`second-factor state: ${response.status}`)
             return toState(await response.json())
         },
-        startAuthenticator: () => outcome(() => post('start', {}), isAuthenticatorKey),
+        startAuthenticator: () => {
+            // Past the reverification window, a person with no second factor proves their password, posted to `start` again.
+            const withPassword = (proof: SecondFactorProof): Promise<SecondFactorOutcome<AuthenticatorKey>> =>
+                outcome(
+                    () => post('start', { proof: { password: proof.password ?? '' } }),
+                    isAuthenticatorKey,
+                    withPassword,
+                )
+            return outcome(() => post('start', {}), isAuthenticatorKey, withPassword)
+        },
         confirmAuthenticator: (code) => outcome(() => post('confirm', { code }), isBackupCodes),
         removeAuthenticator: () => challenge('remove', post, (value): value is void => value === undefined),
         regenerateBackupCodes: () => challenge('backup-codes', post, isBackupCodes),
@@ -129,8 +139,8 @@ async function challenge<T>(
 }
 
 /**
- * What of a proof the routes read: the code and its kind, never a password (the fake has none). The fake offers no
- * phone factor, so a `phone` kind is sent as it is and refused there.
+ * What of a proof a removal, a renewal and a step-up read: the code and its kind (a set-up's password is posted by
+ * `startAuthenticator` itself). The fake offers no phone factor, so a `phone` kind is sent as it is and refused there.
  */
 function proofBody(proof: SecondFactorProof): { code: string; kind?: 'authenticator' | 'backup' | 'phone' } {
     const code = proof.code ?? ''

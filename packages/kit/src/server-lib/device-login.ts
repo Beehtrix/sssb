@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomInt } from 'node:crypto'
 import { isIP } from 'node:net'
 import { auth, db } from '../adapters/index'
+import { currentInstant } from '../db/family'
 import { authSettings } from '../adapters/auth-tenancy'
 import {
     claimDeviceLogin,
@@ -420,7 +421,9 @@ export async function pollDeviceLogin(input: {
                 userId: polled.userId,
                 label: polled.tokenLabel,
                 expiresAt:
-                    polled.expiresInDays === null ? null : new Date(Date.now() + polled.expiresInDays * 86_400_000),
+                    polled.expiresInDays === null
+                        ? null
+                        : new Date(currentInstant().getTime() + polled.expiresInDays * 86_400_000),
                 credential: { kind: 'session', id: null },
                 secondFactor: polled.secondFactor,
                 via: VIA,

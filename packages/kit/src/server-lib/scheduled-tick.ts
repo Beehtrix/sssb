@@ -1,6 +1,6 @@
 import { worldNow } from '../adapters/fake/clock'
 import { publicOrigin } from '../adapters/edge-headers'
-import { auditRetentionDays } from '../adapters/audit-retention'
+import { auditRetentionDays, auditRetentionDaysDeclared } from '../adapters/audit-retention'
 import { auth, db, erasureLog, isSimulated, jobs, personalDataExportMaxBytes, storageInUse } from '../adapters/index'
 import {
     beforeDeadline,
@@ -16,6 +16,7 @@ import {
     type DrainBudget,
     tickWindowsFor,
 } from '../db/drain-budget'
+import { serverSeam, warnSeamFailed } from '../adapters/server-seam'
 import { deploymentServerTimeoutMs } from '../adapters/server-timeout'
 import { SERVER_TIMEOUT_DEFAULT_MS } from '../core/server-timeout'
 import { runDueRetries } from '../db/jobs'
@@ -523,7 +524,7 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
     // Where the purge will run after it, at most `LOGIN_SWEEP_SLICE_MS` of it, from where it starts: an empty tenant's
     // batch still costs a transaction, so many tenants would otherwise take the purge's time. Where it will not (no
     // period, or one that does not parse), nothing after the sweep needs that time, and it keeps its whole window.
-    const retentionDays = auditRetentionSetting()
+    const retentionDays = await auditRetentionSetting()
     const loginSweepWindowEnd = startedAt + budget.loginSweepWindowMs
     const loginSweep = await sweepLogins({
         maxItems: budget.maxLoginSweep,
@@ -596,13 +597,30 @@ async function sweepLogins(budget: DrainBudget): Promise<LoginSweepResult | null
 }
 
 /**
- * The deployment's audit retention period in days (`auditRetentionDays()`), or null where it keeps its trail forever or
- * its setting does not parse: the purge does not run then, and a setting that does not parse says so on every tick, as
- * an error line.
+ * The audit retention period in days, or null where the trail is kept forever or its setting does not parse: the purge
+ * does not run then, and a setting that does not parse says so on every tick, as an error line. A deployment's is
+ * `AUDIT_RETENTION_DAYS` (`auditRetentionDays()`), which `SssbApp` sets from `params.audit.retentionDays`. Nothing sets it
+ * under `pnpm dev`, so the simulated world, with the variable unset, reads the app's own declaration: the server-only
+ * seam's `auditRetentionDays` (`src/app-config/server.ts`), and so ages audit rows out as the world clock advances. Real
+ * mode reads the variable alone.
  */
-function auditRetentionSetting(): number | null {
+async function auditRetentionSetting(): Promise<number | null> {
     try {
-        return auditRetentionDays()
+        const deployed = auditRetentionDays()
+        if (deployed !== null || !isSimulated) return deployed
+    } catch (error) {
+        console.error(`SSSB tick: no audit purge: ${error instanceof Error ? error.message : String(error)}`)
+        return null
+    }
+    let seam: Record<string, unknown>
+    try {
+        seam = (await serverSeam()) as Record<string, unknown>
+    } catch (error) {
+        warnSeamFailed(error, 'no audit purge runs in the simulated world')
+        return null
+    }
+    try {
+        return auditRetentionDaysDeclared(seam['auditRetentionDays'])
     } catch (error) {
         console.error(`SSSB tick: no audit purge: ${error instanceof Error ? error.message : String(error)}`)
         return null

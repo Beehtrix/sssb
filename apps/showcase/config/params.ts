@@ -1,3 +1,4 @@
+import { ports } from './ports'
 import { theme } from './theme'
 
 /**
@@ -40,23 +41,8 @@ export const params = {
         // the RDS Data API from a Lambda outside any VPC, with no NAT (ADR-0002, addendum 2026-11-16).
         transport: 'pg' as 'pg' | 'data-api',
     },
-    ports: {
-        // Which of SSSB's optional ports this app uses in a deployment; infra/ (SssbApp) sets LLM_PROVIDER,
-        // EMAIL_PROVIDER, INBOUND_EMAIL_PROVIDER, JOBS_RUNNER and STORAGE_PROVIDER from it. `none` leaves the port
-        // absent: real mode requires none of its settings (and its cutover row does not apply), and a call through it
-        // fails naming the switch. Never fill an unused port's settings with placeholder values instead.
-        // cutover: llm-key — the assistant
-        llm: 'anthropic' as 'anthropic' | 'none',
-        // cutover: email-outbound — invitations, notifications, digests
-        email: 'mailgun' as 'mailgun' | 'none',
-        // cutover: email-inbound — /api/webhooks/email
-        inboundEmail: 'mailgun' as 'mailgun' | 'none',
-        // cutover: job-runner — 'codebuild' (a build per job, completed through /api/webhooks/jobs), 'in-process'
-        // (the job's handler runs in the server, within its time limit), or 'none'
-        jobs: 'codebuild' as 'codebuild' | 'in-process' | 'none',
-        // cutover: cloud-accounts — attachments, uploads, the ticket export's artifacts
-        storage: 's3' as 's3' | 's3-compatible' | 'none',
-    },
+    // Which of SSSB's optional ports this app uses, and SssbApp's switches for them: ./ports.ts says how to choose.
+    ports,
     auth: {
         // How sign-in places people; SssbApp sets AUTH_TENANCY and AUTH_ORG_SOURCE from it. cutover: auth-tenancy
         // Two choices. `tenancy`, where the tenant comes from: 'multi', each user's claim in their identity
@@ -92,7 +78,8 @@ export const params = {
         theme,
     },
     audit: {
-        // How many days the audit trail is kept, from 30 to 36500; SssbApp sets AUDIT_RETENTION_DAYS from it, and the
+        // How many days the audit trail is kept, from 30 to 36500; SssbApp sets AUDIT_RETENTION_DAYS from it (`pnpm dev`
+        // reads it from `src/app-config/server.ts` instead), and the
         // scheduled tick deletes what is older, from the start of that day, a batch per tenant per tick. Left undefined,
         // the trail is kept forever. An erasure's rows and a person's copy's go with the rest once their request has
         // nothing left to run.

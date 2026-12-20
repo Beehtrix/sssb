@@ -5,13 +5,14 @@ import type { Credential } from '../core/abilities'
 import { SERVER_TIMEOUT_DEFAULT_MS } from '../core/server-timeout'
 import {
     type InboundReceivedDetail,
-    isSenderAuthenticated,
+    inboundSender,
     normalizeEmailAddress,
     normalizeInboundBody,
     parseInboundRecipient,
     type SenderVerdict,
 } from '../core/inbound-email'
 import { recordAuditEventIn } from '../db/audit'
+import { currentInstant } from '../db/family'
 import { orgIdentityForSlug } from '../db/org-lookup'
 import {
     claimInboundRun,
@@ -246,11 +247,8 @@ function auditReceived(
 }
 
 export async function intakeInboundEmail(db: DbPort, auth: AuthPort, input: IntakeInput): Promise<IntakeOutcome> {
-    const claimedFrom = normalizeEmailAddress(input.from) || input.from.trim().toLowerCase()
-    // Only a plain address can be authenticated (`plainFromAddress`): not two addresses, a malformed one, a display
-    // name that is not plain, or one that normalizing reads otherwise than by lowercasing it. Authenticated, it is the
-    // address normalized, which is `claimedFrom`.
-    const senderAuthenticated = isSenderAuthenticated(input.from, input.senderVerdict)
+    // Who it is from, by the rule the static demo's twin applies too (`inboundSender`, @sssb/kit/core/inbound-email).
+    const { claimedFrom, senderAuthenticated, fromEmail } = inboundSender(input.from, input.senderVerdict)
     const toEmail = normalizeEmailAddress(input.to) || input.to.trim().toLowerCase()
     const subject = input.subject ?? ''
     const bodyText = normalizeInboundBody(input.bodyText ?? '')
@@ -316,7 +314,7 @@ export async function intakeInboundEmail(db: DbPort, auth: AuthPort, input: Inta
     const heldElsewhere = async (row: FiledInboundEmail, handlerSlug: string): Promise<IntakeOutcome> => {
         if (row.status !== 'received') return redelivered(row, outcomeStatus(row.status))
         const startedAt = row.handlerStartedAt === null ? Number.NaN : Date.parse(row.handlerStartedAt)
-        if (Date.now() - startedAt < inboundRunInFlightMs(deploymentServerTimeoutMs())) {
+        if (currentInstant().getTime() - startedAt < inboundRunInFlightMs(deploymentServerTimeoutMs())) {
             throw new InboundRunInFlightError(row.id)
         }
         const marked = await setInboundStatusIfReceived(
@@ -384,7 +382,7 @@ export async function intakeInboundEmail(db: DbPort, auth: AuthPort, input: Inta
             orgId: org.orgId,
             orgSlug: org.orgSlug,
             org: identity,
-            fromEmail: senderAuthenticated ? claimedFrom : null,
+            fromEmail,
             claimedFrom,
             senderAuthenticated,
             subject,

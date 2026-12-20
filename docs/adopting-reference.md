@@ -621,7 +621,7 @@ a lint fence enforces the direction. Each module there is the app-side half of o
 | `tours.ts`                                    | scripted Simulator walkthroughs of your product                                                                     | `tours = []` (no Tours tab)                         |
 | `notifications.ts`, `webhooks.ts`, `audit.ts` | your event vocabularies                                                                                             | `[] as const` / `never`                             |
 | `inbound-email.ts`                            | your `<tenant>.<org>+<slug>@domain` email handlers                                                                  | `{}`                                                |
-| `server.ts`                                   | what SSSB asks on the server alone, which may read your deployment parameters: `peopleDirectoryRecords`             | `export {}`                                         |
+| `server.ts`                                   | what SSSB asks on the server alone, may read your parameters: `peopleDirectoryRecords`, `auditRetentionDays`        | `export {}`                                         |
 | `assistant.ts`                                | your LLM tools + system prompt                                                                                      | omit the module and its route                       |
 | `messages.ts`                                 | your i18n namespaces + catalog loader (partitioned)                                                                 | (every app registers some)                          |
 | `identity.ts`                                 | `APP_SLUG`, re-exported from the app's app config; optionally `themeTokens` ("The deployment's theme")              | (every app registers it)                            |
@@ -631,8 +631,11 @@ An app with no extra subject fields writes `export type AppSubjectFields = Recor
 `apps/starter` does: the framework's `AbilitySubject` intersects it, so it may be an interface, a type alias or a mapped type.
 `audit.ts` may also export the audit list's `auditVerbGroups` and, under a fixed org source, `auditListSubject`
 ("Showing the audit trail"). `notifications.ts` may also export `notificationChannels`, the channels the app delivers
-on (SSSB's held-erasure notice and stuck-erasure alarm go out in-app as well, whatever it says), and `notificationEmailHtml`, the app's own HTML for every notification email (SSSB's kinds included), which it is
-handed already translated and escaped and which serves the server and the static demo alike (the app guide, "UI").
+on, `in_app` and `email` without it (SMS needs the app's own channel, the server seam's `smsChannel`, and
+`docs/recipes/sms-twilio.md`; SSSB's held-erasure notice and stuck-erasure alarm go out in-app as well, whatever it
+says), and `notificationEmailHtml`, the app's own HTML for every notification email (SSSB's kinds included), which it is
+handed already translated and escaped and which serves the server and the static demo alike (the app guide's
+`notifications` topic).
 
 **Tours** (`tours.ts`, `/sssb:new-tour`) drive your real screens with a ghost cursor; the actions are
 `@sssb/kit/demo-static/tour/contracts`'s `TourAction`. A `click` in a step's `script` lands early, a beat after its
@@ -1335,6 +1338,10 @@ not the gate a `service/` route needs (safeinsights/sssb#942).
       the two it imports. The bytes then pass through your
       proxy, where Next takes 10 MB of a body, so a larger ceiling also needs `experimental.proxyClientMaxBodySize` in
       `next.config.ts`.
+    - A machine upload's download under `pnpm dev` is a link from `getSignedDownloadUrl`, which is signed and expires as
+      S3's does; the route that serves it, which the generated app does not have either, is SSSB's handler re-exported
+      (`simulatedDownloadGET`, `@sssb/kit/server-lib/simulated-storage-handlers`), as the showcase's
+      `apps/showcase/src/app/api/storage/[...key]/route.ts` is.
     - An upload nobody confirmed is expired after 2 days by a rule `SssbApp` puts on its bucket. A bucket of your own
       needs the same rule on `machine-uploads-staged/`.
     - A caller you cannot change, and that posts more than 1 MB, cannot be served behind the distribution. An API Gateway
@@ -1405,14 +1412,19 @@ what `next dev` would do.
 ### Ports your app does not use
 
 Real mode requires the settings of SSSB's optional ports only for the ones your app uses. Declare them in
-`apps/<app>/config/params.ts`, under `ports`: `llm` (`anthropic` or `none`), `email` (`mailgun` or `none`),
+`apps/<app>/config/ports.ts`, which `apps/<app>/config/params.ts` holds as `ports` and the identity seam
+(`apps/<app>/src/app-config/identity.ts`) exports as `ports`, so the simulated world reads the same declaration without the rest of
+the parameters: `llm` (`anthropic` or `none`), `email` (`mailgun` or `none`),
 `inboundEmail` (`mailgun` or `none`), `jobs` (`codebuild`, `in-process` or `none`) and `storage` (`s3`, `s3-compatible` or `none`).
 `SssbApp` sets each as the server's switch (`LLM_PROVIDER`, `EMAIL_PROVIDER`, `INBOUND_EMAIL_PROVIDER`, `JOBS_RUNNER`,
 `STORAGE_PROVIDER`); a deployment of your own, or `pnpm dev:real`, sets the variables itself. An unset switch takes its
 first value, which is what real mode required before the switches existed.
 
-- **`none` makes the port absent.** Its settings are not required, its SDK is never loaded, its cutover rows do not
-  apply, and a call through it throws an error that names the switch. Never fill an unused port's settings with
+- **`none` makes the port absent, deployed and simulated.** Its settings are not required, its SDK is never loaded,
+  its cutover rows do not apply, and a call through it throws an error that names the switch. `pnpm dev` and the e2e
+  builds leave it out too, so a call through it fails there as it will deployed, and the static demo offers no copy of a
+  person's data under storage `none` (the conformance suite's `simulated-ports` check holds the two declarations equal
+  and the simulated registry to them). Never fill an unused port's settings with
   placeholder values instead: the placeholder reaches the vendor and fails there, far from the cause. `email: 'none'`
   turns off SSSB's own mail too: an invitation or a notification is still created, and its email, sent after the
   response, fails there (recorded as a `deferred_work_failed` analytics event and a `SSSB deferred work … failed` log line) instead of sending.
@@ -1762,7 +1774,8 @@ for a person who is signed in, with the frame `frameGlueProps` builds for `(prot
 its own link back to the app (`homeHref`), for a session pending a second factor.
 
 - **Simulated mode** needs nothing: the page runs the screen (`@sssb/kit/components/auth/security-screen`) over the Simulator's routes under `pnpm dev`. The static demo does not use the page or the routes: its shell renders the same screen over the world's in-memory client (`DemoShell`'s `security` route). A person who sets one up is then asked for a code when
-  they sign in through the picker, and the Simulator's People tab shows the code their app would give.
+  they sign in through the picker, and the Simulator's People tab shows the code their app would give. Each code field
+  also carries the demo fill, a stand-in for their authenticator app that fills it (`@sssb/kit/components/demo-fill`).
 - **Real mode** loads `RealPendingSecurityScreen` (`@sssb/kit/adapters/real/pending-security-screen`, which wraps
   `RealSecurityScreen`) with `import()`, under `RealAuthProviders`, and needs the Clerk instance's authenticator-app and backup-code multi-factor strategies turned
   on. It has run only with Clerk faked; cutover row `auth-dev` lists the live walk and what to note.

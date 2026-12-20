@@ -41,11 +41,24 @@ export interface DbFamily {
     json<T>(value: T): RawBuilder<T>
     /** The selected rows, locked for the rest of the transaction (`FOR UPDATE` in Postgres). Use with `$call`. */
     lockRow<D, TB extends keyof D, O>(query: SelectQueryBuilder<D, TB, O>): SelectQueryBuilder<D, TB, O>
-    /** The database's own clock, as a value to write (`now()` in Postgres: the transaction's start). */
+    /**
+     * The clock every EXPIRY is judged on, as a value to compare or write: `now()` in Postgres, the transaction's start.
+     * Under the simulated database it is the Simulator's world clock instead (`setWorldClock`), bound as a timestamp,
+     * so advancing the clock expires a token or a login. An instant that is compared with it, an expiry a module sets,
+     * comes from `currentInstant()`, so both sides read one clock.
+     */
     currentTime(): RawBuilder<string>
     /**
-     * The instant the statement runs, on the database's own clock (`clock_timestamp()` in Postgres), where
-     * `currentTime` is the same for the whole transaction: two rows written one after the other keep their order.
+     * The database's own clock, as `currentTime` is without the world clock: `now()` in Postgres, in a deployment and in
+     * the simulated world alike. For a comparison with an instant the server's own clock set (a webhook's expiry), which
+     * the simulated world does not move.
+     */
+    realTime(): RawBuilder<string>
+    /**
+     * The instant the statement runs, on the database's own REAL clock (`clock_timestamp()` in Postgres), where
+     * `currentTime` is the same for the whole transaction: two rows written one after the other keep their order. It
+     * never follows the world clock: it is compared with instants taken from the server's own clock (a write's
+     * deadline, a webhook's expiry), which the simulated world does not move.
      */
     writeTime(): RawBuilder<string>
     /**
@@ -137,6 +150,30 @@ export interface PersonEraserCall {
 /** A person eraser's name: `sssb_erase_person`, or `sssb_erase_from_<table>`; at most Postgres's 63 bytes. */
 const ERASER_NAME = /^sssb_erase_[a-z0-9_]{1,52}$/
 
+/**
+ * The Simulator's world clock, set only by the simulated database (`setWorldClock`, called from `adapters/fake/db.ts`
+ * when that database is used) and never in a deployment: null means the database's own clock.
+ */
+let worldClock: (() => Date) | null = null
+
+/**
+ * Makes `currentTime()` and `currentInstant()` read `clock`, the Simulator's world clock, from here on; `null` returns
+ * them to the database's own. Called by the simulated database alone: a deployment never calls it, so its expiries are
+ * judged on `now()` as before.
+ */
+export function setWorldClock(clock: (() => Date) | null): void {
+    worldClock = clock
+}
+
+/**
+ * The instant `family.currentTime()` stands for, as a `Date`: the world clock under the simulated database, else the
+ * server's own. A module that SETS an expiry later judged by `currentTime()` takes it from here, so a world advanced by
+ * a day does not mint tokens already expired.
+ */
+export function currentInstant(): Date {
+    return worldClock?.() ?? new Date()
+}
+
 const postgresFamily: DbFamily = {
     name: 'postgres',
     // Row-level security: every tenant table's policy compares `tenant_id` with the transaction's tenant setting,
@@ -144,7 +181,8 @@ const postgresFamily: DbFamily = {
     isolation: 'rls',
     json: jsonb,
     lockRow: (query) => query.forUpdate(),
-    currentTime: () => sql<string>`now()`,
+    currentTime: () => (worldClock ? sql<string>`${worldClock().toISOString()}::timestamptz` : sql<string>`now()`),
+    realTime: () => sql<string>`now()`,
     writeTime: () => sql<string>`clock_timestamp()`,
     scopedTenant: () => sql<string>`NULLIF(current_setting('app.current_tenant', true), '')::uuid`,
     keysetSlice: (query, { orderColumn, after, take }) => {

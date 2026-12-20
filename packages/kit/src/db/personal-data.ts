@@ -392,7 +392,7 @@ export async function getPersonalDataRequest(
  * Returns the moved request, or NULL when it was not in any of those states (someone else moved it first, or there is
  * no such request): the caller lost the race and does nothing.
  *
- * - `updated_at` is always set to the database's clock.
+ * - `updated_at` is always set to `family.currentTime()`: the database's clock, or the world clock in a simulated world.
  * - Into `done`, `cancelled` or `expired`, `completed_at` is set unless it already was (an export expiring after it was
  *   done keeps the instant it was done).
  * - Into any finished state the unlinked token is nulled: kept beside the pseudonym, it would tie every value it

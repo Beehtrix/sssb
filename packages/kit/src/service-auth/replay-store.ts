@@ -117,7 +117,7 @@ export function databaseReplayStore(db: DbPort): WebhookReplayStore {
                     conflict
                         .column('key')
                         .doUpdateSet({ expires_at: (eb) => eb.ref('excluded.expires_at') })
-                        .where('webhook_replay_claims.expires_at', '<', family.currentTime()),
+                        .where('webhook_replay_claims.expires_at', '<', family.realTime()),
                 )
                 .returning('key')
                 .executeTakeFirst()
@@ -138,7 +138,7 @@ export function databaseReplayStore(db: DbPort): WebhookReplayStore {
  */
 async function pruneLapsedClaims(db: DbPort): Promise<void> {
     try {
-        await db.getDb().deleteFrom('webhook_replay_claims').where('expires_at', '<', family.currentTime()).execute()
+        await db.getDb().deleteFrom('webhook_replay_claims').where('expires_at', '<', family.realTime()).execute()
     } catch (error) {
         console.warn(
             `SSSB webhook replay store: pruning lapsed claims failed: ${error instanceof Error ? error.message : String(error)}`,

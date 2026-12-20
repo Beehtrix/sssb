@@ -168,6 +168,26 @@ export function isSenderAuthenticated(from: string, verdict: SenderVerdict | nul
 }
 
 /**
+ * Who an inbound message is from, as intake hands it to a handler: `claimedFrom`, the `From` address normalized (or the
+ * header trimmed and lowercased, when it names none), what the message says, for a record or a reply and never for
+ * identity; `senderAuthenticated` (`isSenderAuthenticated`); and `fromEmail`, `claimedFrom` when the sender is
+ * authenticated and null otherwise, the one address a handler may match a person by. One rule for the server's intake
+ * (`@sssb/kit/inbound-email/intake`) and the static demo's twin of it, which takes the Simulator's verdict
+ * (`simulatedSenderVerdict`, or none for a sender composed as unauthenticated).
+ */
+export function inboundSender(
+    from: string,
+    verdict: SenderVerdict | null | undefined,
+): { claimedFrom: string; senderAuthenticated: boolean; fromEmail: string | null } {
+    const claimedFrom = normalizeEmailAddress(from) || from.trim().toLowerCase()
+    // Only a plain address can be authenticated (`plainFromAddress`): not two addresses, a malformed one, a display name
+    // that is not plain, or one that normalizing reads otherwise than by lowercasing it. Authenticated, it is the address
+    // normalized, which is `claimedFrom`.
+    const senderAuthenticated = isSenderAuthenticated(from, verdict)
+    return { claimedFrom, senderAuthenticated, fromEmail: senderAuthenticated ? claimedFrom : null }
+}
+
+/**
  * The address a `From` header names, normalized (`normalizeEmailAddress`), only in one of two plain forms; else ''. The
  * value, with spaces and tabs trimmed (no other whitespace), is either a bare addr-spec, or ends with `<addr-spec>`
  * whose `<` is the last one in the value, after a display name of atext, dots, spaces, tabs, CRs and LFs outside its

@@ -6,6 +6,7 @@ import path from 'node:path'
 import { expect } from 'vitest'
 import { auditSeam } from './audit-seam'
 import { realAuthProvider } from './auth-provider'
+import { simulatedOnlyCheck } from './simulated-only'
 import { secondFactorPage } from './second-factor-page'
 import { authzMutations } from './authz'
 import { appRolesCheck, migrationOrder, rlsPglite } from './db'
@@ -20,6 +21,8 @@ import { checkOptOut, registerChecks } from './register'
 import { seamMap } from './seam-map'
 import { themeContrast } from './theme-contrast'
 import { themeProvider } from './theme-provider'
+import { simulatedPorts } from './simulated-ports'
+import { smsChannel } from './sms-channel'
 import { themeTokens } from './theme-tokens'
 import type { CheckContext, CheckImpl } from './types'
 import { registerTestTmpDirCleanup } from '../tmp-dir'
@@ -46,12 +49,15 @@ const IMPLEMENTATIONS: Readonly<Record<string, CheckImpl>> = {
     'authz-mutations': authzMutations,
     'real-auth-provider': realAuthProvider,
     'second-factor-page': secondFactorPage,
+    'simulated-only': simulatedOnlyCheck,
     'theme-tokens': themeTokens,
+    'simulated-ports': simulatedPorts,
     'theme-contrast': themeContrast,
     'theme-provider': themeProvider,
     'i18n-partition': i18nPartition,
     'i18n-parity': i18nParity,
     'notification-copy': notificationCopyCheck,
+    'sms-channel': smsChannel,
     'rls-pglite': rlsPglite,
     'migration-order': migrationOrder,
     'app-roles': appRolesCheck,

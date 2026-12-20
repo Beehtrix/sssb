@@ -17,8 +17,12 @@ import { useLocale, useTranslations } from 'next-intl'
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import type { PickerChallenge, PickerVerifyResult } from '../components/auth/people-picker'
 import type { SecondFactorKind } from '../components/auth/second-factor-step'
+import type { DemoFillSources } from '../components/demo-fill/context'
+import type { DemoSecret } from '../components/demo-fill'
 import { useDisplayTimeZone } from '../components/time-zone'
+import { SCHEDULER_AUDIT_ACTOR, WEBHOOKS_AUDIT_ACTOR } from '../core/audit'
 import { NO_SECOND_FACTOR } from '../core/second-factor'
+import { simulatedPassword } from '../core/simulated-identity'
 import { demoRequiresSecondFactor } from './second-factor-requirement'
 import { createDemoSecondFactors } from './second-factors'
 import type { ActorLog } from '../components/simulator/actor-runtime'
@@ -42,10 +46,14 @@ import {
     DEMO_INBOUND_DOMAIN,
     formatInboundRecipient,
     type InboundReceivedDetail,
+    inboundSender,
     normalizeEmailAddress,
     normalizeInboundBody,
     parseInboundRecipient,
+    simulatedSenderVerdict,
 } from '../core/inbound-email'
+import { declaredPorts } from '../core/app-ports'
+import { JOB_STATUS_CHANGED_STATUSES, type JobStatus } from '../core/job-status'
 import { DEFAULT_LOCALE, isLocale } from '../core/locale'
 import {
     type NotificationKind,
@@ -75,7 +83,9 @@ import {
     type WebhookEventKind,
     type WebhookEventPayload,
 } from '../core/webhook-events'
+import { isWebhookEventKind } from '../core/webhook-events'
 import { webhookSignatureHeader } from '../core/webhook-signing'
+import { webhookUrlRefusal } from '../core/webhook-url'
 import { createDemoBuilderDriver, createDemoServiceDriver, type DemoServiceScope } from './actor-drivers'
 import type {
     DemoPersonalData,
@@ -323,6 +333,19 @@ function seededMail(initial: DemoWorldOptions['initialMail']): MailItem[] {
     }))
 }
 
+/**
+ * A webhook endpoint the demo will not register, with the code the server's route answers its 400 with: `invalid-url`,
+ * `no-public-address` or `invalid-event-kinds`. The card says the endpoint was not created, as it does for a 400.
+ */
+export class DemoWebhookEndpointRefused extends Error {
+    readonly code: 'invalid-url' | 'no-public-address' | 'invalid-event-kinds'
+    constructor(code: 'invalid-url' | 'no-public-address' | 'invalid-event-kinds') {
+        super(`the webhook endpoint was refused: ${code}`)
+        this.name = 'DemoWebhookEndpointRefused'
+        this.code = code
+    }
+}
+
 export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     const {
         inboundHandlers = {},
@@ -363,6 +386,44 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         [secondFactors],
     )
     const secondFactorClient = useMemo(() => secondFactors.client(() => signedInPerson.current), [secondFactors])
+    // The demo fill's sources: the person a field names (a sign-in's code step, before anyone is signed in), else the
+    // person signed in when the button is pressed. A set-up is only ever the signed-in person's own.
+    const demoFillSources = useMemo<DemoFillSources>(() => {
+        const whose = (secret: DemoSecret) =>
+            ('person' in secret ? secret.person : undefined) ?? signedInPerson.current?.id
+        return {
+            'authenticator-code': {
+                keeper: 'authenticator-app',
+                entry: async (secret) => {
+                    const id = whose(secret)
+                    return id === undefined ? null : secondFactors.currentCode(id)
+                },
+            },
+            'backup-code': {
+                // Where a person keeps the backup codes they were shown.
+                keeper: 'password-manager',
+                entry: async (secret) => {
+                    const id = whose(secret)
+                    return id === undefined ? null : secondFactors.backupCode(id)
+                },
+            },
+            'setup-code': {
+                keeper: 'authenticator-app',
+                entry: async () => {
+                    const id = signedInPerson.current?.id
+                    return id === undefined ? null : secondFactors.setupCode(id)
+                },
+            },
+            // The session's own account's simulated password, for the reverification step before a set-up.
+            password: {
+                keeper: 'password-manager',
+                entry: async () => {
+                    const id = signedInPerson.current?.id
+                    return id === undefined ? null : simulatedPassword(id)
+                },
+            },
+        }
+    }, [secondFactors])
     const [inviteError, setInviteError] = useState<string | null>(null)
     const [activeOrgSlug, setActiveOrgSlug] = useState(DEFAULT_ACTIVE_ORG)
     // The names people saved on their profile, by person id: one person's is never another's.
@@ -471,10 +532,11 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     // active org (orgs never span tenants, so this always agrees with the active org's own site).
     const tenant = findTenant(person ? person.tenantSlug : org.tenantSlug) ?? tenants[0]!
     const name = person ? (displayNames[person.id] ?? person.name) : ''
-    // The demo's session fact: a sign-in's code, a step-up or the Simulator's stand-in, forgotten with the factor.
+    // The demo's session fact, as the configured auth port reads it: passed only by a session that passed a second factor
+    // (a sign-in's code, a step-up, a removal's or a renewal's code, the Simulator's stand-in) of a person who has one.
     const pendingSecondFactor =
         person !== null &&
-        secondFactors.passedAt(person.id) === null &&
+        (secondFactors.passedAt(person.id) === null || secondFactors.state(person.id).factors.length === 0) &&
         demoRequiresSecondFactor(requiredSecondFactor, person, staffOrgSlug)
 
     // Twin of the auth port's sighting: whoever is signed in, and not still owing a second factor, is seen in the team
@@ -825,15 +887,16 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     }
 
     /**
-     * The webhook half of a job's terminal hop, the twin of what the server's recordJobStatus emits: the
-     * job.status_changed webhook to the JOB's org (not the viewer's); an org-less job emits none. A service actor's
-     * completion takes only this half, as its server route calls recordJobStatus alone.
+     * What the server's recordJobStatus emits at a job's hop: the job.status_changed webhook to the JOB's org (not the
+     * viewer's), at every hop `JOB_STATUS_CHANGED_STATUSES` names (into `running`, and to the end); an org-less job
+     * emits none. A job's end calls it as the webhook half of its terminal hop; a service actor's completion takes only
+     * this half, as its server route calls recordJobStatus alone.
      */
     function emitJobWebhook(
         job: { id: string; kind: string; tenantSlug: string; orgSlug: string | null },
-        status: 'completed' | 'failed' = 'completed',
+        status: JobStatus = 'completed',
     ) {
-        if (job.orgSlug === null) return
+        if (job.orgSlug === null || !JOB_STATUS_CHANGED_STATUSES.includes(status)) return
         enqueueWebhookFor({ tenantSlug: job.tenantSlug, orgSlug: job.orgSlug }, 'job.status_changed', {
             jobId: job.id,
             jobKind: job.kind,
@@ -866,6 +929,16 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
      *  REAL core signer; a toggled-failing endpoint fails and re-arms on the SAME backoff the server
      *  uses, marking 'dead' at MAX_DELIVERY_ATTEMPTS. Reads current state from the closure (the house
      *  pattern here, like runDueSchedules). Returns how many were delivered. */
+    /**
+     * When a drain's row happens, on the world clock: real time plus the offset the drain was handed (`worldNowMs` is the
+     * mount time plus it), as `appendAudit`'s default is and the server's rows take the database's world now. Never
+     * `worldNowMs` itself, which stands still between advances; and never the offset's state, which an advance of the
+     * clock has not settled yet when it runs its drains in the same handler.
+     */
+    function drainAt(worldNowMs: number): string {
+        return new Date(Date.now() + (worldNowMs - mountedAtMs)).toISOString()
+    }
+
     function runDueDeliveries(worldNowMs: number): number {
         let delivered = 0
         const attempted = deliveries.map((delivery) => {
@@ -874,7 +947,22 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             }
             const endpoint = endpoints.find((e) => e.id === delivery.endpointId)
             const attempt = delivery.attemptCount + 1
+            /** The server's rows for a delivery's end, by the webhooks writer: which event to which endpoint. */
+            const recordEnd = (action: 'webhook.delivered' | 'webhook.dead', detail: Record<string, unknown>) =>
+                appendAudit(
+                    {
+                        action,
+                        subjectType: 'WebhookDelivery',
+                        subjectId: delivery.id,
+                        actorUserId: WEBHOOKS_AUDIT_ACTOR,
+                        detail: { eventKind: delivery.eventKind, endpointId: delivery.endpointId, ...detail },
+                    },
+                    delivery.tenantSlug,
+                    delivery.orgSlug,
+                    drainAt(worldNowMs),
+                )
             if (!endpoint || !endpoint.enabled) {
+                recordEnd('webhook.dead', { reason: 'endpoint-disabled' })
                 return { ...delivery, status: 'dead', attemptCount: attempt, lastError: 'endpoint disabled' }
             }
             const body = JSON.stringify({
@@ -886,6 +974,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             const signature = webhookSignatureHeader(endpoint.secret, body, Math.floor(worldNowMs / 1000))
             if (!failingEndpoints.has(endpoint.id)) {
                 delivered += 1
+                recordEnd('webhook.delivered', { attempts: attempt })
                 return {
                     ...delivery,
                     status: 'delivered',
@@ -897,6 +986,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                 }
             }
             const dead = attempt >= MAX_DELIVERY_ATTEMPTS
+            if (dead) recordEnd('webhook.dead', { attempts: attempt, reason: 'retries-exhausted' })
             return {
                 ...delivery,
                 status: dead ? 'dead' : 'failed',
@@ -919,7 +1009,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     /**
      * One attempt of a job, the twin of the in-process runner's (../jobs/run-in-process.ts) plus what
      * recordJobStatus arms (../db/jobs.ts). `jobOutcome` says how it ends: completed, or failed with its error.
-     * The timeline gets running at `startMs` and the end 200 ms later. A completion takes the whole terminal hop.
+     * The timeline gets running at `startMs` and the end 200 ms later; the hop into running emits its webhook first,
+     * as recordJobStatus does. A completion takes the whole terminal hop.
      * A failure takes the webhook; when the kind's `jobRetry` has attempts left it also builds the next attempt, a
      * new queued row (`retryOf` the first attempt's id) that waits until world-now plus the kind's delay, and
      * notifies no one; with none left it notifies as the server does. Returns the row as it ended and the armed
@@ -928,6 +1019,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
      */
     function runAttempt(job: DemoJob, startMs: number, worldNowMs: number): { ran: DemoJob; retry: DemoJob | null } {
         const attempt = job.attempt ?? 1
+        // The hop into running, which the server's recordJobStatus emits for too, before the attempt's end.
+        emitJobWebhook(job, 'running')
         const outcome = jobOutcome?.({ kind: job.kind, attempt })
         const running = { status: 'running', at: new Date(startMs).toISOString() }
         const endedAt = new Date(startMs + 200).toISOString()
@@ -1012,8 +1105,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
      * Twin of POST /api/jobs + fakeJobs.start: when the 'jobs-held' knob is on the job stays 'queued'
      * for a later Run-pending step; otherwise its first attempt runs at once (runAttempt), with the full
      * queued → running → completed (or failed) story a few hundred ms apart, exactly like the fake adapter,
-     * and emits what the terminal path emits server-side — the job.status_changed webhook recordJobStatus
-     * sends, and the org-admin notification notifyJobTerminal sends.
+     * and emits what the server emits — the job.status_changed webhook recordJobStatus sends at each hop, and
+     * the org-admin notification notifyJobTerminal sends at the end.
      * DEGRADE: no downloadUrl — the static shell has no server to serve result bytes (physics forbid).
      */
     function startJob(kind: string) {
@@ -1033,6 +1126,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             requestedBy: person?.id ?? null,
             timeline: [{ status: 'queued', at: new Date(now).toISOString() }],
         }
+        // As the route records it with the job: by the person, which kind (never the payload).
+        logAudit('job.submitted', 'Job', job.id, { jobKind: kind })
         // Held jobs stay queued (no terminal transition), so they emit later — from the Run-pending
         // step below, or from an actor completing them.
         if (held) {
@@ -1111,6 +1206,20 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         const newJobs: DemoJob[] = []
         const newEmails: MailItem[] = []
         const held = flags['jobs-held'] ?? false
+        /** The server's `schedule.fired` row: by the scheduler, which kind ran and the job it spawned. */
+        const recordFired = (schedule: ScheduleRowLike, jobId: string) =>
+            appendAudit(
+                {
+                    action: 'schedule.fired',
+                    subjectType: 'JobSchedule',
+                    subjectId: schedule.id,
+                    actorUserId: SCHEDULER_AUDIT_ACTOR,
+                    detail: { jobKind: schedule.kind, jobId },
+                },
+                schedule.tenantSlug,
+                schedule.orgSlug,
+                drainAt(worldNowMs),
+            )
         for (const schedule of fired) {
             // Any kind but the framework's digest is a job of its own kind, queued and run as the server's tick
             // starts it (runAttempt: `jobOutcome`, `jobRetry` and `jobNotify` apply), or left queued while jobs are held.
@@ -1126,6 +1235,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                     requestedBy: null,
                     timeline: [{ status: 'queued', at: iso, message: 'scheduled' }],
                 }
+                recordFired(schedule, job.id)
                 if (held) {
                     newJobs.push(job)
                     continue
@@ -1135,6 +1245,16 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                 continue
             }
             const jobId = crypto.randomUUID()
+            recordFired(schedule, jobId)
+            // The digest's two hops, each emitted as the server's recordJobStatus emits them.
+            const digestJob = {
+                id: jobId,
+                kind: 'digest-email',
+                tenantSlug: schedule.tenantSlug,
+                orgSlug: schedule.orgSlug,
+            }
+            emitJobWebhook(digestJob, 'running')
+            emitJobWebhook(digestJob, 'completed')
             newJobs.push({
                 id: jobId,
                 kind: 'digest-email',
@@ -1220,7 +1340,13 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         (scope: DemoServiceScope, log: ActorLog) =>
             // The service route (POST /api/service/jobs/[id]/status) emits the webhook and notifies no one.
             createDemoServiceDriver(
-                { jobsRef, setJobs, log, onCompleted: (job) => jobCompletedRef.current.webhook(job) },
+                {
+                    jobsRef,
+                    setJobs,
+                    log,
+                    onRunning: (job) => jobCompletedRef.current.webhook(job, 'running'),
+                    onCompleted: (job) => jobCompletedRef.current.webhook(job),
+                },
                 scope,
             ),
         [],
@@ -1228,7 +1354,13 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     const builderDriver = useCallback(
         (serviceManagedOrgSlugs: readonly string[], log: ActorLog) =>
             createDemoBuilderDriver(
-                { jobsRef, setJobs, log, onCompleted: (job) => jobCompletedRef.current.terminal(job) },
+                {
+                    jobsRef,
+                    setJobs,
+                    log,
+                    onRunning: (job) => jobCompletedRef.current.webhook(job, 'running'),
+                    onCompleted: (job) => jobCompletedRef.current.terminal(job),
+                },
                 serviceManagedOrgSlugs,
             ),
         [],
@@ -1362,7 +1494,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             setJobs(erase.jobs)
             setInbound(erase.inbound)
             setInvites(erase.invites)
-            setDirectory((rows) => rows.filter((row) => row.personId !== erased.personId))
+            setDirectory(erase.directory)
+            setDeliveries(erase.deliveries)
             commitTokens(erase.tokens(tokensRef.current))
             requests = erase.requests(requests, request.id)
             appendAudit(
@@ -1464,10 +1597,19 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         },
     }
 
+    // Whether the app keeps storage, as it declares (`params.ports.storage`, through the identity seam's `ports`): the
+    // demo offers and makes a copy of a person's data only where the deployment can, as the server's simulated world does.
+    const appKeepsStorage = declaredPorts().storage !== 'none'
     const personalDataTwin: DemoPersonalData = {
         isOperator: pdActor ? isOperator(pdActor) : false,
         selfView: pdActor
-            ? buildSelfView({ actor: pdActor, policy: personalData.policy, requests: pdRequests, nowMs: worldNowMs() })
+            ? buildSelfView({
+                  actor: pdActor,
+                  policy: personalData.policy,
+                  requests: pdRequests,
+                  nowMs: worldNowMs(),
+                  hasStorage: appKeepsStorage,
+              })
             : null,
         requestExport: async () => {
             const actor = requireActor()
@@ -1479,6 +1621,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                     nowMs: worldNowMs(),
                     policy: personalData.policy,
                     makeArchive: () => makeCopy(actor.person),
+                    hasStorage: appKeepsStorage,
                 }),
             )
         },
@@ -1567,6 +1710,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                     nowMs: worldNowMs(),
                     policy: personalData.policy,
                     makeArchive: () => makeCopy(subject),
+                    hasStorage: appKeepsStorage,
                 }),
             )
         },
@@ -1619,7 +1763,12 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             pushNotice(tSimulator('noticeInboundSent', { status: tSimulator('inboundStatus_unmatched') }))
             return null
         }
-        const fromEmail = normalizeEmailAddress(input.from) || input.from.trim().toLowerCase()
+        // Who it is from, by the server's rule (`inboundSender`), over the Simulator's verdict: signed by its own domain
+        // unless composed as not, as the server's compose route takes it.
+        const sender = inboundSender(
+            input.from,
+            input.senderAuthenticated === false ? null : simulatedSenderVerdict(input.from),
+        )
         const bodyText = normalizeInboundBody(input.body)
         // The inbound ROW keeps real time, as the server's inbound_emails.created_at does (the database's own
         // now()); its AUDIT rows take the world clock, through appendAudit's default.
@@ -1651,7 +1800,9 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                             p.tenantSlug === seedOrg.tenantSlug &&
                             p.memberships.some((m) => m.orgSlug === seedOrg.slug),
                     ),
-                    fromEmail,
+                    fromEmail: sender.fromEmail,
+                    claimedFrom: sender.claimedFrom,
+                    senderAuthenticated: sender.senderAuthenticated,
                     subject: input.subject,
                     bodyText,
                     recordAudit: (entry) => appendAudit(entry, seedOrg.tenantSlug, seedOrg.slug),
@@ -1676,7 +1827,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             {
                 id,
                 toEmail: normalizeEmailAddress(to) || to,
-                fromEmail,
+                // The row keeps what the message claims, as the server's does.
+                fromEmail: sender.claimedFrom,
                 subject: input.subject,
                 status,
                 handler: handlerClaimed,
@@ -1963,6 +2115,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             setTeam(next)
             setInvites((prev) => prev.filter((i) => i.id !== invite.id))
             setInvitedViewpoint(null)
+            secondFactors.endSession(own.id)
             setPerson(withTeamOverlay(own, next))
             setActiveOrgSlug(invite.orgSlug)
             // The clickwrap on join, as the server's accept route records it for an existing account too.
@@ -1984,6 +2137,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         setDynamicPeople((prev) => [...prev, newPerson])
         setInvites((prev) => prev.filter((i) => i.id !== invite.id))
         setInvitedViewpoint(null)
+        // Accepting is their sign-in: it starts their session's reverification window.
+        secondFactors.endSession(newPerson.id)
         setPerson(newPerson)
         setActiveOrgSlug(invite.orgSlug)
         recordJoinAcceptances(newPerson.id, joinTenant)
@@ -2425,6 +2580,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         },
         secondFactorClient,
         authenticatorCode,
+        demoFillSources,
         signOut,
         saveProfile,
 
@@ -2487,6 +2643,14 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         newWebhookSecret,
         dismissNewWebhookSecret: () => setNewWebhookSecret(null),
         createEndpoint: ({ url, eventKinds }) => {
+            // Refused where the server's route answers 400, with the same codes: the URL as the server judges it before
+            // DNS (`@sssb/kit/core/webhook-url`; the demo has no resolver, so a name is accepted, as a simulated server
+            // accepts it), then the kinds, a non-empty set of registered ones.
+            const refused = webhookUrlRefusal(url)
+            if (refused) throw new DemoWebhookEndpointRefused(refused)
+            if (eventKinds.length === 0 || !eventKinds.every(isWebhookEventKind)) {
+                throw new DemoWebhookEndpointRefused('invalid-event-kinds')
+            }
             const id = crypto.randomUUID()
             const secret = makeWebhookSecret()
             setEndpoints((prev) => [

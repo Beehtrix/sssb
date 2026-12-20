@@ -75,7 +75,7 @@ export async function getNotificationsForRecipient(
             .execute()
         const unreadRow = await trx
             .selectFrom('notifications')
-            .select((eb) => eb.fn.countAll<number>().as('n'))
+            .select((eb) => eb.fn.countAll<string>().as('n'))
             .where('recipient_user_id', '=', recipientUserId)
             .where('read_at', 'is', null)
             .executeTakeFirst()

@@ -749,6 +749,118 @@ export function heldUnitScripts(scripts, runBy) {
 }
 
 /**
+ * The root script a pnpm command line runs, when the line is `pnpm <script>` or `pnpm run <script>` and nothing else
+ * (no filter, no option, no argument passed on); null for any other line.
+ * @param {readonly string[]} args pnpm's arguments
+ * @param {Record<string, string>} scripts the workspace root's scripts
+ */
+export function rootScriptRun(args, scripts) {
+    const name = args.length === 1 ? args[0] : args.length === 2 && args[0] === 'run' ? args[1] : undefined
+    return name !== undefined && Object.hasOwn(scripts, name) ? name : null
+}
+
+/**
+ * Vitest's options that add its JSON report to its default output, passed after a root script's name (they reach
+ * Vitest through `sssb check-tmpdir-leak`).
+ * @param {string} report
+ */
+export const heldReporterArgs = (report) => ['--reporter=default', '--reporter=json', `--outputFile.json=${report}`]
+
+/** pnpm's options that choose which packages a command runs in, and whether it may choose none, with a value or not. */
+const SELECTING_OPTIONS = new Map([
+    ['--filter', true],
+    ['-F', true],
+    ['--filter-prod', true],
+    ['--fail-if-no-match', false],
+])
+
+/**
+ * A script run in the packages a filter selects, `pnpm --filter <selector> [options] [run] <script>`: the options that
+ * select the packages (SELECTING_OPTIONS, as a `pnpm <selection> list` takes them; run-only options such as
+ * `--parallel` or `--if-present` dropped) and the script; null for any line without a `--filter` (or `-F`), or one
+ * ending in an option.
+ * @param {readonly string[]} args pnpm's arguments
+ * @returns {{ selection: string[], script: string } | null}
+ */
+export function filteredRun(args) {
+    const script = args.at(-1)
+    if (script === undefined || script.startsWith('-')) return null
+    /** @type {string[]} */
+    const selection = []
+    for (let i = 0; i < args.length - 1; i += 1) {
+        const arg = /** @type {string} */ (args[i])
+        const [name] = arg.split('=', 1)
+        const takesValue = SELECTING_OPTIONS.get(/** @type {string} */ (name))
+        if (takesValue === undefined) continue
+        selection.push(arg)
+        if (takesValue && !arg.includes('=') && i + 1 < args.length - 1)
+            selection.push(/** @type {string} */ (args[(i += 1)]))
+    }
+    if (!selection.some((arg) => /^(?:--filter(?:-prod)?|-F)(?:=|$)/.test(arg))) return null
+    return { selection, script }
+}
+
+/**
+ * What the generated shape's pnpm shim does with a command line run at the workspace root. A root script the policy
+ * holds runs with Vitest's JSON report added (`held`), so the run that verify makes is the one the conformance check
+ * reads; a root script it skips, or a filtered run of a script it skips that way (`skipFiltered`), is recorded and not
+ * run (`skip`); any other line runs as it is (`pass`), and so does every line run anywhere but the root (the caller's
+ * test).
+ * @param {readonly string[]} args pnpm's arguments
+ * @param {Record<string, string>} scripts the workspace root's scripts
+ * @param {{ held?: Record<string, string>, skip?: readonly string[], skipFiltered?: readonly string[] }} policy
+ *   `held`: each held script's report file
+ * @returns {{ action: 'pass' | 'skip' | 'held', script: string | null, report?: string }}
+ */
+export function shimDecision(args, scripts, policy) {
+    const script = rootScriptRun(args, scripts)
+    if (script === null) {
+        const filtered = filteredRun(args)
+        if (filtered !== null && policy.skipFiltered?.includes(filtered.script)) return { action: 'skip', script }
+        return { action: 'pass', script }
+    }
+    const report = policy.held?.[script]
+    if (report !== undefined) return { action: 'held', script, report }
+    if (policy.skip?.includes(script)) return { action: 'skip', script }
+    return { action: 'pass', script }
+}
+
+/**
+ * VERIFY RAN EVERY GATE, ONCE: the root scripts `pnpm verify` ran, in order, as the shim recorded them. Each gate's
+ * script (`runBy`, from verifyGateProblems; not a command verify runs inline) must be among them, so the run proves what
+ * the static reading claims; and none may run twice, which would run its checks twice.
+ * @param {readonly string[]} ran
+ * @param {Map<string, string>} runBy
+ */
+export function verifyRunProblems(ran, runBy) {
+    const problems = []
+    for (const [gate, script] of runBy) {
+        if (script !== 'verify' && !ran.includes(script)) problems.push(`verify did not run ${script} (${gate})`)
+    }
+    /** @type {Map<string, number>} */
+    const counts = new Map()
+    for (const script of ran) counts.set(script, (counts.get(script) ?? 0) + 1)
+    for (const [script, count] of counts) if (count > 1) problems.push(`verify ran ${script} ${count} times`)
+    return problems
+}
+
+/**
+ * A CI JOB RUNS WHAT VERIFY RAN: the root scripts a job of the reusable workflow ran (`sssb ci lint-typecheck-unit`,
+ * under the shim, which records them and runs none), each one `pnpm verify` already ran, as an adopter's verify and CI
+ * run the same scripts. A job that runs no root script, or one verify did not run, is a problem: that script's checks
+ * would go unrun.
+ * @param {string} job
+ * @param {readonly string[]} jobRan
+ * @param {readonly string[]} verifyRan
+ */
+export function jobRunProblems(job, jobRan, verifyRan) {
+    if (jobRan.length === 0) return [`${job} ran no root script`]
+    return [...new Set(jobRan)]
+        .filter((script) => !verifyRan.includes(script))
+        .map((script) => `${job} runs ${script}, which verify did not run`)
+}
+
+/**
  * THE GENERATED PINS AGREE (ADR-0014 P13): the generated workflow calls SSSB's reusable workflow at exactly one full
  * commit SHA; the generated `.claude/settings.json` declares exactly one marketplace from that repository, pinned to that
  * same commit, and enables the plugin (`<plugin>@<that marketplace>`) from it; the packed `@sssb/kit`'s release stamp

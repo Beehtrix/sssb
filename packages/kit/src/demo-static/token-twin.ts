@@ -1,3 +1,4 @@
+import { exportRow } from '../core/personal-data-copy'
 import type { PersonalTokenRevokedReason, PersonalTokenRow } from '../db/personal-tokens'
 
 /**
@@ -19,8 +20,8 @@ export const DEMO_TOKENS_MAX_DAILY = 50
 /** The server's `PERSONAL_TOKEN_MAX_DAYS`, mirrored (a test holds the two equal): the longest expiry, in days. */
 export const DEMO_TOKEN_MAX_DAYS = 366
 
-/** The server's `PERSONAL_TOKENS_LISTED`, mirrored: the most revoked or expired tokens a list holds. */
-const DEMO_TOKENS_LISTED = 100
+/** The server's `PERSONAL_TOKENS_LISTED`, mirrored (a test holds the two equal): the most revoked or expired tokens a list holds. */
+export const DEMO_TOKENS_LISTED = 100
 
 /** The server's label limit (`PERSONAL_TOKEN_LABEL_MAX`), mirrored. */
 const LABEL_MAX = 100
@@ -212,13 +213,15 @@ export function demoTokenExportRows(rows: readonly DemoToken[], personId: string
     return rows
         .filter((row) => row.personId === personId)
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.seq - b.seq)
-        .map((row) => ({
-            org_id: row.orgSlug,
-            label: row.label,
-            created_at: row.createdAt,
-            expires_at: row.expiresAt,
-            last_used_at: row.lastUsedAt,
-            revoked_at: row.revokedAt,
-            revoked_reason: row.revokedReason,
-        }))
+        .map((row) =>
+            exportRow('personalTokens', {
+                org_id: row.orgSlug,
+                label: row.label,
+                created_at: row.createdAt,
+                expires_at: row.expiresAt,
+                last_used_at: row.lastUsedAt,
+                revoked_at: row.revokedAt,
+                revoked_reason: row.revokedReason,
+            }),
+        )
 }

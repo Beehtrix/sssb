@@ -564,6 +564,21 @@ describe('the subsystem tabs', () => {
         const after = (await (await call('inbound')).json()) as SimulatorInbound
         expect(after.inbound.map((row) => row.subject)).toContain('Bollard seven is loose')
 
+        // Composed as not signed by its domain, the same member's mail reaches the handler with no sender to match: the
+        // fixture's handler files it unmatched, as a deployment does for a domain that does not sign its mail.
+        const unsigned = await call('inbound/compose', {
+            json: {
+                from: 'bo.deckhand@example.test',
+                tenantSlug: 'harbor',
+                orgSlug: 'depot',
+                handler: 'support',
+                subject: 'Unsigned',
+                body: '',
+                senderAuthenticated: false,
+            },
+        })
+        expect(await unsigned.json()).toMatchObject({ outcome: { status: 'unmatched', handler: 'support' } })
+
         // A handler the app does not register is intake's to judge: kept, unmatched, never a server error.
         const unknown = await call('inbound/compose', {
             json: {

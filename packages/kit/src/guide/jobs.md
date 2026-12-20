@@ -13,6 +13,11 @@ Read this before adding or changing a job kind, its handler, its schedule, its r
   your build harness builds the handler's context, so it sets `notify` itself, over `makeNotifyDeps()`
   (`@sssb/kit/server-lib/notify-deps`) with `notifyMember` and `notifyAdmins`, or the handler tells nobody. A test that
   calls a handler directly passes its own, or none.
+- A job handler, like an inbound-email handler, invites no one: the identity provider invites only from a signed-in
+  person's session, and a handler has none. `ctx.auth.createInvite` is refused (`ForbiddenError`) in every mode, and
+  `sendOrgInvite` (`@sssb/kit/server-lib/invite`) called from a handler fails deployed, though under a multi tenancy it
+  works in `pnpm dev`. Invite from a route the person calls, as the kit's `inviteToTeamPOST` (the teams-and-audit
+  topic).
 - A job handler reaches the app's own ports, or an outside tool's client, through `ctx.app`: what the server-only seam,
   `src/app-config/server.ts`, exports as `appContext`. Never import them in a handler, not even with `await import()`:
   the jobs seam that registers it is in the browser's graph too (a client component that imports
@@ -68,3 +73,9 @@ Read this before adding or changing a job kind, its handler, its schedule, its r
   team has no admin to tell (a fixed org source, `params.auth`, has none), the job's end reaches the person who started
   it, and a job submitted without one reaches no one. Under a fixed org source SSSB's `Job` rule admits no one (its
   roles are `none` and `restricted`), so authorize such a submission on a subject of your own.
+- Under `pnpm dev` a job runs to its end inside the request that submitted it, where the CodeBuild runner leaves it
+  queued until its build reports. The `jobs-held` flag (the Simulator's Snapshots tab) leaves it queued for the Jobs
+  tab's Run pending to step forward, and the simulated world has no sweep: nothing fails a job as lost, and the path
+  that does, retries it as `jobRetry` allows and notifies on `jobNotify: 'failure'` cannot be walked in dev. Test it
+  against the runner's own functions, as the kit's tests do. The table "Where simulated mode differs" (the
+  tests-and-dev-loop topic) lists the rest.

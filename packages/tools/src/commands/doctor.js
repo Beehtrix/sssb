@@ -1017,15 +1017,18 @@ function knip(root, apps, packages) {
 }
 
 /**
- * Reports, never fails, an app that cannot give a person a copy of their data: its `config/params.ts` declares
- * `ports.storage` `none`, so there is nowhere to keep one (safeinsights/sssb#101). Nothing for an app that stores files,
- * or has no params file; "not checked" when the file does not say.
+ * Reports, never fails, an app that cannot give a person a copy of their data: it declares `ports.storage` `none`, so
+ * there is nowhere to keep one (safeinsights/sssb#101). Read from `config/ports.ts` where the app has one, else from
+ * `config/params.ts`. Nothing for an app that stores files, or has neither file; "not checked" when the file does not
+ * say.
  * @param {string} root
  * @param {string} app
  * @returns {Result[]}
  */
 function exportAvailability(root, app) {
-    const file = path.join(app, 'config', 'params.ts')
+    const portsFile = path.join(app, 'config', 'ports.ts')
+    const file = existsSync(portsFile) ? portsFile : path.join(app, 'config', 'params.ts')
+    const named = `config/${path.basename(file)}`
     const found = exportStorage(existsSync(file) ? readFileSync(file, 'utf8') : null)
     const where = path.relative(root, app) || '(the workspace root)'
     if (found === 'none') {
@@ -1033,13 +1036,13 @@ function exportAvailability(root, app) {
             {
                 status: 'report',
                 title:
-                    `${where}: export is unavailable: config/params.ts declares ports.storage 'none', so a person ` +
+                    `${where}: export is unavailable: ${named} declares ports.storage 'none', so a person ` +
                     'cannot be given a copy of their data (set a store to offer it)',
             },
         ]
     }
     if (found === 'unknown') {
-        return [{ status: 'report', title: `${where}: export: not checked: config/params.ts says no ports.storage` }]
+        return [{ status: 'report', title: `${where}: export: not checked: ${named} says no ports.storage` }]
     }
     return []
 }

@@ -13,7 +13,8 @@
 # tests) and the cheap gates (release-plan, changeset-required, secret-scan, repo-checks' bidi scan) have no fast path.
 #
 # The answer is false, and every job does its whole work, unless all of this holds:
-#   - the event is `pull_request` (a push to main, the release path, always runs everything);
+#   - the event is `pull_request` (a push, to main, the release path, or to an integration branch, always runs
+#     everything);
 #   - HEAD is the pull request's merge commit, two parents, as actions/checkout leaves it for `pull_request`. Its
 #     first parent is the base branch's tip when the run started, so the diff is what the pull request changes on top
 #     of the CURRENT base: a branch brought up to date gets a new run, judged on its new merge commit;

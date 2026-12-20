@@ -1,9 +1,16 @@
 // @vitest-environment node
 import { rmSync } from 'node:fs'
 import path from 'node:path'
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
+import { formatBackupCode } from '../core/second-factor'
 import { totpCode } from '../core/totp'
 import { makeTestTmpDir } from '../testing/tmp-dir'
+import {
+    REVERIFICATION_SCENARIOS,
+    SESSION_AGE_MINUTES,
+    scenarioName,
+    walk,
+} from '../adapters/reverification.test.table'
 
 // The simulated identity provider's second-factor routes, through the Simulator's catch-all (./simulator-api.ts), with
 // the same throwaway data directory, mocked cookie jar and run-mode switch as ./simulator-api.test.ts. Every route acts
@@ -89,6 +96,7 @@ beforeEach(async () => {
     cookieStore.clear()
     const { dataDir } = await import('../adapters/fake/data-dir')
     rmSync(path.join(dataDir('auth'), 'second-factor.json'), { force: true })
+    rmSync(path.join(dataDir('auth'), 'backup-code-notebook.json'), { force: true })
 })
 
 const ROUTES: [string, unknown][] = [
@@ -360,5 +368,252 @@ describe('the People tab readout (the world control)', () => {
     test('is 404 when the world is not simulated', async () => {
         mode.simulated = false
         expect((await call('second-factor/code?person=person:fixture-lead')).status).toBe(404)
+    })
+})
+
+describe("the demo fill's codes (the world control)", () => {
+    async function codeOf(query: string): Promise<string | null> {
+        const response = await call(`second-factor/code?${query}`)
+        expect(response.status).toBe(200)
+        return ((await response.json()) as { code: string | null }).code
+    }
+
+    test("without a person, the session's own: the code their app shows now, and nobody's when signed out", async () => {
+        await signInAs('fixture-lead')
+        expect(await codeOf('kind=authenticator')).toBeNull()
+        await enrolThroughRoutes()
+        const code = await codeOf('kind=authenticator')
+        expect(code).toMatch(/^\d{6}$/)
+        // The default kind is the authenticator's.
+        expect(await codeOf('')).toBe(code)
+        const { checkProof } = await import('../adapters/fake/second-factor-store')
+        expect(await checkProof('fixture-lead', { code: code! })).toEqual({ ok: true })
+
+        cookieStore.clear()
+        expect(await codeOf('kind=authenticator')).toBeNull()
+        expect(await codeOf('kind=backup')).toBeNull()
+        expect(await codeOf('kind=setup')).toBeNull()
+    })
+
+    test("a set-up: the code for the pending secret, which finishes it; only ever the session's own", async () => {
+        await signInAs('fixture-lead')
+        expect(await codeOf('kind=setup')).toBeNull()
+        const started = (await (await call('second-factor/start', {})).json()) as { value: { secret: string } }
+        const code = await codeOf('kind=setup')
+        expect(code).toBe(totpCode(started.value.secret, Date.now()))
+        expect((await call('second-factor/confirm', { code })).status).toBe(200)
+        // Set up: nothing is pending any more.
+        expect(await codeOf('kind=setup')).toBeNull()
+        expect((await call('second-factor/code?kind=setup&person=person:fixture-lead')).status).toBe(400)
+    })
+
+    test("the password: the session's own account's simulated one, never another person's", async () => {
+        const { simulatedPassword } = await import('../core/simulated-identity')
+        await signInAs('fixture-crew')
+        expect(await codeOf('kind=password')).toBe(simulatedPassword('fixture-crew'))
+        expect((await call('second-factor/code?kind=password&person=person:fixture-lead')).status).toBe(400)
+        cookieStore.clear()
+        expect(await codeOf('kind=password')).toBeNull()
+    })
+
+    test("a session that lacks only a required second factor is the session's own person, who sets one up", async () => {
+        await signInAs('fixture-lead')
+        const started = (await (await call('second-factor/start', {})).json()) as { value: { secret: string } }
+        // Signed in but for the factor the deployment requires: `getCurrentUser` answers no one, the pending check them.
+        cookieStore.clear()
+        const { auth } = await import('../adapters/index')
+        const pending = auth as { pendingSecondFactor?: () => Promise<{ id: string; email: string } | null> }
+        pending.pendingSecondFactor = async () => ({ id: 'fixture-lead', email: await emailOf('fixture-lead') })
+        try {
+            expect(await codeOf('kind=setup')).toBe(totpCode(started.value.secret, Date.now()))
+        } finally {
+            delete pending.pendingSecondFactor
+        }
+        expect(await codeOf('kind=setup')).toBeNull()
+    })
+
+    test('a backup code the person wrote down, unspent and of the current set; the store keeps only hashes', async () => {
+        await signInAs('fixture-lead')
+        const { backupCodes } = await enrolThroughRoutes()
+        // As the backup-codes panel showed them, which is how the person wrote them down.
+        const shown = (codes: string[]) => codes.map(formatBackupCode)
+        const first = await codeOf('kind=backup')
+        expect(shown(backupCodes)).toContain(first)
+
+        const { checkProof } = await import('../adapters/fake/second-factor-store')
+        expect(await checkProof('fixture-lead', { code: first!, kind: 'backup' })).toEqual({ ok: true })
+        const next = await codeOf('kind=backup')
+        expect(next).not.toBe(first)
+        expect(shown(backupCodes)).toContain(next)
+
+        // A renewal replaces the set: no earlier code is offered again.
+        const renewed = await call('second-factor/backup-codes', {
+            proof: { code: next!, kind: 'backup' },
+        })
+        const fresh = ((await renewed.json()) as { value: { backupCodes: string[] } }).value.backupCodes
+        const offered = await codeOf('kind=backup')
+        expect(shown(fresh)).toContain(offered)
+        expect(shown(backupCodes)).not.toContain(offered)
+
+        // The provider's store still holds no code; the notebook is the person's, beside it.
+        const { readFileSync } = await import('node:fs')
+        const { dataDir } = await import('../adapters/fake/data-dir')
+        const stored = readFileSync(path.join(dataDir('auth'), 'second-factor.json'), 'utf8')
+        for (const code of fresh) expect(stored).not.toContain(code)
+    })
+
+    test('a notebook that cannot be read fails no change of the factor, and is written afresh', async () => {
+        const { writeFileSync } = await import('node:fs')
+        const { dataDir } = await import('../adapters/fake/data-dir')
+        writeFileSync(path.join(dataDir('auth'), 'backup-code-notebook.json'), '{ not json')
+        await signInAs('fixture-lead')
+        const { backupCodes } = await enrolThroughRoutes()
+        expect(backupCodes.map(formatBackupCode)).toContain(await codeOf('kind=backup'))
+    })
+
+    test("a sign-in's code step names the person, who has no session yet", async () => {
+        await signInAs('fixture-lead')
+        const { backupCodes } = await enrolThroughRoutes()
+        cookieStore.clear()
+        expect(backupCodes.map(formatBackupCode)).toContain(await codeOf('kind=backup&person=person:fixture-lead'))
+        expect(await codeOf('kind=authenticator&person=person:fixture-lead')).toMatch(/^\d{6}$/)
+        expect(await codeOf('kind=backup&person=person:fixture-hand')).toBeNull()
+        expect((await call('second-factor/code?kind=backup&person=person:nobody')).status).toBe(400)
+        expect((await call('second-factor/code?kind=pin')).status).toBe(400)
+    })
+
+    test('nothing once the factor is removed, and an erasure that forgets the factor drops the notebook page', async () => {
+        await signInAs('fixture-lead')
+        const { backupCodes } = await enrolThroughRoutes()
+        const removed = await call('second-factor/remove', { proof: { code: backupCodes[0]!, kind: 'backup' } })
+        expect(removed.status).toBe(200)
+        expect(await codeOf('kind=backup')).toBeNull()
+        // The codes are worth nothing now, and their page of the notebook went with them.
+        const notebook = path.join(
+            (await import('../adapters/fake/data-dir')).dataDir('auth'),
+            'backup-code-notebook.json',
+        )
+        expect(JSON.parse((await import('node:fs')).readFileSync(notebook, 'utf8'))).toEqual({})
+
+        await enrolThroughRoutes()
+        const { forgetSecondFactor } = await import('../adapters/fake/second-factor-store')
+        await forgetSecondFactor('fixture-lead')
+        const { readFileSync } = await import('node:fs')
+        const { dataDir } = await import('../adapters/fake/data-dir')
+        expect(JSON.parse(readFileSync(path.join(dataDir('auth'), 'backup-code-notebook.json'), 'utf8'))).toEqual({})
+    })
+})
+
+describe("the reverification window (Clerk's, as SSSB models it)", () => {
+    const ELEVEN_MINUTES = 11 * 60_000
+
+    /** Signs `personId` in now, then moves the clock `ms` on. */
+    async function signedInAgo(personId: string, ms: number): Promise<void> {
+        await signInAs(personId)
+        vi.setSystemTime(Date.now() + ms)
+    }
+
+    const outcomeOf = async (response: Response) => ({ status: response.status, body: await response.json() })
+
+    beforeEach(() => {
+        vi.useFakeTimers({ toFake: ['Date'] })
+    })
+    afterEach(() => {
+        vi.useRealTimers()
+        delete process.env['SIMULATED_REVERIFICATION_MINUTES']
+    })
+
+    test('a set-up inside the window asks nothing', async () => {
+        await signedInAgo('fixture-crew', 9 * 60_000)
+        expect((await outcomeOf(await call('second-factor/start', {}))).body).toMatchObject({ status: 'done' })
+    })
+
+    test('a set-up past it asks for the password, refuses a wrong one uncounted, and goes on with the right one', async () => {
+        await signedInAgo('fixture-crew', ELEVEN_MINUTES)
+        expect(await outcomeOf(await call('second-factor/start', {}))).toEqual({
+            status: 200,
+            body: { status: 'confirm', needs: ['password'] },
+        })
+        // Wrong passwords are refused as a wrong code would be, and never lock the person out.
+        for (let i = 0; i < 7; i++) {
+            expect(await outcomeOf(await call('second-factor/start', { proof: { password: 'nope' } }))).toEqual({
+                status: 422,
+                body: { status: 'refused', reason: 'invalid-code' },
+            })
+        }
+        const { simulatedPassword } = await import('../core/simulated-identity')
+        const right = await call('second-factor/start', { proof: { password: simulatedPassword('fixture-crew') } })
+        expect((await outcomeOf(right)).body).toMatchObject({ status: 'done', value: { secret: expect.any(String) } })
+        // The password is the session's fresh check: the next set-up asks nothing, and it is no second factor.
+        expect((await outcomeOf(await call('second-factor/start', {}))).body).toMatchObject({ status: 'done' })
+        const { fakeAuth } = await import('../adapters/fake/auth')
+        expect(await fakeAuth.getCurrentUser()).not.toHaveProperty('sessionSecondFactor')
+    })
+
+    test('a proof that is not a password is a malformed body', async () => {
+        await signedInAgo('fixture-crew', ELEVEN_MINUTES)
+        for (const proof of [{ password: 7 }, 'secret', { password: 'x'.repeat(257) }]) {
+            expect((await call('second-factor/start', { proof })).status, JSON.stringify(proof)).toBe(400)
+        }
+    })
+
+    test('the window is SIMULATED_REVERIFICATION_MINUTES when it is set', async () => {
+        process.env['SIMULATED_REVERIFICATION_MINUTES'] = '30'
+        await signedInAgo('fixture-crew', ELEVEN_MINUTES)
+        expect((await outcomeOf(await call('second-factor/start', {}))).body).toMatchObject({ status: 'done' })
+        vi.setSystemTime(Date.now() + 20 * 60_000)
+        expect((await outcomeOf(await call('second-factor/start', {}))).body).toEqual({
+            status: 'confirm',
+            needs: ['password'],
+        })
+    })
+
+    test('a removal asks one code inside the window and past it, and the code refreshes the session', async () => {
+        await signInAs('fixture-lead')
+        const { secret } = await enrolThroughRoutes()
+        vi.setSystemTime(Date.now() + ELEVEN_MINUTES)
+        const { fakeAuth } = await import('../adapters/fake/auth')
+        expect((await fakeAuth.getCurrentUser())?.sessionSecondFactor).toBeUndefined()
+        expect((await outcomeOf(await call('second-factor/remove', {}))).body).toEqual({
+            status: 'confirm',
+            needs: ['code'],
+        })
+        const removed = await call('second-factor/remove', { proof: { code: totpCode(secret, Date.now()) } })
+        expect((await outcomeOf(removed)).body).toEqual({ status: 'done' })
+        expect((await fakeAuth.getCurrentUser())?.sessionSecondFactor).toEqual({ ageMinutes: 0 })
+    })
+})
+
+describe('the reverification table, which the real client walks the same way (SSSB’s model of Clerk)', () => {
+    /** The simulated client, its `fetch` answered by the Simulator's catch-all, as the browser's would be. */
+    async function simulatedClient() {
+        vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+            const { simulatorApi } = await import('./simulator-api')
+            const route = url.slice(`${ORIGIN}/`.length)
+            return simulatorApi(new Request(url, init), { params: Promise.resolve({ path: route.split('/') }) })
+        })
+        const { simulatedSecondFactorClient } = await import('../adapters/fake/second-factor-client')
+        return simulatedSecondFactorClient(`${ORIGIN}/second-factor`)
+    }
+
+    beforeEach(() => {
+        vi.useFakeTimers({ toFake: ['Date'] })
+    })
+    afterEach(() => {
+        vi.useRealTimers()
+        vi.unstubAllGlobals()
+    })
+
+    test.each(REVERIFICATION_SCENARIOS.map((row) => [scenarioName(row), row] as const))('%s', async (_, row) => {
+        await signInAs('fixture-crew')
+        const secret = row.person === 'authenticator' ? (await enrolThroughRoutes()).secret : null
+        vi.setSystemTime(Date.now() + SESSION_AGE_MINUTES[row.age] * 60_000)
+        const { simulatedPassword } = await import('../core/simulated-identity')
+        const walked = await walk(await simulatedClient(), row.action, (needs) =>
+            needs.includes('password')
+                ? { password: simulatedPassword('fixture-crew') }
+                : { code: totpCode(secret ?? '', Date.now()) },
+        )
+        expect(walked).toEqual({ asked: row.asks, ended: 'done' })
     })
 })
