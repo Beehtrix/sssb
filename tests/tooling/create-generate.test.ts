@@ -457,6 +457,16 @@ describe('@sssb/create: the generated workspace', () => {
         expect(read(ws, '.github/scripts/secret-scan-range.sh')).toBe(
             readFileSync(path.join(REPO, '.github/scripts/secret-scan-range.sh'), 'utf8'),
         )
+        // setup-node between the scan and the check runs nothing in the checkout: no package-manager cache in either
+        const setupNode = (text: string) =>
+            (
+                parseYaml(text) as {
+                    jobs: Record<string, { steps: { uses?: string; with?: Record<string, unknown> }[] }>
+                }
+            ).jobs['secret-scan']?.steps.find((s) => s.uses?.startsWith('actions/setup-node@'))?.with
+        const ourSetup = setupNode(readFileSync(path.join(REPO, '.github/workflows/checks.yml'), 'utf8'))
+        expect(ourSetup?.['package-manager-cache']).toBe(false)
+        expect(setupNode(read(ws, '.github/workflows/checks.yml'))).toEqual(ourSetup)
     })
 
     // "No leaks found" cannot tell a narrow allowlist from a hole (safeinsights/sssb#827): the job runs SSSB's allowlist

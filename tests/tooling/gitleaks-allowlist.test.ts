@@ -718,6 +718,25 @@ describe('the wide-text pass', () => {
         expect(await wideText(root, range.split('..')[0]!)).toEqual([])
     })
 
+    // A git that cannot be run, or dies partway through its diff, fails the pass: the runs read so far are not all of
+    // the range's.
+    it('fails, never passing on what it read, when git is missing or killed partway', async () => {
+        const { root, range } = repository()
+        const bin = makeTestTmpDir('wide-fake-git-')
+        const fake = path.join(bin, 'git')
+        writeFileSync(fake, "#!/bin/sh\nprintf 'commit %040d\\n' 0\nkill -9 $$\n")
+        chmodSync(fake, 0o755)
+        const saved = process.env.PATH
+        try {
+            process.env.PATH = `${bin}${path.delimiter}${saved ?? ''}`
+            await expect(wideText(root, range)).rejects.toThrow(/wide-text pass exited SIGKILL/)
+            process.env.PATH = makeTestTmpDir('wide-no-git-')
+            await expect(wideText(root, range)).rejects.toThrow(/wide-text pass did not run: .*ENOENT/)
+        } finally {
+            process.env.PATH = saved
+        }
+    })
+
     it('says why when git cannot read the range', async () => {
         const { root } = repository()
         await expect(wideText(root, `${'f'.repeat(40)}..${'e'.repeat(40)}`)).rejects.toThrow(

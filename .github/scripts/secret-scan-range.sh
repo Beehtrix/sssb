@@ -13,9 +13,9 @@
 #                 It also fails unless the default branch is one the workflow's push trigger names (PUSH_BRANCHES,
 #                 below): a repository whose default branch was renamed (`trunk`) would otherwise never scan a push
 #                 to it, with every pull request's scan still green.
-#   push          HEAD: the whole history of the branch that was pushed (`main`, `integration` or an `int-*` branch:
-#                 the workflow's push trigger names no other), never `--all`, so whatever reaches `main` is still
-#                 scanned in full.
+#   push          HEAD: the whole history of the branch that was pushed (one the workflow's push trigger names: in
+#                 SSSB's own repository `main`, `integration` or an `int-*` branch), never `--all`, so whatever reaches
+#                 the default branch is still scanned in full.
 #   anything else fails: a new trigger decides its own range here, in review, rather than silently scanning
 #                 everything (the failure this script exists to end) or nothing.
 #
@@ -61,7 +61,7 @@ pushed() {
     for branch in "${branches[@]}"; do
         [[ "$branch" == "$DEFAULT_BRANCH" ]] && return 0
     done
-    fail "the default branch ($DEFAULT_BRANCH) is not one whose pushes run this scan (PUSH_BRANCHES: $PUSH_BRANCHES): name it in the workflow's on.push.branches and in PUSH_BRANCHES"
+    fail "the default branch ($DEFAULT_BRANCH) is not one whose pushes run this scan (PUSH_BRANCHES: $PUSH_BRANCHES): name it in the workflow's on.push.branches and in PUSH_BRANCHES, one line of names separated by spaces"
 }
 
 case "${EVENT_NAME:-}" in

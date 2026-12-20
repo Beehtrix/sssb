@@ -12,9 +12,11 @@ import { CASES_FILE, CONFIG_FILE } from '../../packages/tools/src/gitleaks-check
  * scan off for itself, and stays green. Moving a file elsewhere closes nothing, since the workflow that runs it comes
  * from the head too; what stops it is review: `CODEOWNERS`, whose owners the default branch's `require-pr` ruleset
  * must hear from on a pull request into it (not on one into an `int-*` branch, whose changes reach the default branch
- * only through such a pull request; and an approval given there survives a later push). This file derives the list from the job itself (each `bash` and `node` it runs, the config it
- * passes, the files its steps' `with` inputs name, the modules those load, by their relative imports, and the files they read beside them), and fails one that no
- * entry owns.
+ * only through such a pull request; and an approval given there survives a later push). This file derives the list
+ * from the job itself (each `bash` and `node` it runs, the config it passes, the files its steps' `with` inputs name,
+ * the modules those load and the files they name beside them, as literal specifiers: a path built at run time is not
+ * followed), and fails one that no entry owns. It checks that an entry names an owner, not that GitHub knows the owner
+ * or that they can write to the repository; GitHub ignores an entry whose owner is neither.
  */
 const ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const WORKFLOW = '.github/workflows/checks.yml'

@@ -33,7 +33,8 @@ issue's open questions.
   SSSB's history, measured on #935) with a 4 GiB cap, so a large enough history would fail the push scan for good. It
   now parses the stream a line at a time (`wideTextOf`), holding at once only the longest line and the runs found.
   Measured on SSSB's history, old and new back to back on one heavily loaded machine: each pair took as long as each
-  other (about 8 s in one pair, 54 to 60 s in another), and the peak resident memory fell from 628 MB to 164 MB.
+  other (about 8 s in one pair, 54 to 60 s in another), and the peak resident memory fell by half or more (628 MB to 164 MB in one
+  measurement, 631 MB to 306 MB in another: it depends on when the collector runs).
   Rejected: writing the diff to a scratch file and reading it in chunks, which moves the size from memory to the
   runner's disk.
 - **Every file the job takes from a pull request's tree has a code owner.** A `pull_request` run takes the workflow,
@@ -43,11 +44,12 @@ issue's open questions.
   not `.gitleaks.toml`, where an entry for the pull request's own value passes the probe's shape check. It now owns
   `.github/`, `CODEOWNERS` and each of those files, and the `require-pr` ruleset on the default branch requires code
   owners' review. `tests/tooling/secret-scan-owners.test.ts` derives the list from the job (each `bash` and `node` it
-  runs, its `--config`, the files its steps' `with` inputs name, the modules those load and the files they read beside
-  them), fails a file no entry owns (it failed on `main`'s `CODEOWNERS`), and fails a `.github/CODEOWNERS` or
+  runs, its `--config`, the files its steps' `with` inputs name, the modules those load and the files they name beside
+  them, by literal specifiers), fails a file no entry owns (it failed on `main`'s `CODEOWNERS`), and fails a `.github/CODEOWNERS` or
   `docs/CODEOWNERS`, either of which GitHub would read in the root file's place. Left unowned on purpose: what makes the
   check fail closed when changed, not pass (`pnpm-workspace.yaml`, which finds the root; `packages/tools/package.json`,
-  whose `type` Node reads). A generated workspace already had both halves: its `CODEOWNERS` owns every path, and its
+  whose `type` Node reads). The root `package.json` is no input either: setup-node reads its `packageManager` only
+  for a package-manager cache, which the job now turns off as the generated job did. A generated workspace already had both halves: its `CODEOWNERS` owns every path, and its
   job fetches `@sssb/tools` from the registry. Rejected: running the default branch's copy of the check in SSSB's job.
   The workflow that runs it comes from the pull request, so it closes nothing review does not; the head's workflow
   passes flags the default branch's copy may not know yet (as `--range` was on #935); and a copy run from outside the
@@ -64,4 +66,6 @@ issue's open questions.
 - **Stale runs.** The pull requests open into a non-default branch when #935 changed the range have all merged; no
   open pull request targets anything but `main` today.
 - **Still not read, and written down** (`docs/adopting-reference.md`): a compressed file (gzip; a stored zip or tar is
-  read), and a value in a file name, a commit message or an author, which gitleaks does not read.
+  read), a value in a file name, a commit message or an author, which gitleaks does not read, a Git LFS object
+  (the diff holds only its pointer), a submodule's contents, and an encoding gitleaks does not decode (a
+  reversed or rot13 string, say; base64 and hex are decoded).

@@ -168,8 +168,10 @@ ends as the signal asked.
   font and `.bin` files, and more), so `sssb check-gitleaks --range` reads the same range again with the same rules,
   shipped in `@sssb/tools` without that path list, and your own entries: only your root `.gitleaks.toml` is skipped,
   whose regexes are the values it allows. It also pulls text stored as UTF-16 or UTF-32, which the scan cannot read as
-  committed, out of the same diff and reads it. Neither reads a compressed file (gzip; a stored zip or tar is read) or
-  a value in a file name, a commit message or an author. The range script and the
+  committed, out of the same diff and reads it. Neither reads a compressed file (gzip; a stored zip or tar is read),
+  a value in a file name, a commit message or an author, a Git LFS object (the diff holds only its pointer), a
+  submodule's contents, or an encoding gitleaks does not decode (a
+  reversed or rot13 string, say; base64 and hex are decoded). The range script and the
   workflow run as the pull request writes them, so review a change under `.github/` as you would the workflow itself:
   `CODEOWNERS` is the place to require it (the generated one owns every path, and a ruleset or branch protection that
   requires review from Code Owners enforces it).
