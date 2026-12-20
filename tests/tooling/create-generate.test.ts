@@ -437,7 +437,15 @@ describe('@sssb/create: the generated workspace', () => {
         }
         const ours = stepOf(readFileSync(path.join(REPO, '.github/workflows/checks.yml'), 'utf8'))
         const generated = stepOf(read(ws, '.github/workflows/checks.yml'))
-        expect(generated?.env).toEqual(ours?.env)
+        // the same inputs but PUSH_BRANCHES, which is each workflow's own push trigger (SSSB's names its integration
+        // branches too): the script fails a pull request's scan unless the default branch is among them
+        const { PUSH_BRANCHES: ourPushBranches, ...ourEnv } = (ours?.env ?? {}) as Record<string, string>
+        const { PUSH_BRANCHES: pushBranches, ...generatedEnv } = (generated?.env ?? {}) as Record<string, string>
+        expect(generatedEnv).toEqual(ourEnv)
+        expect(ourPushBranches).toBeDefined()
+        const trigger = parseYaml(read(ws, '.github/workflows/checks.yml')) as { on: { push: { branches: string[] } } }
+        expect(trigger.on.push.branches).toEqual(['main'])
+        expect(pushBranches).toBe(trigger.on.push.branches.join(' '))
         const tail = (run: string | undefined) =>
             (run ?? '')
                 .trim()
