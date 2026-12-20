@@ -1,0 +1,25 @@
+# The adoption probe runs at every release, and its tally is counted from transcripts
+
+2026-12-20 · `feat/adoption-probe-per-release` · safeinsights/sssb#863
+
+`/adoption-probe` (`.claude/commands/adoption-probe.md`) and the release step that runs it (`.changeset/README.md`,
+"Before a release") landed with the first probe on 2026-12-18; #863 stayed open until a probe ran on a release. The
+maintainer chose "at every release" over "on demand" when the wave that closes it was planned. Decisions:
+
+- **The tallies stay in `docs/adoption-probes/`, not `docs/releases/`.** `docs/releases/v<version>.md` is written by
+  `release.mjs prepare` in the release commit, and `verify-release` accepts exactly that file there; a probe record is
+  written by hand before the release merges, so beside the notes it would be a file the release tooling does not
+  expect, in a directory whose files are generated. A probe record names the commit and version it measured instead.
+- **The measured rows are counted, not reported.** `scripts/probe-tally.mjs` reads an agent's transcript and counts the
+  files it read in SSSB's repository and in the installed kit, its gate runs with their wall time and outcome, the
+  plugin commands it used, and a headless run's turns, minutes and cost. The first probe's numbers were each agent's
+  own count, which nobody could check. What stays a judgement (whether a failure's message named the fix, what would
+  ship, whose red it was) still comes from the friction log, read against the transcript.
+- **The agents run headless from a shell where the CLI is signed in, or as sessions a person starts.** A session
+  started by another session on its own turn cannot be given a folder outside its project, and the desktop app's CLI
+  does not sign the shell's `claude` in, so a manager's child can start neither. The command says to check
+  `claude auth status` first.
+- **The friction log lives in the workspace, ignored by git** (`.probe-friction.md`, listed in `.git/info/exclude`), so
+  an agent never writes outside its folder, which its permission mode may refuse.
+- **SSSB's repository is given to the agents as a read-only copy of the probed commit** (`git archive`), not the
+  maintainer's checkout, which moves while the agents work and whose reads would mix with the maintainer's.
