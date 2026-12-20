@@ -14,17 +14,6 @@ export const PERSONAL_TOKENS_MAX_LIVE = 25
 export const PERSONAL_TOKEN_CAP_POLICIES = ['refuse', 'revoke-least-recently-used'] as const
 export type PersonalTokenCapPolicy = (typeof PERSONAL_TOKEN_CAP_POLICIES)[number]
 
-/**
- * A deployment's cap on a person's live personal API tokens (`params.auth.personalTokens`, `config/params.ts`), as the
- * app declares it: both fields optional.
- */
-export interface PersonalTokenCapSetting {
-    /** A whole number from 1 to {@link PERSONAL_TOKENS_MAX_LIVE}; left undefined, SSSB's own cap. */
-    readonly maxLivePerPerson?: number | undefined
-    /** What a mint at the cap does; left undefined, `refuse`. */
-    readonly onCap?: PersonalTokenCapPolicy | undefined
-}
-
 /** The cap a mint applies: per person, per team. */
 export interface PersonalTokenCap {
     readonly maxLive: number

@@ -34,8 +34,8 @@ Read this before accepting a personal API token, a service key, a machine upload
   shown in their list as revoked to make room and audited as `personal-token.revoked` with reason `cap`; a cap lowered
   below what someone holds leaves them exactly the cap at their next mint. The day's 50 still refuse under either.
   Mints of one person in one team take turns, so two at the same instant never pass the cap. Under `'refuse'`, a
-  command-line or device login a person approves at the cap is refused at its trade or poll, its code spent
-  (safeinsights/sssb#1113): they revoke a token and approve again.
+  command-line or device login a person approves at the cap is refused at its trade or poll, its code spent: they
+  revoke a token and approve again.
 - To revoke a person's tokens as part of a change of your own (taking away a role of your app's that their tokens rely
   on), call `revokePersonalTokensIn(db, trx, { personId, code, by })` from `@sssb/kit/server-lib/personal-tokens` on the
   `trx` of the `withTenant` that makes the change, after the route authorizes it, as `recordAuditEventIn` records on
