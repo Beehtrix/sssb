@@ -122,9 +122,12 @@ adopter's tree.
 
 Before an integration branch's pull request into `main` (`integration` or an `int-*` branch), run `/adoption-probe` (`.claude/commands/adoption-probe.md`)
 on its head. It generates a workspace from the packed packages, lets coding agents adopt it as an adopter's agent would,
-and records a tally in `docs/adoption-probes/` beside the previous one. A measure that got worse (more files an agent
-read outside the workspace, a gate failure whose message did not name the fix, a change that would ship broken) is a
-finding to fix or to file, labelled `adoption-friction`, before the release merges. It costs about two agent-hours.
+and records a tally in `docs/adoption-probes/<date>.md`, whose Previous column is the newest earlier record's own
+column copied as it stands, so the comparison is in the record. A measure that got worse (more files an agent read
+outside the workspace, a gate failure whose message did not name the fix, a change that would ship broken) is a
+finding to fix or to file, labelled `adoption-friction`, before the release merges. The measured rows are counted from
+the agents' transcripts (`scripts/probe-tally.mjs`). It cost about 35 agent-minutes on 2026-12-20 (two Opus agents and
+a Fable review); budget an agent-hour.
 
 ## Release notes
 

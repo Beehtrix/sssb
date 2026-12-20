@@ -10,7 +10,7 @@ that pass every gate and fail in a deployment. Each run is compared with the las
 release that makes adoption harder is seen like a red gate.
 
 **When:** before each release's integration-to-main pull request (`.changeset/README.md`, "Before a release"), and on
-demand after a change to the guide, the generator, the plugin or the starter. It costs about two agent-hours: run the
+demand after a change to the guide, the generator, the plugin or the starter. It costs about an agent-hour (35 agent-minutes on 2026-12-20): run the
 agents at Opus, and keep the review at Fable, as below.
 
 ## 1. Generate the workspace, outside this repository
@@ -138,7 +138,7 @@ stands, so each record holds the comparison it was judged by:
 | Agent time (and cost, for a headless run)                                |            |          |
 
 Then the findings, ranked by cost, each with its evidence, and which are new since the previous probe. A measure that
-got worse is said first. Add the file to `docs/README.md`'s table.
+got worse is said first. (`docs/README.md` lists the directory, not each record.)
 
 ## 4. File what it found
 
