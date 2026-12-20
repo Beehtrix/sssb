@@ -39,8 +39,9 @@ The first three are one cause, fixed by safeinsights/sssb#1108 (the check reads 
 
 - **`use-tours-lifecycle.test.tsx`** drives the tour engine in real time (the driver's waits, a host's people arriving
   1.5 to 2 s late). The case above is 3.1 s alone without coverage and 11.7 s on CI: the cost is the wait, not code to
-  trim, and most of the file's cases already named 30 to 60 s each. The one that did not now has the file's limit,
-  `vi.setConfig({ testTimeout: 60_000 })`: 20% of it on CI. `vi.setConfig` beats a `--testTimeout` given on the command
+  trim. Half of the file's cases (49 of 97) already named 30 to 60 s each, an explicit limit always winning; the other 48
+  now take the file's, `vi.setConfig({ testTimeout: 60_000 })` (the case above is 20% of it on CI), where they had the 20 s
+  default. `vi.setConfig` beats a `--testTimeout` given on the command
   line, which is how the case was found (a sweep at 10 s failed it and the cases after it, which depend on its cleanup).
 - **`create-generate.test.ts`'s display-name case** put eight names through a generation and a Prettier pass each in one
   case: 5.5 s alone under coverage, 17 s on CI, and a limit that had to be sized for the sum. It is one case per name

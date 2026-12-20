@@ -20,9 +20,10 @@ import { useTours, type ToursHandle } from './use-tours'
 /**
  * These tests drive the engine in real time (the driver's waits, a host's people arriving 1.5 to 2 s late, the replay's
  * pacing), so a case is a handful of seconds alone and a few times that once the CPU is shared: 3.1 s alone against
- * 11.6 s in a full run on `main`'s push (V8 coverage on, 36 busy processes, 2026-12-19, safeinsights/sssb#1107), against
+ * 11.7 s on `main`'s push run (V8 coverage on, 2026-12-19, safeinsights/sssb#1107), against
  * Vitest's 20 s default. The cost is the wait, not code to trim, so the limit is the file's own: 60 s, over three times
- * the slowest case seen. A case that needs more still says so itself, as the ones below do.
+ * the slowest case seen. It is the default for a case that names no limit of its own; the cases below that do (30 to 40
+ * s, an explicit limit always wins) keep theirs.
  */
 vi.setConfig({ testTimeout: 60_000 })
 
