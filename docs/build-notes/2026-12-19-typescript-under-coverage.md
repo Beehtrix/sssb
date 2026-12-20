@@ -18,8 +18,8 @@ for the whole program as before, with the files the seam alone read (it and the 
 What to take from it:
 
 - A local run without `--coverage` says little about a test that drives the TypeScript compiler on CI. Time one under
-  `--coverage` before trusting its margin (`pnpm exec vitest run --project kit <file> --coverage
---coverage.thresholds.lines=0`).
+  coverage before trusting its margin:
+  `pnpm exec vitest run --project kit <file> --coverage --coverage.thresholds.lines=0`.
 - A program follows every import of its roots, whether or not the type asked about needs them. A seam that imports the
   kit for one type costs the whole kit.
 
