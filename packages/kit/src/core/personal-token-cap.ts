@@ -1,4 +1,7 @@
-import * as identitySeam from '@sssb/app-config/identity'
+/**
+ * The cap on a person's live personal API tokens, as a deployment declares it and as SSSB applies it. Pure, and free of
+ * the seam, so `@sssb/cdk`'s test can read its constants; the seam's declaration is ./personal-token-cap-seam.ts's.
+ */
 
 /**
  * How many live personal API tokens one person may hold in one team: SSSB's own cap, which a deployment may lower and
@@ -51,14 +54,14 @@ export function parsePersonalTokenCap(value: unknown, where: string): PersonalTo
             `SSSB personal tokens: ${where} names ${JSON.stringify(stray)}, which is not maxLivePerPerson or onCap`,
         )
     }
-    const max = given['maxLivePerPerson'] ?? PERSONAL_TOKENS_MAX_LIVE
+    const max = given['maxLivePerPerson'] === undefined ? PERSONAL_TOKENS_MAX_LIVE : given['maxLivePerPerson']
     if (typeof max !== 'number' || !Number.isInteger(max) || max < 1 || max > PERSONAL_TOKENS_MAX_LIVE) {
         throw new Error(
             `SSSB personal tokens: ${where}.maxLivePerPerson must be a whole number from 1 to ` +
                 `${PERSONAL_TOKENS_MAX_LIVE}, SSSB's own cap, which it can only lower (got ${JSON.stringify(max)})`,
         )
     }
-    const onCap = given['onCap'] ?? PERSONAL_TOKEN_CAP_POLICIES[0]
+    const onCap = given['onCap'] === undefined ? PERSONAL_TOKEN_CAP_POLICIES[0] : given['onCap']
     if (typeof onCap !== 'string' || !(PERSONAL_TOKEN_CAP_POLICIES as readonly string[]).includes(onCap)) {
         throw new Error(
             `SSSB personal tokens: ${where}.onCap must be one of ${PERSONAL_TOKEN_CAP_POLICIES.join(', ')} ` +
@@ -66,23 +69,4 @@ export function parsePersonalTokenCap(value: unknown, where: string): PersonalTo
         )
     }
     return { maxLive: max, onCap: onCap as PersonalTokenCapPolicy }
-}
-
-/** Where an app declares its cap for SSSB to read: the identity seam's optional `personalTokens` export. */
-export const SEAM_PERSONAL_TOKENS_WHERE = "the identity seam's `personalTokens` (src/app-config/identity.ts)"
-
-/**
- * The cap the app declares, as the identity seam's optional `personalTokens` export says (`params.auth.personalTokens`,
- * which an app keeps in `config/personal-tokens.ts` so the browser bundle can import it without the rest of its
- * parameters; the conformance suite's `personal-tokens` check holds the two equal). Read by every mint on the server,
- * in every mode (`issuePersonalToken`), and by the static demo's token twin. With no export, SSSB's own cap.
- *
- * Looked up rather than imported by name, and asked with `in` first, as the ports are (./app-ports.ts): a test's mock of
- * the seam throws on reading a key it does not return.
- */
-export function declaredPersonalTokenCap(): PersonalTokenCap {
-    return parsePersonalTokenCap(
-        'personalTokens' in identitySeam ? (identitySeam as Record<string, unknown>)['personalTokens'] : undefined,
-        SEAM_PERSONAL_TOKENS_WHERE,
-    )
 }

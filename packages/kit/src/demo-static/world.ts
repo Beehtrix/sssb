@@ -98,7 +98,7 @@ import type {
 } from './contracts'
 import { type DemoSighting, recordDemoSighting } from './directory-twin'
 import { type DemoToken, listDemoTokens, mintDemoToken, revokeDemoToken, revokeDemoTokensInTeam } from './token-twin'
-import { declaredPersonalTokenCap } from '../core/personal-token-cap'
+import { declaredPersonalTokenCap } from '../core/personal-token-cap-seam'
 import {
     approveErasure,
     buildDemoArchive,

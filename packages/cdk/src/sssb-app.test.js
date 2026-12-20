@@ -1144,11 +1144,12 @@ describe('the synth assertions fail', () => {
         expect(withAuth({ peopleDirectory: 'off' })).not.toThrow()
         expect(withAuth({ personalTokens: 5 })).toThrow(/params\.auth\.personalTokens must be an object/)
         expect(withAuth({ personalTokens: { max: 5 } })).toThrow(/params\.auth\.personalTokens has no max/)
-        for (const max of [0, 26, 2.5, '5']) {
+        for (const max of [0, 26, 2.5, '5', null]) {
             expect(withAuth({ personalTokens: { maxLivePerPerson: max } })).toThrow(
                 /params\.auth\.personalTokens\.maxLivePerPerson must be a whole number from 1 to 25/,
             )
         }
+        expect(withAuth({ personalTokens: { onCap: null } })).toThrow(/personalTokens\.onCap must be refuse or/)
         expect(withAuth({ personalTokens: { onCap: 'revoke-oldest' } })).toThrow(
             /params\.auth\.personalTokens\.onCap must be refuse or revoke-least-recently-used/,
         )

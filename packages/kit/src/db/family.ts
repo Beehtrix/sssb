@@ -74,6 +74,8 @@ export interface DbFamily {
      * policies compare `tenant_id` with. NULL outside such a transaction, which a NOT NULL `tenant_id` refuses.
      */
     scopedTenant(): RawBuilder<string>
+    /** The tenant `trx` is scoped to, read from the database, or null outside a tenant's transaction. */
+    tenantInScope(trx: Transaction<DB>): Promise<string | null>
     /**
      * One page of a keyset read: `query`'s rows after `after` (or the first page), newest first by `orderColumn` then
      * `id`, at most `take` of them, each with `keyset_at`, the ordering instant as an ISO-8601 UTC string to the
@@ -200,6 +202,12 @@ const postgresFamily: DbFamily = {
     realTime: () => sql<string>`now()`,
     writeTime: () => sql<string>`clock_timestamp()`,
     scopedTenant: () => sql<string>`NULLIF(current_setting('app.current_tenant', true), '')::uuid`,
+    tenantInScope: async (trx) => {
+        const { rows } = await sql<{ tenant: string | null }>`
+            SELECT NULLIF(current_setting('app.current_tenant', true), '') AS tenant
+        `.execute(trx)
+        return rows[0]?.tenant ?? null
+    },
     keysetSlice: (query, { orderColumn, after, take }) => {
         // ONE reference to the ordering column, used by the comparison, the cursor rendering and the ORDER BY.
         // `sql.ref` quotes it as an identifier; `./keyset.ts`'s type restricted it to a real column of the table, and

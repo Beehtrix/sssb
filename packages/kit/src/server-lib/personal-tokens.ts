@@ -3,7 +3,7 @@ import { auth, db } from '../adapters/index'
 import { describeFailure } from '../adapters/people-directory'
 import { issuedBeforeMembership } from '../authz/authorize'
 import type { Credential } from '../core/abilities'
-import { declaredPersonalTokenCap } from '../core/personal-token-cap'
+import { declaredPersonalTokenCap } from '../core/personal-token-cap-seam'
 import { currentInstant } from '../db/family'
 import { orgIdentityForId } from '../db/org-lookup'
 import { tenantSlugForId } from '../db/personal-data-lookups'
@@ -21,14 +21,9 @@ import { SIGN_IN_WRITE_DEADLINE_MS } from '../db/sign-ins'
 import { noteUnmatchedToken, recordRefusedToken, withinRefusalBudget } from './failed-sign-ins'
 import type { PersonCredentialVerifier, VerifiedPersonCredential } from './person-caller'
 
-export type {
-    PersonalTokenRevokedReason,
-    PersonalTokenRow,
-    RevokedBy,
-    RevokePersonalTokensIn,
-} from '../db/personal-tokens'
+export type { PersonalTokenRow } from '../db/personal-tokens'
 export { PERSONAL_TOKENS_MAX_DAILY, PERSONAL_TOKENS_MAX_LIVE, revokePersonalTokensIn } from '../db/personal-tokens'
-export type { PersonalTokenCap, PersonalTokenCapPolicy, PersonalTokenCapSetting } from '../core/personal-token-cap'
+export type { PersonalTokenCapSetting } from '../core/personal-token-cap'
 
 /**
  * Personal API tokens (safeinsights/sssb#108, phase 1): a secret a person mints from their own session, which a

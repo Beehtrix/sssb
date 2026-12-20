@@ -1,3 +1,5 @@
+import type { PersonalTokenCapSetting } from '@sssb/kit/server-lib/personal-tokens'
+
 /**
  * The cap on a person's live personal API tokens in one team, `params.auth.personalTokens` (./params.ts), which every
  * mint applies in its own transaction (the profile's, and the command-line and device logins'). Here, SSSB's own cap of 25 live tokens a person in a team, a mint past it refused.
@@ -10,7 +12,7 @@
  * In a file of its own because the identity seam (`src/app-config/identity.ts`) hands it to SSSB as `personalTokens`,
  * and the static demo's browser bundle reads it there: importing `params` would put every parameter in it.
  */
-export const personalTokens = {
-    maxLivePerPerson: undefined as number | undefined,
-    onCap: 'refuse' as 'refuse' | 'revoke-least-recently-used',
+export const personalTokens: PersonalTokenCapSetting = {
+    maxLivePerPerson: undefined,
+    onCap: 'refuse',
 }

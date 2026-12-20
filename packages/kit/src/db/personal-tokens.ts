@@ -679,10 +679,10 @@ const CODE = /^[a-z][a-z0-9-]{0,31}$/
  *
  * Call it inside `db.withTenant(tenantId, async (trx) => …)`, after the route has authorized the change it belongs to;
  * it takes no tenant, since the tenant is the transaction's, and authorizes nothing. Outside a tenant's transaction it
- * finds no token and revokes nothing.
+ * throws, revoking nothing.
  *
- * @throws Error (a programming error) for an empty or machine person id, an `orgId` that is not a uuid, or a `code`
- *   that is not a lower-case slug of up to 32 characters.
+ * @throws Error (a programming error) outside a tenant's transaction, for an empty or machine person id, an `orgId` that
+ *   is not a uuid, or a `code` that is not a lower-case slug of up to 32 characters.
  */
 export async function revokePersonalTokensIn(
     db: DbPort,
@@ -703,6 +703,11 @@ export async function revokePersonalTokensIn(
     }
     if (typeof code !== 'string' || !CODE.test(code)) {
         throw new Error('revokePersonalTokensIn: code must be a lower-case slug of up to 32 characters')
+    }
+    // Refused outside a tenant's transaction, as `recordAuditEventIn`'s row is: a change committed there must not be told
+    // that its person had no tokens to revoke.
+    if ((await family.tenantInScope(trx)) === null) {
+        throw new Error("SSSB: revokePersonalTokensIn runs inside a tenant's transaction (db.withTenant)")
     }
     const revoked = await trx
         .updateTable('personal_tokens')

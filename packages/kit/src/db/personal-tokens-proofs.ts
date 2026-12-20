@@ -12,6 +12,7 @@ import {
 import { stepRestoreGuard } from './personal-token-restore-guard'
 import type { RlsProofContext, RlsProofSuite } from './rls-proofs'
 import { runWithTenant } from './with-tenant'
+import { family } from './family'
 import type { PersonalTokenCap } from '../core/personal-token-cap'
 
 /**
@@ -595,6 +596,41 @@ async function proveCap(context: RlsProofContext, orgId: string, stamp: string):
     // and under `refuse`, nothing is minted until the person is under it
     expect(await mintFor(context, orgId, lowered, 'e', { maxLive: 1, onCap: 'refuse' })).toBe('too-many')
 
+    // the cap is one person's in one team: a mint revokes, and a full team refuses, nothing of anyone else's or of
+    // another team's
+    const [otherTeam] = await db
+        .insertInto('organizations')
+        .values({ tenant_id: alphaTenantId, slug: `tok-cap-other-${stamp}`, name: 'Tokens Org C' })
+        .returning('id')
+        .execute()
+    const scoped = `tok-cap-scoped-${stamp}`
+    const neighbour = `tok-cap-neighbour-${stamp}`
+    const one: PersonalTokenCap = { maxLive: 1, onCap: 'revoke-least-recently-used' }
+    await mintFor(context, otherTeam!.id, scoped, 'other-team', one)
+    await mintFor(context, orgId, neighbour, 'neighbour-1')
+    await mintFor(context, orgId, neighbour, 'neighbour-2')
+    await mintFor(context, orgId, scoped, 'here-1', one)
+    await mintFor(context, orgId, scoped, 'here-2', one)
+    expect(JSON.stringify(await liveLabels(context, scoped))).toBe(JSON.stringify(['here-2', 'other-team']))
+    expect(JSON.stringify(await liveLabels(context, neighbour))).toBe(JSON.stringify(['neighbour-1', 'neighbour-2']))
+    const full: PersonalTokenCap = { maxLive: 1, onCap: 'refuse' }
+    expect(await mintFor(context, orgId, scoped, 'here-3', full)).toBe('too-many')
+    expect(typeof (await mintFor(context, otherTeam!.id, `tok-cap-fresh-${stamp}`, 'fresh', full))).toBe('object')
+
+    // a mint holds the person's lock in the team until its transaction ends, and bounds its idle time
+    const held = await context.dbPort.withTenant(alphaTenantId, async (trx) => {
+        await family.lockKey(trx, `sssb.personal-token-mint proof ${stamp}`)
+        const timeout = await sql<{ value: string }>`
+            SELECT current_setting('idle_in_transaction_session_timeout') AS value
+        `.execute(trx)
+        const locks = await sql<{ n: string | number }>`
+            SELECT count(*) AS n FROM pg_catalog.pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()
+        `.execute(trx)
+        return { timeout: timeout.rows[0]?.value, locks: Number(locks.rows[0]?.n) }
+    })
+    expect(held.timeout).toBe('10s')
+    expect(held.locks >= 1).toBe(true)
+
     // mints at the same instant take turns: never more live than the cap, under either policy
     const racerRefuse = `tok-cap-race-r-${stamp}`
     const raced = await Promise.all(
@@ -699,12 +735,19 @@ async function proveRevokeIn(context: RlsProofContext, alphaOrgId: string, demoO
     ).toBe(0)
     expect((await auditedOf()).length).toBe(2)
 
-    // outside a tenant's transaction: as app_user with no tenant set, nothing is found or revoked
-    const unscoped = await appDb.transaction().execute(async (trx) => {
-        await sql`SELECT set_config('role', 'app_user', true)`.execute(trx)
-        return revokePersonalTokensIn(dbPort, trx, { personId, code: 'role-removed', by })
-    })
-    expect(unscoped).toBe(0)
+    // outside a tenant's transaction it throws, revoking nothing: as app_user with no tenant set, and on the privileged
+    // connection, which no policy holds, where only the refusal keeps it from every tenant's tokens
+    const asAppUser = await thrown(() =>
+        appDb.transaction().execute(async (trx) => {
+            await sql`SELECT set_config('role', 'app_user', true)`.execute(trx)
+            return revokePersonalTokensIn(dbPort, trx, { personId, code: 'role-removed', by })
+        }),
+    )
+    expect(/inside a tenant's transaction/.test(asAppUser)).toBe(true)
+    const privileged = await thrown(() =>
+        db.transaction().execute((trx) => revokePersonalTokensIn(dbPort, trx, { personId, code: 'role-removed', by })),
+    )
+    expect(/inside a tenant's transaction/.test(privileged)).toBe(true)
     expect(JSON.stringify(await liveOf())).toBe(JSON.stringify(['d']))
 
     // a code that is not a slug, a tenant named, a machine person: programming errors, before any SQL

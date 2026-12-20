@@ -1,11 +1,8 @@
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { expect } from 'vitest'
-import {
-    declaredPersonalTokenCap,
-    parsePersonalTokenCap,
-    SEAM_PERSONAL_TOKENS_WHERE,
-} from '../../core/personal-token-cap'
+import { type PersonalTokenCap, parsePersonalTokenCap } from '../../core/personal-token-cap'
+import { declaredPersonalTokenCap, SEAM_PERSONAL_TOKENS_WHERE } from '../../core/personal-token-cap-seam'
 import type { CheckImpl } from './types'
 
 /**
@@ -22,19 +19,24 @@ export const personalTokensCheck: CheckImpl = {
         }) => {
             const file = path.join(appDir, 'config/params.ts')
             const loaded = existsSync(file) ? ((await import(/* @vite-ignore */ file)) as ParamsModule) : {}
-            const fromParams = parsePersonalTokenCap(
-                loaded.params?.auth?.personalTokens,
-                "config/params.ts's params.auth.personalTokens",
-            )
-            expect(
-                declaredPersonalTokenCap(),
-                "config/params.ts's params.auth.personalTokens and the personalTokens export of " +
-                    `src/app-config/identity.ts differ: SssbApp checks the first, and every mint applies ` +
-                    `${SEAM_PERSONAL_TOKENS_WHERE}. Keep the declaration in config/personal-tokens.ts, and have both ` +
-                    "import it (SSSB's guide, topic `callers-and-tokens`)",
-            ).toEqual(fromParams)
+            expectCapsAgree(loaded.params?.auth?.personalTokens, () => declaredPersonalTokenCap())
         },
     },
+}
+
+/**
+ * Fails unless `fromParams` (`params.auth.personalTokens`) and the seam's declaration, as `declared` reads it, parse to
+ * one cap SSSB takes. Exported for the check's own test.
+ */
+export function expectCapsAgree(fromParams: unknown, declared: () => PersonalTokenCap): void {
+    const parsed = parsePersonalTokenCap(fromParams, "config/params.ts's params.auth.personalTokens")
+    expect(
+        declared(),
+        "config/params.ts's params.auth.personalTokens and the personalTokens export of " +
+            `src/app-config/identity.ts differ: SssbApp checks the first, and every mint applies ` +
+            `${SEAM_PERSONAL_TOKENS_WHERE}. Keep the declaration in config/personal-tokens.ts, and have both ` +
+            "import it (SSSB's guide, topic `callers-and-tokens`)",
+    ).toEqual(parsed)
 }
 
 interface ParamsModule {

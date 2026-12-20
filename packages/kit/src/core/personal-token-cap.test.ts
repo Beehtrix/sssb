@@ -1,10 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import {
-    DEFAULT_PERSONAL_TOKEN_CAP,
-    PERSONAL_TOKENS_MAX_LIVE,
-    declaredPersonalTokenCap,
-    parsePersonalTokenCap,
-} from './personal-token-cap'
+import { DEFAULT_PERSONAL_TOKEN_CAP, PERSONAL_TOKENS_MAX_LIVE, parsePersonalTokenCap } from './personal-token-cap'
+import { declaredPersonalTokenCap } from './personal-token-cap-seam'
 
 const seam = vi.hoisted(() => ({ value: undefined as unknown }))
 vi.mock('@sssb/app-config/identity', () => ({
@@ -38,11 +34,12 @@ describe("a deployment's cap on live personal tokens", () => {
             expect(() => parsePersonalTokenCap(bad, where)).toThrow(/the test must be an object/)
         }
         expect(() => parsePersonalTokenCap({ max: 5 }, where)).toThrow(/names "max"/)
-        for (const max of [0, 26, 2.5, '5', Number.NaN]) {
+        for (const max of [0, 26, 2.5, '5', Number.NaN, null]) {
             expect(() => parsePersonalTokenCap({ maxLivePerPerson: max }, where)).toThrow(
                 /the test\.maxLivePerPerson must be a whole number from 1 to 25/,
             )
         }
+        expect(() => parsePersonalTokenCap({ onCap: null }, where)).toThrow(/the test\.onCap must be one of/)
         expect(() => parsePersonalTokenCap({ onCap: 'revoke-oldest' }, where)).toThrow(
             /the test\.onCap must be one of refuse, revoke-least-recently-used/,
         )

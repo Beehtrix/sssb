@@ -76,12 +76,10 @@ const METADATA_KEY = /^(?!(?:__proto__|constructor|prototype)$)[A-Za-z_][A-Za-z0
  * @param {string[]} choices
  * @returns {string}
  */
-function choiceOf(given, name, choices, prefix = '') {
+function choiceOf(given, name, choices) {
     const value = given[name] ?? choices[0]
     if (typeof value !== 'string' || !choices.includes(value)) {
-        throw new Error(
-            `SssbApp: params.auth.${prefix}${name} must be ${choices.join(' or ')} (got ${JSON.stringify(value)})`,
-        )
+        throw new Error(`SssbApp: params.auth.${name} must be ${choices.join(' or ')} (got ${JSON.stringify(value)})`)
     }
     return value
 }
@@ -218,7 +216,13 @@ function personalTokenCap(value) {
                 `${PERSONAL_TOKENS_MAX_LIVE}, the framework's own cap (got ${JSON.stringify(max)})`,
         )
     }
-    if (given['onCap'] !== undefined) choiceOf(given, 'onCap', PERSONAL_TOKEN_CAP_POLICIES, 'personalTokens.')
+    const onCap = given['onCap']
+    if (onCap !== undefined && (typeof onCap !== 'string' || !PERSONAL_TOKEN_CAP_POLICIES.includes(onCap))) {
+        throw new Error(
+            `SssbApp: params.auth.personalTokens.onCap must be ${PERSONAL_TOKEN_CAP_POLICIES.join(' or ')} ` +
+                `(got ${JSON.stringify(onCap)})`,
+        )
+    }
 }
 
 /**
