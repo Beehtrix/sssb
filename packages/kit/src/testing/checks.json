@@ -62,9 +62,7 @@
             "id": "personal-tokens",
             "runner": "unit",
             "title": "every mint applies the token cap its deployment declares",
-            "tests": [
-                "params.auth.personalTokens and the identity seam's personalTokens agree, and SSSB takes them"
-            ]
+            "tests": ["params.auth.personalTokens and the identity seam's personalTokens agree, and SSSB takes them"]
         },
         {
             "id": "theme-contrast",
@@ -109,9 +107,7 @@
             "id": "rls-pglite",
             "runner": "unit",
             "title": "tenant isolation on pglite (framework + app migrations)",
-            "tests": [
-                "the full RLS proof suite passes"
-            ]
+            "tests": ["the full RLS proof suite passes"]
         },
         {
             "id": "migration-order",
@@ -150,10 +146,7 @@
             "id": "seam-map",
             "runner": "unit",
             "title": "every seam module the kit imports resolves",
-            "tests": [
-                "through the exports map of the app's seam package, when it has one",
-                "from the kit's own code"
-            ]
+            "tests": ["through the exports map of the app's seam package, when it has one", "from the kit's own code"]
         },
         {
             "id": "llm-stream-failure",
@@ -178,9 +171,7 @@
             "id": "sms-channel",
             "runner": "unit",
             "title": "an app that delivers SMS supplies the channel its deployment sends it through",
-            "tests": [
-                "the app delivers no SMS, or its server seam supplies the channel"
-            ]
+            "tests": ["the app delivers no SMS, or its server seam supplies the channel"]
         },
         {
             "id": "personal-data",
@@ -241,9 +232,7 @@
             "id": "contract-rls",
             "runner": "contract",
             "title": "tenant isolation on real Postgres",
-            "tests": [
-                "the full RLS proof suite passes"
-            ]
+            "tests": ["the full RLS proof suite passes"]
         },
         {
             "id": "contract-data-api",

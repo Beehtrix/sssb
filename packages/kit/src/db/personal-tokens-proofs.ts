@@ -6,11 +6,13 @@ import {
     insertPersonalToken,
     listPersonalTokens,
     revokePersonalToken,
+    revokePersonalTokensIn,
     revokePersonalTokensInTeam,
 } from './personal-tokens'
 import { stepRestoreGuard } from './personal-token-restore-guard'
 import type { RlsProofContext, RlsProofSuite } from './rls-proofs'
 import { runWithTenant } from './with-tenant'
+import type { PersonalTokenCap } from '../core/personal-token-cap'
 
 /**
  * The personal API tokens' store (migration 0039, safeinsights/sssb#108), on both drivers and in the owner pass:
@@ -27,6 +29,12 @@ import { runWithTenant } from './with-tenant'
  *   or neither, from the list;
  * - the store's own statements (./personal-tokens.ts), through the port as `app_user`: a mint with its audit row, the
  *   lookup by hash that finds only a live token of its own tenant, the revocations, and the erasure guard;
+ * - the deployment's cap on a person's live tokens in a team (safeinsights/sssb#1075), under `refuse` and under
+ *   `revoke-least-recently-used` (by last use, else when made; each revocation audited with reason `cap`), a cap
+ *   lowered below what a person holds, and mints at the same instant, which take turns and so never pass the cap;
+ * - `revokePersonalTokensIn` (#1076) on the caller's transaction: nothing when it rolls back, the person's live tokens
+ *   in the transaction's tenant alone (one team's with `orgId`) with their audit rows when it commits, and nothing
+ *   outside a tenant's transaction;
  * - the restore guard's counter (`personal_token_restore_guard`, 0044): isolated by tenant, its tenant never moved, no
  *   DELETE, and never below zero; its step (./personal-token-restore-guard.ts) through the port as `app_user`.
  *
@@ -200,6 +208,8 @@ export const personalTokensProofs: RlsProofSuite = async (context) => {
     await proveChecks(context, alphaOrg!.id, demoOrg!.id, stamp)
     await proveStore(context, alphaOrg!.id, stamp)
     await proveRestoreGuard(context, alphaOrg!.id, stamp)
+    await proveCap(context, alphaOrg!.id, stamp)
+    await proveRevokeIn(context, alphaOrg!.id, demoOrg!.id, stamp)
 }
 
 /** The restore guard's counter (0044), and its step through the port. */
@@ -471,4 +481,249 @@ async function thrown(work: () => Promise<unknown>): Promise<string> {
     } catch (error) {
         return String(error instanceof Error ? error.message : error)
     }
+}
+
+/** A token for `userId` in `orgId`, under `cap`, as the store mints it. */
+function mintFor(
+    { dbPort, alphaTenantId }: RlsProofContext,
+    orgId: string,
+    userId: string,
+    label: string,
+    cap?: PersonalTokenCap,
+) {
+    return insertPersonalToken(dbPort, {
+        tenantId: alphaTenantId,
+        orgId,
+        userId,
+        label,
+        hash: hashOf(`${userId}-${label}-${randomUUID()}`),
+        expiresAt: null,
+        secondFactor: false,
+        audit: { actorUserId: userId, credential: { kind: 'session', id: null } },
+        ...(cap === undefined ? {} : { cap }),
+    })
+}
+
+async function liveLabels({ db }: RlsProofContext, userId: string): Promise<string[]> {
+    const rows = await db
+        .selectFrom('personal_tokens')
+        .select('label')
+        .where('user_id', '=', userId)
+        .where('revoked_at', 'is', null)
+        .orderBy('label')
+        .execute()
+    return rows.map((row) => row.label)
+}
+
+async function proveCap(context: RlsProofContext, orgId: string, stamp: string): Promise<void> {
+    const { db, expect, alphaTenantId } = context
+
+    // refuse: the cap's own number of live tokens, then `too-many`; a revoked one makes room again
+    const refuser = `tok-cap-refuse-${stamp}`
+    const refuse: PersonalTokenCap = { maxLive: 2, onCap: 'refuse' }
+    const first = await mintFor(context, orgId, refuser, 'r1', refuse)
+    expect(typeof first).toBe('object')
+    expect(typeof (await mintFor(context, orgId, refuser, 'r2', refuse))).toBe('object')
+    expect(await mintFor(context, orgId, refuser, 'r3', refuse)).toBe('too-many')
+    expect(JSON.stringify(await liveLabels(context, refuser))).toBe(JSON.stringify(['r1', 'r2']))
+    await revokePersonalToken(context.dbPort, {
+        tenantId: alphaTenantId,
+        userId: refuser,
+        id: typeof first === 'object' ? first.id : '',
+        reason: 'owner',
+        by: { actorUserId: refuser },
+    })
+    expect(typeof (await mintFor(context, orgId, refuser, 'r4', refuse))).toBe('object')
+
+    // revoke-least-recently-used: by last use, else when made. `old` was made first and last used years ago; `fresh` was
+    // never used: `old` is the least recently used, though `fresh` was made after it.
+    const reviser = `tok-cap-revoke-${stamp}`
+    const lru: PersonalTokenCap = { maxLive: 2, onCap: 'revoke-least-recently-used' }
+    const old = await mintFor(context, orgId, reviser, 'old', lru)
+    const oldId = typeof old === 'object' ? old.id : ''
+    await db
+        .updateTable('personal_tokens')
+        .set({ last_used_at: '2020-01-01T00:00:00.000Z' })
+        .where('id', '=', oldId)
+        .execute()
+    await mintFor(context, orgId, reviser, 'fresh', lru)
+    const third = await mintFor(context, orgId, reviser, 'third', lru)
+    expect(typeof third).toBe('object')
+    expect(JSON.stringify(await liveLabels(context, reviser))).toBe(JSON.stringify(['fresh', 'third']))
+    const ended = await db
+        .selectFrom('personal_tokens')
+        .select(['revoked_reason'])
+        .where('id', '=', oldId)
+        .executeTakeFirstOrThrow()
+    expect(ended.revoked_reason).toBe('cap')
+    const audited = await db
+        .selectFrom('audit_events')
+        .select(['action', 'actor_user_id', 'credential_kind', 'detail', 'org_id'])
+        .where('tenant_id', '=', alphaTenantId)
+        .where('subject_id', '=', oldId)
+        .where('action', '=', 'personal-token.revoked')
+        .execute()
+    expect(audited.length).toBe(1)
+    expect(audited[0]!.actor_user_id).toBe(reviser)
+    expect(audited[0]!.credential_kind).toBe('session')
+    expect(audited[0]!.org_id).toBe(orgId)
+    const detail = (typeof audited[0]!.detail === 'string' ? JSON.parse(audited[0]!.detail) : audited[0]!.detail) as {
+        owner?: string
+        reason?: string
+    }
+    expect(JSON.stringify([detail.owner, detail.reason])).toBe(JSON.stringify([reviser, 'cap']))
+    // used now, `fresh` outlives `third`, which was made after it but never used
+    const freshRow = await db
+        .selectFrom('personal_tokens')
+        .select('id')
+        .where('user_id', '=', reviser)
+        .where('label', '=', 'fresh')
+        .executeTakeFirstOrThrow()
+    await db
+        .updateTable('personal_tokens')
+        .set({ last_used_at: new Date(Date.now() + 60_000).toISOString() })
+        .where('id', '=', freshRow.id)
+        .execute()
+    await mintFor(context, orgId, reviser, 'fourth', lru)
+    expect(JSON.stringify(await liveLabels(context, reviser))).toBe(JSON.stringify(['fourth', 'fresh']))
+
+    // a cap lowered below what the person holds: one mint leaves exactly the cap, the new token counted
+    const lowered = `tok-cap-lowered-${stamp}`
+    for (const label of ['a', 'b', 'c']) await mintFor(context, orgId, lowered, label)
+    await mintFor(context, orgId, lowered, 'd', { maxLive: 1, onCap: 'revoke-least-recently-used' })
+    expect(JSON.stringify(await liveLabels(context, lowered))).toBe(JSON.stringify(['d']))
+    // and under `refuse`, nothing is minted until the person is under it
+    expect(await mintFor(context, orgId, lowered, 'e', { maxLive: 1, onCap: 'refuse' })).toBe('too-many')
+
+    // mints at the same instant take turns: never more live than the cap, under either policy
+    const racerRefuse = `tok-cap-race-r-${stamp}`
+    const raced = await Promise.all(
+        ['1', '2', '3', '4', '5', '6'].map((label) =>
+            mintFor(context, orgId, racerRefuse, label, { maxLive: 3, onCap: 'refuse' }),
+        ),
+    )
+    expect(raced.filter((result) => typeof result === 'object').length).toBe(3)
+    expect(raced.filter((result) => result === 'too-many').length).toBe(3)
+    const racerRevoke = `tok-cap-race-v-${stamp}`
+    const revokedRace = await Promise.all(
+        ['1', '2', '3', '4', '5'].map((label) =>
+            mintFor(context, orgId, racerRevoke, label, { maxLive: 2, onCap: 'revoke-least-recently-used' }),
+        ),
+    )
+    expect(revokedRace.every((result) => typeof result === 'object')).toBe(true)
+    expect((await liveLabels(context, racerRevoke)).length).toBe(2)
+}
+
+async function proveRevokeIn(context: RlsProofContext, alphaOrgId: string, demoOrgId: string, stamp: string) {
+    const { db, appDb, dbPort, expect, alphaTenantId, demoTenantId } = context
+    const personId = `tok-in-${stamp}`
+    const [otherOrg] = await db
+        .insertInto('organizations')
+        .values({ tenant_id: alphaTenantId, slug: `tok-in-b-${stamp}`, name: 'Tokens Org B' })
+        .returning('id')
+        .execute()
+    const hashes = { a: hashOf(`in-a-${stamp}`), b: hashOf(`in-b-${stamp}`), d: hashOf(`in-d-${stamp}`) }
+    await db
+        .insertInto('personal_tokens')
+        .values([
+            { tenant_id: alphaTenantId, org_id: alphaOrgId, user_id: personId, label: 'a', token_hash: hashes.a },
+            { tenant_id: alphaTenantId, org_id: otherOrg!.id, user_id: personId, label: 'b', token_hash: hashes.b },
+            { tenant_id: demoTenantId, org_id: demoOrgId, user_id: personId, label: 'd', token_hash: hashes.d },
+        ])
+        .execute()
+    const by = { actorUserId: `tok-in-admin-${stamp}`, credential: { kind: 'session' as const, id: null } }
+    const liveOf = async () =>
+        (
+            await db
+                .selectFrom('personal_tokens')
+                .select('label')
+                .where('user_id', '=', personId)
+                .where('revoked_at', 'is', null)
+                .orderBy('label')
+                .execute()
+        ).map((row) => row.label)
+    const auditedOf = async () =>
+        await db
+            .selectFrom('audit_events')
+            .select(['tenant_id', 'org_id', 'actor_user_id', 'detail'])
+            .where('action', '=', 'personal-token.revoked')
+            .where('actor_user_id', '=', by.actorUserId)
+            .execute()
+
+    // rolled back: the app's change failed after the revocation, and nothing of either stays
+    const failed = await thrown(() =>
+        dbPort.withTenant(alphaTenantId, async (trx) => {
+            expect(await revokePersonalTokensIn(dbPort, trx, { personId, code: 'role-removed', by })).toBe(2)
+            throw new Error('the app change failed')
+        }),
+    )
+    expect(failed).toBe('the app change failed')
+    expect(JSON.stringify(await liveOf())).toBe(JSON.stringify(['a', 'b', 'd']))
+    expect((await auditedOf()).length).toBe(0)
+
+    // one team's, with orgId, committed
+    const oneTeam = await dbPort.withTenant(alphaTenantId, (trx) =>
+        revokePersonalTokensIn(dbPort, trx, { personId, orgId: otherOrg!.id, code: 'role-removed', by }),
+    )
+    expect(oneTeam).toBe(1)
+    expect(JSON.stringify(await liveOf())).toBe(JSON.stringify(['a', 'd']))
+
+    // committed: the person's live tokens in the transaction's tenant, never another tenant's, each audited there
+    const all = await dbPort.withTenant(alphaTenantId, (trx) =>
+        revokePersonalTokensIn(dbPort, trx, { personId, code: 'role-removed', by }),
+    )
+    expect(all).toBe(1)
+    expect(JSON.stringify(await liveOf())).toBe(JSON.stringify(['d']))
+    const reasons = await db
+        .selectFrom('personal_tokens')
+        .select(['label', 'revoked_reason'])
+        .where('user_id', '=', personId)
+        .where('tenant_id', '=', alphaTenantId)
+        .orderBy('label')
+        .execute()
+    expect(JSON.stringify(reasons.map((row) => row.revoked_reason))).toBe(JSON.stringify(['app', 'app']))
+    const audited = await auditedOf()
+    expect(audited.length).toBe(2)
+    for (const row of audited) {
+        expect(row.tenant_id).toBe(alphaTenantId)
+        const detail = (typeof row.detail === 'string' ? JSON.parse(row.detail) : row.detail) as Record<string, unknown>
+        expect(JSON.stringify([detail['owner'], detail['reason'], detail['code']])).toBe(
+            JSON.stringify([personId, 'app', 'role-removed']),
+        )
+    }
+    // nothing left to revoke: zero, and no audit row
+    expect(
+        await dbPort.withTenant(alphaTenantId, (trx) =>
+            revokePersonalTokensIn(dbPort, trx, { personId, code: 'role-removed', by }),
+        ),
+    ).toBe(0)
+    expect((await auditedOf()).length).toBe(2)
+
+    // outside a tenant's transaction: as app_user with no tenant set, nothing is found or revoked
+    const unscoped = await appDb.transaction().execute(async (trx) => {
+        await sql`SELECT set_config('role', 'app_user', true)`.execute(trx)
+        return revokePersonalTokensIn(dbPort, trx, { personId, code: 'role-removed', by })
+    })
+    expect(unscoped).toBe(0)
+    expect(JSON.stringify(await liveOf())).toBe(JSON.stringify(['d']))
+
+    // a code that is not a slug, a tenant named, a machine person: programming errors, before any SQL
+    const misuse = await Promise.all([
+        thrown(() =>
+            dbPort.withTenant(alphaTenantId, (trx) =>
+                revokePersonalTokensIn(dbPort, trx, { personId, code: 'Role Removed', by }),
+            ),
+        ),
+        thrown(() =>
+            dbPort.withTenant(alphaTenantId, (trx) =>
+                revokePersonalTokensIn(dbPort, trx, { personId, code: 'x', by, tenantId: demoTenantId } as never),
+            ),
+        ),
+        thrown(() =>
+            dbPort.withTenant(alphaTenantId, (trx) =>
+                revokePersonalTokensIn(dbPort, trx, { personId: 'system:x', code: 'x', by }),
+            ),
+        ),
+    ])
+    expect(misuse.every((message) => message !== '')).toBe(true)
 }
