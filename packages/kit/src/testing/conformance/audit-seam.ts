@@ -140,7 +140,15 @@ export function appAuditVerbs(appDir: string): { verbs: string[]; problems: stri
     return auditVerbsOfFile(path.join(appDir, relative), relative)
 }
 
-/** `appAuditVerbs`, for one seam file; `shown` is how the file is named in a problem. */
+/**
+ * `appAuditVerbs`, for one seam file; `shown` is how the file is named in a problem.
+ *
+ * The seam is read alone first, none of its imports followed, and the answer taken from there when the type is decided
+ * in that file ({@link decidedInFile}), as an app's verbs usually are: a union of literals or a `const` list. Only a
+ * type that reaches past the file is read from the app's program, every module the seam imports and theirs in turn:
+ * thousands of files once the seam imports the kit, which the TypeScript compiler takes seconds to load, and many times
+ * that under a coverage run (safeinsights/sssb#1063).
+ */
 export function auditVerbsOfFile(file: string, shown: string = file): { verbs: string[]; problems: string[] } {
     // The app's own module settings, so an alias (`@/…`) in an import of the seam resolves as it does in the app.
     const parsed = projectOf(file)
@@ -150,14 +158,125 @@ export function auditVerbsOfFile(file: string, shown: string = file): { verbs: s
         types: [],
         skipLibCheck: true,
     }
+    const alone = ts.createProgram({ rootNames: [file], options: { ...options, noResolve: true } })
+    const local = exportedAuditAction(alone, file)
+    const seam = alone.getSourceFile(file)
+    if (local && seam && decidedInFile(alone.getTypeChecker(), local, seam)) {
+        return verbsOf(alone.getTypeChecker(), local, shown)
+    }
     // The project's declaration files too, where a verb type may be declared globally.
     const declarations = (parsed?.fileNames ?? []).filter((name) => name.endsWith('.d.ts'))
-    const program = ts.createProgram({ rootNames: [file, ...declarations], options })
+    // What the seam alone read (it and the default library) is parsed already, under the same options.
+    const host = ts.createCompilerHost(options)
+    const parse = host.getSourceFile.bind(host)
+    host.getSourceFile = (name, ...rest) => alone.getSourceFile(name) ?? parse(name, ...rest)
+    const program = ts.createProgram({ rootNames: [file, ...declarations], options, host })
+    const exported = exportedAuditAction(program, file)
+    if (!exported) return { verbs: [], problems: [`${shown} exports no AppAuditAction`] }
+    return verbsOf(program.getTypeChecker(), exported, shown)
+}
+
+/** The seam module's `AppAuditAction` export in `program`, if it has one. */
+function exportedAuditAction(program: ts.Program, file: string): ts.Symbol | undefined {
     const source = program.getSourceFile(file)
     const checker = program.getTypeChecker()
     const seam = source && checker.getSymbolAtLocation(source)
-    const exported = seam && checker.getExportsOfModule(seam).find((symbol) => symbol.name === 'AppAuditAction')
-    if (!exported) return { verbs: [], problems: [`${shown} exports no AppAuditAction`] }
+    return seam && checker.getExportsOfModule(seam).find((symbol) => symbol.name === 'AppAuditAction')
+}
+
+/**
+ * The syntax a seam may decide its own verbs with: literals and their unions, `never` and `string` in a template, an
+ * alias of the file's own (generic too), and `(typeof LIST)[number]` over a `const` list. Every other kind of node
+ * goes to the whole program, since it can reach past the file without naming anything there: an `import()` type, a
+ * function another module adds overloads to, `keyof` a primitive whose global interface a module augments.
+ */
+const DECIDABLE = new Set([
+    ts.SyntaxKind.TypeAliasDeclaration,
+    ts.SyntaxKind.TypeParameter,
+    ts.SyntaxKind.VariableDeclaration,
+    ts.SyntaxKind.Identifier,
+    ts.SyntaxKind.ExportKeyword,
+    ts.SyntaxKind.DeclareKeyword,
+    ts.SyntaxKind.LiteralType,
+    ts.SyntaxKind.StringLiteral,
+    ts.SyntaxKind.NumericLiteral,
+    ts.SyntaxKind.NoSubstitutionTemplateLiteral,
+    ts.SyntaxKind.UnionType,
+    ts.SyntaxKind.ParenthesizedType,
+    ts.SyntaxKind.TypeReference,
+    ts.SyntaxKind.TypeQuery,
+    ts.SyntaxKind.IndexedAccessType,
+    ts.SyntaxKind.TemplateLiteralType,
+    ts.SyntaxKind.TemplateLiteralTypeSpan,
+    ts.SyntaxKind.TemplateHead,
+    ts.SyntaxKind.TemplateMiddle,
+    ts.SyntaxKind.TemplateTail,
+    ts.SyntaxKind.StringKeyword,
+    ts.SyntaxKind.NumberKeyword,
+    ts.SyntaxKind.NeverKeyword,
+    ts.SyntaxKind.ArrayLiteralExpression,
+    ts.SyntaxKind.AsExpression,
+])
+
+/**
+ * Whether `symbol`'s type is decided in `file` alone: its declarations, and those of every name they use (and every
+ * name theirs use, in turn), are in `file` and nowhere else, outside any `declare global` or `declare module`, and
+ * written only in the syntax of {@link DECIDABLE}. Then `file` read with no import resolved gives the type the app's
+ * whole program gives. Anything else is read from the whole program, which costs time, never an answer.
+ */
+function decidedInFile(checker: ts.TypeChecker, symbol: ts.Symbol, file: ts.SourceFile): boolean {
+    const seen = new Set<ts.Symbol>()
+    const pending = [symbol]
+    while (pending.length > 0) {
+        const current = pending.pop()!
+        if (seen.has(current)) continue
+        seen.add(current)
+        if (current.flags & ts.SymbolFlags.Alias) return false
+        const declarations = current.declarations ?? []
+        if (declarations.length === 0) return false
+        for (const declaration of declarations) {
+            if (declaration.getSourceFile() !== file) return false
+            if (ts.findAncestor(declaration.parent, ts.isModuleDeclaration)) return false
+            let decided = true
+            const visit = (node: ts.Node): void => {
+                if (!decided) return
+                if (!DECIDABLE.has(node.kind)) decided = false
+                // A list's members, `(typeof LIST)[number]`: no index on a primitive's apparent type.
+                else if (ts.isIndexedAccessTypeNode(node)) {
+                    let object = node.objectType
+                    while (ts.isParenthesizedTypeNode(object)) object = object.type
+                    decided =
+                        node.indexType.kind === ts.SyntaxKind.NumberKeyword &&
+                        ts.isTypeQueryNode(object) &&
+                        ts.isIdentifier(object.exprName) &&
+                        declaresList(checker.getSymbolAtLocation(object.exprName))
+                } else if (ts.isTypeQueryNode(node)) decided = ts.isIdentifier(node.exprName)
+                // The `const` of `as const` is the assertion, not a name the file declares.
+                else if (ts.isIdentifier(node) && !ts.isConstTypeReference(node.parent)) {
+                    const used = checker.getSymbolAtLocation(node)
+                    if (used === undefined) decided = false
+                    else pending.push(used)
+                }
+                ts.forEachChild(node, visit)
+            }
+            visit(declaration)
+            if (!decided) return false
+        }
+    }
+    return true
+}
+
+/** Whether `symbol` is a variable whose value is an array literal (`['a.b', 'c'] as const`): a list, not a primitive. */
+function declaresList(symbol: ts.Symbol | undefined): boolean {
+    const declaration = symbol?.valueDeclaration
+    if (!declaration || !ts.isVariableDeclaration(declaration) || !declaration.initializer) return false
+    let value: ts.Expression = declaration.initializer
+    while (ts.isAsExpression(value)) value = value.expression
+    return ts.isArrayLiteralExpression(value)
+}
+
+/** The verbs of `symbol`, the seam's `AppAuditAction`, and what kept any from being read. */
+function verbsOf(checker: ts.TypeChecker, exported: ts.Symbol, shown: string): { verbs: string[]; problems: string[] } {
     const symbol = exported.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(exported) : exported
     const type = checker.getDeclaredTypeOfSymbol(symbol)
     if (type.flags & ts.TypeFlags.Never) return { verbs: [], problems: [] }

@@ -395,35 +395,53 @@ async function proveStore(
 
     // a rate window: within the cap, then past it
     // The longest window there may be, so three hits in a row fall in one; a longer one is refused before it counts.
-    const bucket = `poll:${hashOf(`bucket-${stamp}`)}`
-    expect(await hitDeviceLoginRate(dbPort, alphaTenantId, bucket, RATE_WINDOW_MAX_MS, 2)).toBe(true)
-    expect(await hitDeviceLoginRate(dbPort, alphaTenantId, bucket, RATE_WINDOW_MAX_MS, 2)).toBe(true)
-    expect(await hitDeviceLoginRate(dbPort, alphaTenantId, bucket, RATE_WINDOW_MAX_MS, 2)).toBe(false)
+    const capped = await inOneRateWindow(async (attempt) => {
+        const bucket = `poll:${hashOf(`bucket-${attempt}-${stamp}`)}`
+        const hit = () => hitDeviceLoginRate(dbPort, alphaTenantId, bucket, RATE_WINDOW_MAX_MS, 2)
+        return [await hit(), await hit(), await hit()]
+    })
+    expect(JSON.stringify(capped)).toBe(JSON.stringify([true, true, false]))
+    const tooLong = `poll:${hashOf(`bucket-long-${stamp}`)}`
     expect(
         /rate window must be/.test(
-            await thrown(() => hitDeviceLoginRate(dbPort, alphaTenantId, bucket, RATE_WINDOW_MAX_MS + 1, 2)),
+            await thrown(() => hitDeviceLoginRate(dbPort, alphaTenantId, tooLong, RATE_WINDOW_MAX_MS + 1, 2)),
         ),
     ).toBe(true)
 
     // a narrow bucket inside a wider one: the wider counts only what the narrow let through, and once it is full a new
     // narrow bucket gets no row
-    const outer = { bucket: `start:${hashOf(`site-${stamp}`)}`, max: 2 }
-    const narrow = (n: number) => `start:${hashOf(`net-${n}-${stamp}`)}`
-    const within = (n: number) =>
-        hitDeviceLoginRateWithin(dbPort, alphaTenantId, narrow(n), 1, outer, RATE_WINDOW_MAX_MS)
-    expect(await within(1)).toBe(true)
-    expect(await within(1)).toBe(false)
-    expect(await within(2)).toBe(true)
-    expect(await within(3)).toBe(false)
-    const rows = await db
-        .selectFrom('device_login_rates')
-        .select(['bucket', 'hits'])
-        .where('bucket', 'in', [outer.bucket, narrow(1), narrow(2), narrow(3)])
-        .execute()
-    const hits = Object.fromEntries(rows.map((row) => [row.bucket, Number(row.hits)]))
-    expect(JSON.stringify([hits[outer.bucket], hits[narrow(1)], hits[narrow(2)], hits[narrow(3)]])).toBe(
-        JSON.stringify([2, 2, 1, undefined]),
-    )
+    const nested = await inOneRateWindow(async (attempt) => {
+        const outer = { bucket: `start:${hashOf(`site-${attempt}-${stamp}`)}`, max: 2 }
+        const narrow = (n: number) => `start:${hashOf(`net-${n}-${attempt}-${stamp}`)}`
+        const within = (n: number) =>
+            hitDeviceLoginRateWithin(dbPort, alphaTenantId, narrow(n), 1, outer, RATE_WINDOW_MAX_MS)
+        const answers = [await within(1), await within(1), await within(2), await within(3)]
+        const rows = await db
+            .selectFrom('device_login_rates')
+            .select(['bucket', 'hits'])
+            .where('bucket', 'in', [outer.bucket, narrow(1), narrow(2), narrow(3)])
+            .execute()
+        const hits = Object.fromEntries(rows.map((row) => [row.bucket, Number(row.hits)]))
+        return { answers, hits: [hits[outer.bucket], hits[narrow(1)], hits[narrow(2)], hits[narrow(3)]] }
+    })
+    expect(JSON.stringify(nested.answers)).toBe(JSON.stringify([true, false, true, false]))
+    expect(JSON.stringify(nested.hits)).toBe(JSON.stringify([2, 2, 1, undefined]))
+}
+
+/**
+ * Runs `sequence` until one run of it falls inside one rate window, and answers what that run saw; `attempt` names its
+ * buckets, fresh each run. The windows are fixed on the server's clock (`windowStartOf`, ./device-logins.ts), so a run
+ * that crosses an edge starts counting again part-way and proves nothing (safeinsights/sssb#1106). A run takes
+ * milliseconds against a window of {@link RATE_WINDOW_MAX_MS}, so a second run is rare; the third is answered whatever
+ * it saw, for the caller to judge.
+ */
+async function inOneRateWindow<T>(sequence: (attempt: number) => Promise<T>): Promise<T> {
+    const windowNow = () => Math.floor(Date.now() / RATE_WINDOW_MAX_MS)
+    for (let attempt = 0; ; attempt++) {
+        const began = windowNow()
+        const seen = await sequence(attempt)
+        if (windowNow() === began || attempt === 2) return seen
+    }
 }
 
 async function thrown(work: () => Promise<unknown>): Promise<string> {

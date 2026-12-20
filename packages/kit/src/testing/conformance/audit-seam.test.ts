@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { describe, expect, it } from 'vitest'
+import type ts from 'typescript'
+import { describe, expect, it, vi } from 'vitest'
 import type { AbilitySubject } from '../../core/abilities'
 import type { AuthUser } from '../../ports/auth'
 import { makeTestTmpDir } from '../tmp-dir'
@@ -12,6 +13,18 @@ import {
     auditVerbsOfFile,
     outsiderAdmissions,
 } from './audit-seam'
+
+// Every program the check builds, to see which modules it read.
+const programs = vi.hoisted(() => [] as ts.Program[])
+vi.mock('typescript', async (importOriginal) => {
+    const original = (await importOriginal<{ default: typeof ts }>()).default
+    const createProgram = (...args: Parameters<typeof ts.createProgram>) => {
+        const program = (original.createProgram as (...a: typeof args) => ts.Program)(...args)
+        programs.push(program)
+        return program
+    }
+    return { default: { ...original, createProgram } }
+})
 
 // The `audit-seam` check's judgements, on seams of every shape. Its reading of a real app's seam runs in each app's
 // own conformance suite; neither SSSB app, nor the fixture, runs a fixed org source, so the loose subjects are here.
@@ -217,9 +230,100 @@ describe("the audit-seam check's reading of AppAuditAction", () => {
         await expect(Promise.resolve(test({ appDir: wide }))).rejects.toThrow(/reading AppAuditAction/)
     })
 
-    it("reads SSSB's fixture, whose seam is test-fixture/app-config/audit.ts", () => {
+    // Types that reach past the seam, which the seam read alone would read wrong: each is read from the whole program.
+    it('reads a member from another module, and an interface another module adds to, from the whole program', () => {
+        // A member from another module: read alone, the import is unresolved and the union loses it.
+        const imported = app("import type { More } from './more'\nexport type AppAuditAction = 'a.b' | More\n", {
+            'more.ts': "export type More = 'c.d'\n",
+        })
+        expect(appAuditVerbs(imported)).toEqual({ verbs: ['a.b', 'c.d'], problems: [] })
+        // An interface another module the seam imports adds to: read alone, the augmentation is not there.
+        const augmented = app(
+            "import './more'\nexport interface Verbs { 'a.b': true }\nexport type AppAuditAction = keyof Verbs\n",
+            { 'more.ts': "export {}\ndeclare module './audit' {\n    interface Verbs { 'c.d': true }\n}\n" },
+        )
+        expect(appAuditVerbs(augmented)).toEqual({ verbs: ['a.b', 'c.d'], problems: [] })
+    })
+
+    it('reads a shorthand property, and a destructuring, whose values are imported, from the whole program', () => {
+        const more = { 'more.ts': "export const verbs = ['c.d'] as const\nexport const all = { verbs }\n" }
+        const shorthand = app(
+            "import { verbs } from './more'\nconst ALL = { verbs }\nexport type AppAuditAction = (typeof ALL.verbs)[number]\n",
+            more,
+        )
+        expect(appAuditVerbs(shorthand)).toEqual({ verbs: ['c.d'], problems: [] })
+        const destructured = app(
+            "import { all } from './more'\nconst { verbs } = all\nexport type AppAuditAction = (typeof verbs)[number]\n",
+            more,
+        )
+        expect(appAuditVerbs(destructured)).toEqual({ verbs: ['c.d'], problems: [] })
+    })
+
+    it("reads an import type's name, and a global of the project's own declarations, from the whole program", () => {
+        // Names that are nothing read alone.
+        const importType = app("export type AppAuditAction = 'a.b' | import('./more').More\n", {
+            'more.ts': "export type More = 'c.d'\n",
+        })
+        expect(appAuditVerbs(importType)).toEqual({ verbs: ['a.b', 'c.d'], problems: [] })
+        const global = app("export type AppAuditAction = 'a.b' | GlobalVerb\n", {
+            'globals.d.ts': "type GlobalVerb = 'e.f'\n",
+        })
+        writeFileSync(path.join(global, 'tsconfig.json'), JSON.stringify({ include: ['src'] }))
+        expect(appAuditVerbs(global)).toEqual({ verbs: ['a.b', 'e.f'], problems: [] })
+    })
+
+    it("reads an import() type, a function another file adds to, and a primitive's keys, from the whole program", () => {
+        // Each reaches past the seam without a name the seam alone could see fail (safeinsights/sssb#1063's review).
+        const importType = app("export type AppAuditAction = (typeof import('./more'))['VERBS'][number]\n", {
+            'more.ts': "export const VERBS = ['a.b', 'c.d'] as const\n",
+        })
+        expect(appAuditVerbs(importType)).toEqual({ verbs: ['a.b', 'c.d'], problems: [] })
+        const overloaded = app(
+            "export declare function f(): 'a.b'\n" +
+                'export type AppAuditAction = typeof f extends (...a: never[]) => infer R ? R : never\n',
+            { 'aug.d.ts': "export {}\ndeclare module './audit' {\n    function f(x: number): 'c.d'\n}\n" },
+        )
+        writeFileSync(path.join(overloaded, 'tsconfig.json'), JSON.stringify({ include: ['src'] }))
+        expect(appAuditVerbs(overloaded)).toEqual({ verbs: ['c.d'], problems: [] })
+        const primitive = app(
+            '/// <reference path="./g.d.ts" />\nexport type AppAuditAction = Exclude<keyof true, \'valueOf\'>\n',
+            { 'g.d.ts': "interface Boolean {\n    'docket.created': true\n}\n" },
+        )
+        expect(appAuditVerbs(primitive)).toEqual({ verbs: ['docket.created'], problems: [] })
+        const indexed = app("/// <reference path=\"./g.d.ts\" />\nexport type AppAuditAction = ''['verb']\n", {
+            'g.d.ts': "interface String {\n    verb: 'c.d'\n}\n",
+        })
+        expect(appAuditVerbs(indexed)).toEqual({ verbs: ['c.d'], problems: [] })
+        const number = app(
+            '/// <reference path="./g.d.ts" />\nconst V = 1\nexport type AppAuditAction = (typeof V)[number]\n',
+            {
+                'g.d.ts': "interface Number {\n    readonly [n: number]: 'c.d'\n}\n",
+            },
+        )
+        expect(appAuditVerbs(number)).toEqual({ verbs: ['c.d'], problems: [] })
+    })
+
+    it("reads SSSB's fixture, whose seam is test-fixture/app-config/audit.ts, from the seam alone", () => {
+        // The fixture's seam imports the kit, so its whole program is thousands of files: read alone, it is one
+        // program of the seam and the default library, none of its imports followed (safeinsights/sssb#1063).
         const fixture = path.resolve(import.meta.dirname, '../../../test-fixture')
+        programs.length = 0
         expect(appAuditVerbs(fixture)).toEqual({ verbs: ['docket.created', 'docket.flagged'], problems: [] })
+        expect(programs).toHaveLength(1)
+        const [alone] = programs
+        expect(alone!.getCompilerOptions().noResolve).toBe(true)
+        const read = alone!.getSourceFiles().filter((file) => !alone!.isSourceFileDefaultLibrary(file))
+        expect(read.map((file) => path.relative(fixture, file.fileName))).toEqual(['app-config/audit.ts'])
         expect(auditVerbsOfFile(path.join(fixture, 'app-config/audit.ts')).verbs).toHaveLength(2)
+    })
+
+    it('reads a const list, and a generic alias of its own, from the seam alone', () => {
+        programs.length = 0
+        const list = "export const VERBS = ['a.b', 'c'] as const\nexport type AppAuditAction = (typeof VERBS)[number]\n"
+        expect(appAuditVerbs(app(list))).toEqual({ verbs: ['a.b', 'c'], problems: [] })
+        const generic =
+            "type Of<T extends string> = `visit.${T}`\nexport type AppAuditAction = Of<'created' | 'closed'>\n"
+        expect(appAuditVerbs(app(generic))).toEqual({ verbs: ['visit.closed', 'visit.created'], problems: [] })
+        expect(programs.map((program) => program.getCompilerOptions().noResolve)).toEqual([true, true])
     })
 })

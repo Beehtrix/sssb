@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest'
 import { makeTestTmpDir } from '../testing/tmp-dir'
 import type { AuthUser, MemberStanding } from '../ports/auth'
 import { SecondFactorStepUpError } from '../ports/errors'
@@ -107,6 +107,20 @@ async function rewind(deviceCode: string): Promise<void> {
 async function errorOf(response: Response): Promise<string> {
     expect(response.status).toBe(400)
     return ((await response.json()) as { error: string }).error
+}
+
+/**
+ * Holds `Date` for the rest of the test at second 5 of a minute no other test holds: the device login counts in fixed
+ * one-minute windows of the server's clock (`windowStartOf`, ../db/device-logins.ts), so a test that counts up to a cap
+ * on the real clock and crosses a minute boundary starts again from nothing and never reaches it
+ * (safeinsights/sssb#1106).
+ */
+function holdClockInAMinuteOfItsOwn(): void {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(Date.UTC(2031, 0, 1, Math.floor(n / 60), n % 60, 5)))
+    onTestFinished(() => {
+        vi.useRealTimers()
+    })
 }
 
 describe('the device login, end to end', () => {
@@ -274,6 +288,7 @@ describe('the page', () => {
     })
 
     test("a person's decisions share the cap, wrong codes included", async () => {
+        holdClockInAMinuteOfItsOwn()
         let last = 0
         for (let i = 0; i < 21; i++)
             last = (await decide({ userCode: 'BCDF-GHJK', approve: false, team: 'depot' })).status
@@ -326,6 +341,7 @@ describe('the page', () => {
     })
 
     test("a person's lookups are capped", async () => {
+        holdClockInAMinuteOfItsOwn()
         let last = 0
         for (let i = 0; i < 21; i++) last = (await lookUp('BCDF-GHJK')).status
         expect(last).toBe(429)
@@ -378,6 +394,7 @@ describe('behind the distribution, where each request has an address', () => {
         post(handlers.deviceLoginTokenPOST, '/api/cli-login/device/token', { deviceCode }, from(address))
 
     test('a network asks for at most 30 a minute (429, Retry-After); another network is unaffected', async () => {
+        holdClockInAMinuteOfItsOwn()
         const net = `203.0.113.${n % 200}`
         for (let i = 0; i < 30; i++) expect((await startFrom(net)).status).toBe(200)
         const over = await startFrom(net)
@@ -388,6 +405,7 @@ describe('behind the distribution, where each request has an address', () => {
     })
 
     test("polls of codes that name nothing are capped per network; a real request's polls are not charged", async () => {
+        holdClockInAMinuteOfItsOwn()
         const net = `198.18.${n % 200}.1`
         const started = (await (await startFrom(net)).json()) as Started
         const junk = `sssb_dvc_${harbor.replaceAll('-', '')}_${'0'.repeat(64)}`
@@ -401,14 +419,7 @@ describe('behind the distribution, where each request has an address', () => {
     // One holder of an IPv6 /48 has 65,536 /64s: each refused or missed request must not leave a rate row of its own,
     // or the table grows faster than the tick's sweep deletes it (safeinsights/sssb#1003).
     describe('one holder rotating /64s inside a /48', () => {
-        // One fixed minute, far from any other test's windows, so no request straddles two.
-        beforeEach(() => {
-            vi.useFakeTimers({ toFake: ['Date'] })
-            vi.setSystemTime(new Date(Date.UTC(2031, 0, 1, 0, n % 60, 5)))
-        })
-        afterEach(() => {
-            vi.useRealTimers()
-        })
+        beforeEach(holdClockInAMinuteOfItsOwn)
         const addressesIn = (site: string, count: number) =>
             Array.from({ length: count }, (_, i) => `2001:db8:${site}:${(i + 1).toString(16)}::1`)
         async function rateRows(buckets: string[]): Promise<number> {
