@@ -10,9 +10,10 @@ import { CASES_FILE, CONFIG_FILE } from '../../packages/tools/src/gitleaks-check
  * `pull_request` run takes the workflow, the range script and every module `sssb check-gitleaks` loads from the pull
  * request's head, so a pull request that edits one (a check that returns early, a range that reads nothing) switches the
  * scan off for itself, and stays green. Moving a file elsewhere closes nothing, since the workflow that runs it comes
- * from the head too; what stops it is a review that a change cannot skip: `CODEOWNERS`, which the default branch's
- * ruleset holds to. This file derives the list from the job itself (each `bash` and `node` it runs, the config it
- * passes, the modules those load, by their relative imports, and the files they read beside them), and fails one that no
+ * from the head too; what stops it is review: `CODEOWNERS`, whose owners the default branch's `require-pr` ruleset
+ * must hear from on a pull request into it (not on one into an `int-*` branch, whose changes reach the default branch
+ * only through such a pull request; and an approval given there survives a later push). This file derives the list from the job itself (each `bash` and `node` it runs, the config it
+ * passes, the files its steps' `with` inputs name, the modules those load, by their relative imports, and the files they read beside them), and fails one that no
  * entry owns.
  */
 const ROOT = fileURLToPath(new URL('../..', import.meta.url))

@@ -171,8 +171,8 @@ ends as the signal asked.
   committed, out of the same diff and reads it. Neither reads a compressed file (gzip; a stored zip or tar is read) or
   a value in a file name, a commit message or an author. The range script and the
   workflow run as the pull request writes them, so review a change under `.github/` as you would the workflow itself:
-  `CODEOWNERS` is the place to require it (the generated one owns every path, which the ruleset's "require review from
-  Code Owners" then enforces).
+  `CODEOWNERS` is the place to require it (the generated one owns every path, and a ruleset or branch protection that
+  requires review from Code Owners enforces it).
 - **The owner files**, from `--repo` and `--owner`: `CODEOWNERS`, `SECURITY.md` (your own short policy, which
   points at SSSB only for a root cause in a shape SSSB gave the app), `CODE_OF_CONDUCT.md`, and under
   `.github/ISSUE_TEMPLATE/` a two-field bug form and a `config.yml` linking the security advisory form.

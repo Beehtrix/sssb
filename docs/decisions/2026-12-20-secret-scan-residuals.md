@@ -32,24 +32,35 @@ issue's open questions.
 - **The wide-text pass reads the diff as git writes it.** It read the whole `git log -p` into one buffer (221 MB for
   SSSB's history, measured on #935) with a 4 GiB cap, so a large enough history would fail the push scan for good. It
   now parses the stream a line at a time (`wideTextOf`), holding at once only the longest line and the runs found.
-  Measured on SSSB's history, on one loaded machine, back to back: the read takes about 8 s either way, and the
-  process's peak resident memory is 69 MB against 630 MB. Rejected: writing the diff to a scratch file and reading it
-  in chunks, which moves the size from memory to the runner's disk.
+  Measured on SSSB's history, old and new back to back on one heavily loaded machine: each pair took as long as each
+  other (about 8 s in one pair, 54 to 60 s in another), and the peak resident memory fell from 628 MB to 164 MB.
+  Rejected: writing the diff to a scratch file and reading it in chunks, which moves the size from memory to the
+  runner's disk.
 - **Every file the job takes from a pull request's tree has a code owner.** A `pull_request` run takes the workflow,
-  the range script, `.gitleaks.toml` with its cases, and every module of `sssb check-gitleaks` from the pull request's
-  head, so a pull request that edits one can switch the scan off for itself and pass. SSSB's `CODEOWNERS` owned
-  `.github/workflows/` alone: not the range script, not `CODEOWNERS` itself, not the check's modules, not
-  `.gitleaks.toml`, where an entry for the pull request's own value passes the probe's shape check. It now owns
+  the range script, `.gitleaks.toml` with its cases, `.nvmrc` and every module of `sssb check-gitleaks` from the pull
+  request's head, so a pull request that edits one can switch the scan off for itself and pass. Of those, SSSB's
+  `CODEOWNERS` owned only `.github/workflows/`: not the range script, not `CODEOWNERS` itself, not the check's modules,
+  not `.gitleaks.toml`, where an entry for the pull request's own value passes the probe's shape check. It now owns
   `.github/`, `CODEOWNERS` and each of those files, and the `require-pr` ruleset on the default branch requires code
   owners' review. `tests/tooling/secret-scan-owners.test.ts` derives the list from the job (each `bash` and `node` it
-  runs, its `--config`, the modules those load and the files they read beside them) and fails a file no entry owns; it
-  failed on `main`'s `CODEOWNERS`. A pull request into an `int-*` branch has no review rule, but its changes reach
-  `main` only in a pull request that does. A generated workspace already had both halves: its `CODEOWNERS` owns every
-  path, and its job fetches `@sssb/tools` from the registry, so only its `.github/` and `.gitleaks.toml` come from the
-  pull request. Rejected: running the default branch's copy of the check in SSSB's job. The workflow that runs it comes
-  from the pull request, so it closes nothing review does not; the head's workflow passes flags the default branch's
-  copy may not know yet (as `--range` was on #935); and a copy run from outside the checkout reads the committed
-  `defaults.gitleaks.toml` as a finding (it matched one, measured), since it no longer knows that file is its own.
+  runs, its `--config`, the files its steps' `with` inputs name, the modules those load and the files they read beside
+  them), fails a file no entry owns (it failed on `main`'s `CODEOWNERS`), and fails a `.github/CODEOWNERS` or
+  `docs/CODEOWNERS`, either of which GitHub would read in the root file's place. Left unowned on purpose: what makes the
+  check fail closed when changed, not pass (`pnpm-workspace.yaml`, which finds the root; `packages/tools/package.json`,
+  whose `type` Node reads). A generated workspace already had both halves: its `CODEOWNERS` owns every path, and its
+  job fetches `@sssb/tools` from the registry. Rejected: running the default branch's copy of the check in SSSB's job.
+  The workflow that runs it comes from the pull request, so it closes nothing review does not; the head's workflow
+  passes flags the default branch's copy may not know yet (as `--range` was on #935); and a copy run from outside the
+  checkout reads the committed `defaults.gitleaks.toml` as a finding (it matched one, measured), since it no longer
+  knows that file is its own.
+- **What owner review does not cover, for the maintainer to decide.** The rulesets are settings, which this branch
+  does not change. On `integration` and `int-*` no pull request or review is required, so a change there to a file the
+  scan runs is reviewed first in the integration branch's pull request into `main`, among everything else it brings,
+  and that pull request's own scan runs the changed file. On `main`, `require-pr` keeps an approval through later pushes
+  (`dismiss_stale_reviews_on_push` and `require_last_push_approval` are off), so a push after the approval that changes
+  one is not reviewed again. In a generated workspace `PUSH_BRANCHES` is kept beside `on.push.branches` by hand: a
+  workspace that names a renamed default branch in the first alone passes its pull requests' scans with its pushes
+  still unscanned, and only SSSB's tests hold the two together.
 - **Stale runs.** The pull requests open into a non-default branch when #935 changed the range have all merged; no
   open pull request targets anything but `main` today.
 - **Still not read, and written down** (`docs/adopting-reference.md`): a compressed file (gzip; a stored zip or tar is

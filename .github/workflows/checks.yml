@@ -767,10 +767,12 @@ jobs:
             # reported, and plants a near-miss of each allowlisted value (.gitleaks-probe.json's cases) in the file it
             # came from, which must be reported too. With the scan's range it also has gitleaks read the text the range's
             # commits add as UTF-16 or UTF-32, which the scan cannot (safeinsights/sssb#902). Run from the
-            # source tree: Node's own modules only, no install. A pull request's run takes it, as this workflow and the range
-            # script, from the pull request itself, so CODEOWNERS owns every file this job runs or reads
-            # (tests/tooling/secret-scan-owners.test.ts): owner review is what keeps a pull request from switching it off. Then the default rules `@sssb/tools` ships for its second
-            # pass are held to what this very binary embeds (scripts/gitleaks-defaults.mjs).
+            # source tree: Node's own modules only, no install. A pull request's run takes it, as this workflow and the
+            # range script, from the pull request itself, so CODEOWNERS owns every file the job runs, its config and
+            # cases, and the Node version file (tests/tooling/secret-scan-owners.test.ts): on a pull request into the
+            # default branch, owner review is what keeps one from switching the scan off for itself. Then the default
+            # rules `@sssb/tools` ships for its second pass are held to what this very binary embeds
+            # (scripts/gitleaks-defaults.mjs).
             - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
               with:
                   node-version-file: .nvmrc
