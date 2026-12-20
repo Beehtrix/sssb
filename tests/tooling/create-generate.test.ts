@@ -885,17 +885,21 @@ describe('@sssb/create: the generated workspace', () => {
         expect(read(ws, 'pnpm-workspace.yaml')).not.toMatch(/this repo|adopter/)
     })
 
-    it('carries a display name into every file it lands in, Prettier-stable and parseable', () => {
-        for (const name of [
-            'O\'Brien "Labs"',
-            'Ünïcødé 研究 🚀',
-            '1. Numbered',
-            'R&D: Portal (Beta)!',
-            'W'.repeat(60),
-            '50% Study; Q&A = Help',
-            'Acme ~ Lab_1 snake_case',
-            'C# Lab #1 of C#',
-        ]) {
+    // One case per name: a generation and a Prettier pass over the whole workspace each, 0.7 s alone under coverage. The
+    // eight shared one case once, 5.5 s alone under coverage, 17 s on CI's coverage run and 28 s in a loaded full run, so
+    // its cost grew with every name added and the case's limit had to be sized for the sum (safeinsights/sssb#1107).
+    it.each([
+        'O\'Brien "Labs"',
+        'Ünïcødé 研究 🚀',
+        '1. Numbered',
+        'R&D: Portal (Beta)!',
+        'W'.repeat(60),
+        '50% Study; Q&A = Help',
+        'Acme ~ Lab_1 snake_case',
+        'C# Lab #1 of C#',
+    ])(
+        'carries the display name %j into every file it lands in, Prettier-stable and parseable',
+        (name) => {
             const out = path.join(makeTestTmpDir('create-name-'), 'ws')
             generate({ templateDir: template, target: out, slug: 'acme', name })
             expect(prettierCheck(out), name).toBe('')
@@ -909,9 +913,12 @@ describe('@sssb/create: the generated workspace', () => {
             )
             expect((source as unknown as { parseDiagnostics: unknown[] }).parseDiagnostics, name).toEqual([])
             expect(readJson(out, 'apps/acme/messages/es.json').welcome.appName).toBe(name)
-            expect(read(out, 'README.md')).toMatch(new RegExp(`^# ${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\n`))
-        }
-        // generate holds the same line as the command line does.
+            expect(read(out, 'README.md')).toMatch(new RegExp(`^# ${escapeRegExp(name)}\n`))
+        },
+        60_000,
+    )
+
+    it('refuses a display name that a command line or a Markdown heading would misread', () => {
         const run = (name: string) => () =>
             generate({
                 templateDir: template,
@@ -921,8 +928,7 @@ describe('@sssb/create: the generated workspace', () => {
             })
         expect(run('Line\nBreak')).toThrow(CreateError)
         expect(run('*Emph*')).toThrow(/uses "\*"/)
-        // A generation and a Prettier pass per name: about 10s alone, 23s measured under `pnpm verify`'s parallel load.
-    }, 90_000)
+    })
 
     it('refuses a slug that would name a package like a dependency the workspace installs', () => {
         const run = (slug: string) => () =>
