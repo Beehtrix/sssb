@@ -6,7 +6,7 @@
 
 **Kind.** seam
 
-**Action.** optional
+**Action.** required
 
 **What changed.** The simulated world now models the identity provider's reverification window as SSSB models Clerk's:
 a person with no second factor whose session last proved their first factor (its sign-in, or a password since) more
@@ -18,6 +18,8 @@ simulated dev server sets another window. The static demo now holds a person pen
 second factor, unless their session passed one and they still have one, as the server does; its lockout is the fake's
 own constants, from one module.
 
-**To adopt.** An e2e spec that sets up an authenticator more than 10 minutes after its sign-in now meets the password
-step: press the demo fill's password control (`demo-fill-password`), or start the dev server with a longer
-`SIMULATED_REVERIFICATION_MINUTES`.
+**To adopt.** An e2e spec that sets up an authenticator more than 10 minutes (of real time: the world clock does not
+move it) after its session signed in, a spec reusing a saved sign-in say, passed before and now meets the password step
+and fails. Have it prove the password: press the demo fill's Fill button for it (`demo-fill-password`), which only fills
+the field (`confirm-identity-password`), then press `confirm-identity-submit`. Or start the e2e dev server with a longer
+`SIMULATED_REVERIFICATION_MINUTES`, which the server's simulated world reads; the static demo keeps 10 minutes.

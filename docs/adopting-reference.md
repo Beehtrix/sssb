@@ -634,7 +634,8 @@ An app with no extra subject fields writes `export type AppSubjectFields = Recor
 on, `in_app` and `email` without it (SMS needs the app's own channel, the server seam's `smsChannel`, and
 `docs/recipes/sms-twilio.md`; SSSB's held-erasure notice and stuck-erasure alarm go out in-app as well, whatever it
 says), and `notificationEmailHtml`, the app's own HTML for every notification email (SSSB's kinds included), which it is
-handed already translated and escaped and which serves the server and the static demo alike (the app guide, "UI").
+handed already translated and escaped and which serves the server and the static demo alike (the app guide's
+`notifications` topic).
 
 **Tours** (`tours.ts`, `/sssb:new-tour`) drive your real screens with a ghost cursor; the actions are
 `@sssb/kit/demo-static/tour/contracts`'s `TourAction`. A `click` in a step's `script` lands early, a beat after its

@@ -54,6 +54,7 @@ let client: ReturnType<typeof twilio> | undefined
 export async function sendTwilioSms(message: SmsMessage): Promise<void> {
     const to = await phoneNumberOf(message.recipientUserId)
     if (!to) throw new Error(`no verified phone number for ${message.recipientUserId}`)
+    // The secrets' values, which the deployment sets from the names in `params.twilio` (section 4).
     client ??= twilio(process.env['TWILIO_ACCOUNT_SID'], process.env['TWILIO_AUTH_TOKEN'])
     await client.messages.create({ to, body: message.body, messagingServiceSid: params.twilio.messagingServiceSid })
 }
@@ -113,7 +114,10 @@ twilio: {
 },
 ```
 
-Your deployment passes the two secrets to the server as `TWILIO_ACCOUNT_SID` and `TWILIO_AUTH_TOKEN`. Add a row to
+The two `…Name` entries record where the secrets are kept in your secret store, as the generated app's
+`clerk.secretKeyName` does, and nothing in the app reads them: the adapter in section 2 reads the values from the
+server's environment. Your deployment reads each secret by its name and passes its value to the server as
+`TWILIO_ACCOUNT_SID` and `TWILIO_AUTH_TOKEN`; the adapter uses only `messagingServiceSid` from `params`. Add a row to
 your workspace's cutover checklist:
 
 | Status | Item         | What it is                                                                | What unlocks it                           | Deferred verification                                                     |
