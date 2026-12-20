@@ -65,6 +65,25 @@ describe('probe-tally', () => {
         expect(tally.gateFailures).toBe(1)
     })
 
+    it('reads a session’s own transcript, whose lines carry an ISO timestamp', () => {
+        const id = 'toolu_session'
+        const lines = [
+            JSON.stringify({
+                type: 'assistant',
+                timestamp: '2026-12-20T16:00:00.000Z',
+                message: { content: [{ type: 'tool_use', id, name: 'Bash', input: { command: 'pnpm typecheck' } }] },
+            }),
+            JSON.stringify({
+                type: 'user',
+                timestamp: '2026-12-20T16:00:42.500Z',
+                message: { content: [{ type: 'tool_result', tool_use_id: id, content: 'ok', is_error: false }] },
+            }),
+        ]
+        expect(tallyTranscript(lines.join('\n'), roots).gateRuns).toEqual([
+            { gate: 'typecheck', command: 'pnpm typecheck', seconds: 43, failed: false },
+        ])
+    })
+
     it('records the plugin commands used and the run’s own figures', () => {
         const lines = [
             use('Skill', { skill: 'sssb:new-webhook-event' }).line,

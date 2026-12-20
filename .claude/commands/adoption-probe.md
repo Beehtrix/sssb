@@ -48,6 +48,26 @@ the common brief below and one feature brief as its first message. Not as a suba
 this repository's maintainer `CLAUDE.md` and its shell returns here between commands, so it would neither see only what
 an adopter's agent sees nor measure whether the plugin's commands are found. At most two heavy agents at once.
 
+The way to start them that leaves a transcript to count is headless, from a shell, one per workspace, with the
+workspace's ports exported and the output stamped as it arrives:
+
+```sh
+cd <scratch>/fieldlog && export FIELDLOG_PORT=3710 CONTRACT_PG_PORT=5450
+claude -p --model opus --permission-mode auto --plugin-dir <scratch>/sssb-plugin --add-dir <scratch>/sssb-repo \
+    --output-format stream-json --verbose "$(cat <scratch>/prompt-first-day.txt)" \
+  | perl -MTime::HiRes=time -ne '$|=1; chomp; next unless length; printf "{\"receivedAt\":%.3f,\"event\":%s}\n", time, $_' \
+  > <scratch>/transcript-first-day.jsonl
+```
+
+`<scratch>/sssb-repo` is a read-only copy of this commit (`git archive HEAD | tar -x -C <scratch>/sssb-repo`, then
+`chmod -R a-w`), the checkout the brief points at. Check `claude auth status` first: the CLI the desktop app runs signs
+in through the app, so a machine whose own CLI is not signed in answers every headless run with "OAuth session expired"
+in its first second. Without it, start each as an interactive session in its workspace from your own turn (the desktop
+app's New session, or `claude` in a terminal there); its transcript is then the session's own,
+`~/.claude/projects/<the workspace's path, slashes as dashes>/<session id>.jsonl`, which the tally reads the same way. A
+session another session starts on its own turn cannot be given a folder outside its project, so a manager's child cannot
+start these.
+
 **The feature** (the argument, else the next one after the last probe's in `docs/adoption-probes/`):
 
 | Brief     | What the product owner asks for                                                                                                |
@@ -66,10 +86,10 @@ own (two customers, three teams), set the welcome copy, and get every gate green
 > which imports `.claude/sssb-guide.md` (SSSB's app guide, whose core names the topic files beside it), its
 > `README.md` and `docs/`; you may read the app and its installed packages, and use SSSB's plugin commands
 > (`/sssb:new-entity` and the rest) if you find them. Where the docs link SSSB's repository on GitHub, read it in the
-> checkout at `<this checkout>` (read only), and log every file you open there. Commit in the workspace only; never
+> checkout at `<scratch>/sssb-repo` (read only), and log every file you open there. Commit in the workspace only; never
 > push. Use the ports you are given.
 >
-> Keep a friction log at `<scratch>/friction-<agent>.md`, appended AS YOU GO, one entry per incident: `### F<n>: title`,
+> Keep a friction log at `.probe-friction.md` in the workspace's root (git ignores it), appended AS YOU GO, one entry per incident: `### F<n>: title`,
 > then step, kind (`lost`, `guessed-wrong`, `gate-message-unhelpful`, `read-internals`, `read-sssb-repo`,
 > `context-burn`, `doc-wrong`, `doc-missing`, `tool-broken`, `slow`, `would-ship`, `good`), what happened, evidence
 > (file:line, the command, the message), cost, and what would have helped. Cite a path relative to the workspace or to
@@ -79,13 +99,28 @@ own (two customers, three teams), set the welcome copy, and get every gate green
 > files read, gate runs with wall time, gate failures and whether each message named the fix. End with a summary of at
 > most 40 lines: what you built, each gate's final status, the top five items by cost, the tally.
 
+List `.probe-friction.md` in each workspace's `.git/info/exclude` before the agent starts, so its log is never
+committed and the agent need not write outside its folder.
+
 Also start one review at Fable, read only (a subagent of this session is fine for it), of what an adopter's agent loads (the generated `CLAUDE.md`, the guide's core
 and topics, the plugin, `docs/adopting.md`): verdict, top problems by cost to an agent, and steps sized S/M/L.
 
 ## 3. Record the tally
 
-When the agents report, write `docs/adoption-probes/<YYYY-MM-DD>.md` (a dated record, never edited later): the commit,
-the feature brief, how it was run, and this table, beside the previous probe's numbers:
+When the agents report, count what each did from its transcript, not from its own log:
+
+```sh
+node scripts/probe-tally.mjs --workspace <scratch>/fieldlog --sssb <scratch>/sssb-repo <scratch>/transcript-first-day.jsonl
+```
+
+It lists the files read in SSSB's repository and in the installed `@sssb/*` packages (the API index apart), every gate
+run with its wall time and whether it failed, the plugin commands used, and a headless run's turns, minutes and cost.
+Those are the table's measured rows; whether a failure's message named the fix, what would ship and whose red it was
+are judged from the friction logs, each read against the transcript.
+
+Then write `docs/adoption-probes/<YYYY-MM-DD>.md` (a dated record, never edited later): the commit, the feature brief,
+how it was run, and this table. The previous column is the newest earlier record's "This probe" column, copied as it
+stands, so each record holds the comparison it was judged by:
 
 | Measure                                                                  | This probe | Previous |
 | ------------------------------------------------------------------------ | ---------- | -------- |
@@ -98,6 +133,8 @@ the feature brief, how it was run, and this table, beside the previous probe's n
 | `would-ship` items                                                       |            |          |
 | Minutes spent on a red that was not the agent's                          |            |          |
 | Final gates green                                                        |            |          |
+| Plugin commands the agents used                                          |            |          |
+| Agent time (and cost, for a headless run)                                |            |          |
 
 Then the findings, ranked by cost, each with its evidence, and which are new since the previous probe. A measure that
 got worse is said first. Add the file to `docs/README.md`'s table.

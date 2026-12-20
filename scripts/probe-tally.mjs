@@ -7,7 +7,8 @@
 //
 // `--workspace` is the agent's generated workspace and `--sssb` the read-only copy of SSSB's repository it was given.
 // A transcript line is a stream-json event, or `{ "receivedAt": <unix seconds>, "event": <event> }` when the run's
-// output was stamped as it arrived (the command's runner does), which is what gives each gate run its wall time.
+// output was stamped as it arrived; a session's own transcript (`~/.claude/projects/<folder>/<session id>.jsonl`)
+// reads the same, its lines carrying an ISO `timestamp`. Either time gives each gate run its wall time.
 //
 // It counts:
 //   - files opened in SSSB's repository (Read, or a path named in a shell command);
@@ -95,7 +96,8 @@ export function tallyTranscript(text, roots) {
             continue
         }
         const event = parsed && typeof parsed === 'object' && 'event' in parsed ? parsed.event : parsed
-        const at = typeof parsed?.receivedAt === 'number' ? parsed.receivedAt : null
+        const stamped = typeof event?.timestamp === 'string' ? Date.parse(event.timestamp) / 1000 : NaN
+        const at = typeof parsed?.receivedAt === 'number' ? parsed.receivedAt : Number.isNaN(stamped) ? null : stamped
         if (event?.type === 'result') {
             run = {
                 turns: event.num_turns ?? null,
