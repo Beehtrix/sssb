@@ -102,6 +102,27 @@ describe('probe-tally', () => {
         expect(formatTally(tally)).toContain('Plugin commands used: sssb:new-webhook-event')
     })
 
+    it('reads neither a gate nor a path out of a heredoc, follows `cd`, and leaves a background run’s outcome open', () => {
+        const log = use('Bash', {
+            command:
+                "cd /scratch/fieldlog && cat >> .probe-friction.md <<'EOF'\n### F1: pnpm verify failed on src/x.ts\nEOF\ncd ../sssb-repo && sed -n 1,20p docs/adopting.md",
+        })
+        const bg = use('Bash', { command: 'pnpm verify > verify.log 2>&1', run_in_background: true }, 10)
+        const lines = [
+            log.line,
+            result(log.id, '', false),
+            bg.line,
+            result(bg.id, 'Command running in background with ID: b1', false, 10.2),
+        ]
+        const tally = tallyTranscript(lines.join('\n'), roots)
+        expect(tally.sssbFiles).toEqual(['docs/adopting.md'])
+        expect(tally.gateRuns).toEqual([
+            { gate: 'verify', command: 'pnpm verify > verify.log 2>&1', seconds: null, failed: null },
+        ])
+        expect(tally.gateFailures).toBe(0)
+        expect(tally.gateUnknown).toBe(1)
+    })
+
     it('reads file paths out of a shell command, never a flag, a URL or a bare word', () => {
         expect(
             pathsInCommand(
@@ -114,7 +135,7 @@ describe('probe-tally', () => {
     it('skips lines that are not JSON, and says when a run never finished', () => {
         const tally = tallyTranscript('not json\n\n{"type":"system","subtype":"init"}', roots)
         expect(tally.run).toBeNull()
-        expect(formatTally(tally)).toContain('the run did not finish')
+        expect(formatTally(tally)).toContain('no closing result event')
     })
 
     it('refuses to run without its arguments', () => {

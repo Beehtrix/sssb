@@ -19,7 +19,8 @@ maintainer chose "at every release" over "on demand" when the wave that closes i
   started by another session on its own turn cannot be given a folder outside its project, and the desktop app's CLI
   does not sign the shell's `claude` in, so a manager's child can start neither. The command says to check
   `claude auth status` first.
-- **The friction log lives in the workspace, ignored by git** (`.probe-friction.md`, listed in `.git/info/exclude`), so
-  an agent never writes outside its folder, which its permission mode may refuse.
+- **The friction log lives in the workspace's `.git`** (`.git/probe-friction.md`), so an agent never writes outside its
+  folder, which its permission mode may refuse, and no gate of the workspace reads it. The first try, a log at the
+  workspace's root listed in `.git/info/exclude`, failed the workspace's Prettier check, which does not read that file.
 - **SSSB's repository is given to the agents as a read-only copy of the probed commit** (`git archive`), not the
   maintainer's checkout, which moves while the agents work and whose reads would mix with the maintainer's.

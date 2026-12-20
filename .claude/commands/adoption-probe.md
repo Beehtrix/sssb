@@ -89,7 +89,7 @@ own (two customers, three teams), set the welcome copy, and get every gate green
 > checkout at `<scratch>/sssb-repo` (read only), and log every file you open there. Commit in the workspace only; never
 > push. Use the ports you are given.
 >
-> Keep a friction log at `.probe-friction.md` in the workspace's root (git ignores it), appended AS YOU GO, one entry per incident: `### F<n>: title`,
+> Keep a friction log at `.git/probe-friction.md` in the workspace, appended AS YOU GO, one entry per incident: `### F<n>: title`,
 > then step, kind (`lost`, `guessed-wrong`, `gate-message-unhelpful`, `read-internals`, `read-sssb-repo`,
 > `context-burn`, `doc-wrong`, `doc-missing`, `tool-broken`, `slow`, `would-ship`, `good`), what happened, evidence
 > (file:line, the command, the message), cost, and what would have helped. Cite a path relative to the workspace or to
@@ -99,8 +99,9 @@ own (two customers, three teams), set the welcome copy, and get every gate green
 > files read, gate runs with wall time, gate failures and whether each message named the fix. End with a summary of at
 > most 40 lines: what you built, each gate's final status, the top five items by cost, the tally.
 
-List `.probe-friction.md` in each workspace's `.git/info/exclude` before the agent starts, so its log is never
-committed and the agent need not write outside its folder.
+The log sits inside the workspace's `.git`, so it is never committed, the agent need not write outside its folder, and
+neither the workspace's Prettier nor its ESLint reads it: a log at the workspace's root failed `pnpm verify`'s lint in the
+2026-12-20 probe, `.git/info/exclude` notwithstanding.
 
 Also start one review at Fable, read only (a subagent of this session is fine for it), of what an adopter's agent loads (the generated `CLAUDE.md`, the guide's core
 and topics, the plugin, `docs/adopting.md`): verdict, top problems by cost to an agent, and steps sized S/M/L.

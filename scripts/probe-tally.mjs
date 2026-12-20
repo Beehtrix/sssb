@@ -40,22 +40,51 @@ const GATES = [
 ]
 
 /**
- * The paths a shell command names that look like files (a dot in their last segment), absolute or relative to `cwd`.
- * A heuristic: it reads `cat a.ts`, `sed -n 1,20p a.ts` and `grep x a.ts` alike, and a path in a string that is no
- * file read (an `echo`) counts too.
+ * A shell command with its heredocs' bodies taken out: text an agent writes to a file (its friction log) names
+ * commands and paths it neither runs nor reads.
+ * @param {string} command
+ */
+export function withoutHeredocs(command) {
+    const lines = command.split('\n')
+    const kept = []
+    let terminator = null
+    for (const line of lines) {
+        if (terminator !== null) {
+            if (line.trim() === terminator) terminator = null
+            continue
+        }
+        kept.push(line)
+        const opened = /<<-?\s*(['"]?)([A-Za-z_][\w]*)\1/.exec(line)
+        if (opened) terminator = opened[2]
+    }
+    return kept.join('\n')
+}
+
+/**
+ * The paths a shell command names that look like files (a dot in their last segment), absolute or relative to the
+ * directory the command is in at that point: `cwd`, then wherever each `cd` in it moved. A heuristic: it reads
+ * `cat a.ts`, `sed -n 1,20p a.ts` and `grep x a.ts` alike, and a path in a string that is no file read (an `echo`)
+ * counts too; a heredoc's body never does.
  * @param {string} command
  * @param {string} cwd
  * @returns {string[]}
  */
 export function pathsInCommand(command, cwd) {
     const found = new Set()
-    for (const raw of command.split(/[\s;|&()<>]+/)) {
-        const token = raw.replace(/^['"=]+|['",:]+$/g, '').replace(/^[a-zA-Z_]+=/, '')
-        if (!token || token.startsWith('-') || token.includes('://')) continue
-        const last = token.split('/').pop() ?? ''
-        if (!/^[^.*?]*[^.]\.[A-Za-z0-9]+$/.test(last) && !token.includes('node_modules/@sssb/')) continue
-        if (!token.includes('/') && !last.includes('.')) continue
-        found.add(path.resolve(cwd, token))
+    let dir = cwd
+    for (const segment of withoutHeredocs(command).split(/&&|\|\||;|\n/)) {
+        const cd = /^\s*cd\s+(['"]?)([^'"\s]+)\1\s*$/.exec(segment)
+        if (cd) {
+            dir = path.resolve(dir, cd[2])
+            continue
+        }
+        for (const raw of segment.split(/[\s|()<>]+/)) {
+            const token = raw.replace(/^['"=]+|['",:]+$/g, '').replace(/^[a-zA-Z_]+=/, '')
+            if (!token || token.startsWith('-') || token.includes('://')) continue
+            const last = token.split('/').pop() ?? ''
+            if (!/^[^.*?]*[^.]\.[A-Za-z0-9]+$/.test(last) && !token.includes('node_modules/@sssb/')) continue
+            found.add(path.resolve(dir, token))
+        }
     }
     return [...found]
 }
@@ -68,12 +97,12 @@ export function tallyTranscript(text, roots) {
     const workspace = path.resolve(roots.workspace)
     const sssb = path.resolve(roots.sssb)
     const inside = (file, root) => file === root || file.startsWith(root + path.sep)
-    /** @type {Map<string, { gate: string | null, startedAt: number | null, kind: string }>} */
+    /** @type {Map<string, { gate: string, startedAt: number | null, command: string, background: boolean }>} */
     const pending = new Map()
     const sssbFiles = new Set()
     const kitFiles = new Set()
     let apiIndexReads = 0
-    /** @type {{ gate: string, command: string, seconds: number | null, failed: boolean }[]} */
+    /** @type {{ gate: string, command: string, seconds: number | null, failed: boolean | null }[]} */
     const gateRuns = []
     const pluginCommands = []
     let run = null
@@ -116,8 +145,17 @@ export function tallyTranscript(text, roots) {
                     noteFile(path.resolve(workspace, input.file_path))
                 } else if (part.name === 'Bash' && typeof input.command === 'string') {
                     for (const file of pathsInCommand(input.command, workspace)) noteFile(file)
-                    const gate = GATES.find(([, pattern]) => pattern.test(input.command))?.[0] ?? null
-                    if (gate) pending.set(part.id, { gate, startedAt: at, kind: 'gate', command: input.command })
+                    const run = withoutHeredocs(input.command)
+                    const match = GATES.find(([, pattern]) => pattern.test(run))
+                    if (match) {
+                        const [gate, pattern] = match
+                        pending.set(part.id, {
+                            gate,
+                            startedAt: at,
+                            command: run.split('\n').find((line) => pattern.test(line)) ?? run,
+                            background: input.run_in_background === true,
+                        })
+                    }
                 } else if (
                     part.name === 'Skill' &&
                     typeof input.skill === 'string' &&
@@ -131,11 +169,16 @@ export function tallyTranscript(text, roots) {
                 const body = Array.isArray(part.content)
                     ? part.content.map((c) => (typeof c?.text === 'string' ? c.text : '')).join('\n')
                     : String(part.content ?? '')
+                // a run sent to the background answers at once: its time and outcome are in its own output, not here
+                const background = started.background || /running in background/i.test(body)
                 gateRuns.push({
                     gate: started.gate,
-                    command: started.command.split('\n')[0].slice(0, 160),
-                    seconds: at !== null && started.startedAt !== null ? Math.round(at - started.startedAt) : null,
-                    failed: part.is_error === true || /^Exit code [1-9]/m.test(body),
+                    command: started.command.slice(0, 160),
+                    seconds:
+                        background || at === null || started.startedAt === null
+                            ? null
+                            : Math.round(at - started.startedAt),
+                    failed: background ? null : part.is_error === true || /^Exit code [1-9]/m.test(body),
                 })
             }
         }
@@ -145,7 +188,8 @@ export function tallyTranscript(text, roots) {
         kitFiles: [...kitFiles].sort(),
         apiIndexReads,
         gateRuns,
-        gateFailures: gateRuns.filter((g) => g.failed).length,
+        gateFailures: gateRuns.filter((g) => g.failed === true).length,
+        gateUnknown: gateRuns.filter((g) => g.failed === null).length,
         pluginCommands,
         run,
         // a path inside the workspace is neither: the friction log's paths are relative to it
@@ -160,12 +204,15 @@ export function formatTally(t) {
         ...t.sssbFiles.map((f) => `  ${f}`),
         `Kit files read (the API index apart): ${t.kitFiles.length}; the API index opened ${t.apiIndexReads} times`,
         ...t.kitFiles.map((f) => `  ${f}`),
-        `Gate runs: ${t.gateRuns.length}, of which failed: ${t.gateFailures}`,
-        ...t.gateRuns.map((g) => `  ${g.failed ? 'FAIL' : 'pass'} ${g.gate} ${g.seconds ?? '?'}s  ${g.command}`),
+        `Gate runs: ${t.gateRuns.length}, of which failed: ${t.gateFailures}, sent to the background (outcome in their own output): ${t.gateUnknown}`,
+        ...t.gateRuns.map(
+            (g) =>
+                `  ${g.failed === null ? 'bg? ' : g.failed ? 'FAIL' : 'pass'} ${g.gate} ${g.seconds ?? '?'}s  ${g.command}`,
+        ),
         `Plugin commands used: ${t.pluginCommands.length ? t.pluginCommands.join(', ') : 'none'}`,
         t.run
             ? `Run: ${t.run.outcome}, ${t.run.turns} turns, ${t.run.minutes} minutes, $${t.run.costUsd}`
-            : 'Run: no result event (the run did not finish)',
+            : "Run: no closing result event (a session's or subagent's own transcript has none; a headless run's means it did not finish)",
     ]
     return lines.join('\n')
 }
