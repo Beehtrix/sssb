@@ -1,5 +1,19 @@
 # @sssb/create
 
+## 0.37.0
+
+### Minor Changes
+
+- The simulated world leaves out every optional port the app declares `none`, as its deployment does
+- SMS is sent through a channel the app supplies, and offered only where the app lists it
+- Three of the generated app's specs follow its declared storage
+
+### Patch Changes
+
+- The simulated world ages audit rows out by the period your server seam declares
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.37.0/docs/releases/v0.37.0.md
+
 ## 0.36.0
 
 ### Patch Changes

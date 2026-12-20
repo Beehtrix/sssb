@@ -1,5 +1,32 @@
 # @sssb/kit
 
+## 0.37.0
+
+### Minor Changes
+
+- Accepting an invitation in the simulated world asks an existing account for its second factor
+- A new `simulated-only` check, and the demo fill takes an app's own secrets and plays the product that keeps them
+- A demo fill on secret fields in simulated worlds
+- The static demo's twins follow the server's rules, read from one place
+- A job's or an inbound-email handler's `ctx.auth` refuses to invite
+- A person who joins by invitation under a multi tenancy gets their tenant claim, and lands in the team
+- The simulated database returns `int8` as a string, as production does
+- The simulated download route is the kit's handler, which the authorization scan requires
+- The simulated world asks for a password before a set-up past the reverification window
+- The simulated world leaves out every optional port the app declares `none`, as its deployment does
+- SMS is sent through a channel the app supplies, and offered only where the app lists it
+
+### Patch Changes
+
+- The audit-seam check reads most seams without loading the app, and the device-login proof never straddles a rate window
+- The guide's notification-email rule is back, and its simulated-mode details say what the code does
+- The guide says where simulated mode differs from a deployment
+- The simulated world ages audit rows out by the period your server seam declares
+- The world clock expires tokens, logins and codes in the simulated world
+- Simulated download links are signed and expire
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.37.0/docs/releases/v0.37.0.md
+
 ## 0.36.0
 
 ### Minor Changes

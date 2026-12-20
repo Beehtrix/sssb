@@ -1,5 +1,13 @@
 # @sssb/tools
 
+## 0.37.0
+
+### Minor Changes
+
+- The simulated world leaves out every optional port the app declares `none`, as its deployment does
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.37.0/docs/releases/v0.37.0.md
+
 ## 0.36.0
 
 ### Minor Changes
