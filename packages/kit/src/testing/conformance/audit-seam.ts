@@ -245,7 +245,11 @@ function decidedInFile(checker: ts.TypeChecker, symbol: ts.Symbol, file: ts.Sour
                 else if (ts.isIndexedAccessTypeNode(node)) {
                     let object = node.objectType
                     while (ts.isParenthesizedTypeNode(object)) object = object.type
-                    decided = node.indexType.kind === ts.SyntaxKind.NumberKeyword && ts.isTypeQueryNode(object)
+                    decided =
+                        node.indexType.kind === ts.SyntaxKind.NumberKeyword &&
+                        ts.isTypeQueryNode(object) &&
+                        ts.isIdentifier(object.exprName) &&
+                        declaresList(checker.getSymbolAtLocation(object.exprName))
                 } else if (ts.isTypeQueryNode(node)) decided = ts.isIdentifier(node.exprName)
                 // The `const` of `as const` is the assertion, not a name the file declares.
                 else if (ts.isIdentifier(node) && !ts.isConstTypeReference(node.parent)) {
@@ -260,6 +264,15 @@ function decidedInFile(checker: ts.TypeChecker, symbol: ts.Symbol, file: ts.Sour
         }
     }
     return true
+}
+
+/** Whether `symbol` is a variable whose value is an array literal (`['a.b', 'c'] as const`): a list, not a primitive. */
+function declaresList(symbol: ts.Symbol | undefined): boolean {
+    const declaration = symbol?.valueDeclaration
+    if (!declaration || !ts.isVariableDeclaration(declaration) || !declaration.initializer) return false
+    let value: ts.Expression = declaration.initializer
+    while (ts.isAsExpression(value)) value = value.expression
+    return ts.isArrayLiteralExpression(value)
 }
 
 /** The verbs of `symbol`, the seam's `AppAuditAction`, and what kept any from being read. */

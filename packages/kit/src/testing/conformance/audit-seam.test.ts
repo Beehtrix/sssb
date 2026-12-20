@@ -294,6 +294,13 @@ describe("the audit-seam check's reading of AppAuditAction", () => {
             'g.d.ts': "interface String {\n    verb: 'c.d'\n}\n",
         })
         expect(appAuditVerbs(indexed)).toEqual({ verbs: ['c.d'], problems: [] })
+        const number = app(
+            '/// <reference path="./g.d.ts" />\nconst V = 1\nexport type AppAuditAction = (typeof V)[number]\n',
+            {
+                'g.d.ts': "interface Number {\n    readonly [n: number]: 'c.d'\n}\n",
+            },
+        )
+        expect(appAuditVerbs(number)).toEqual({ verbs: ['c.d'], problems: [] })
     })
 
     it("reads SSSB's fixture, whose seam is test-fixture/app-config/audit.ts, from the seam alone", () => {
