@@ -733,7 +733,9 @@
             "standing": "Revocado: ya no tiene acceso",
             "member-removed": "Revocado: dejó el equipo",
             "restore": "Revocado: los datos de la aplicación se restauraron desde una copia de seguridad",
-            "second-factor": "Revocado: se creó sin un segundo factor, que ahora es obligatorio"
+            "second-factor": "Revocado: se creó sin un segundo factor, que ahora es obligatorio",
+            "cap": "Revocado: lo reemplazó un token más reciente, por encima del límite de tokens",
+            "app": "Revocado por la aplicación"
         },
         "revoke": "Revocar",
         "revokeAria": "Revocar el token {label}",

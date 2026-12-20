@@ -153,6 +153,8 @@ const REVOKED_REASONS = {
     'member-removed': true,
     restore: true,
     'second-factor': true,
+    cap: true,
+    app: true,
 } as const satisfies Record<NonNullable<PersonalTokenRow['revokedReason']>, true>
 
 describe('the revoked reasons', () => {

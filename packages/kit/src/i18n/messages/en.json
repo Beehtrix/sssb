@@ -733,7 +733,9 @@
             "standing": "Revoked: you no longer have access",
             "member-removed": "Revoked: you left the team",
             "restore": "Revoked: the app's data was restored from a backup",
-            "second-factor": "Revoked: made without a second factor, which is now required"
+            "second-factor": "Revoked: made without a second factor, which is now required",
+            "cap": "Revoked: replaced by a newer token, past the limit on tokens",
+            "app": "Revoked by the app"
         },
         "revoke": "Revoke",
         "revokeAria": "Revoke the token {label}",

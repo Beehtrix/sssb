@@ -17,6 +17,7 @@ import { llmStreamFailure } from './llm-stream-failure'
 import { notificationCopyCheck } from './notification-copy'
 import { orgIdSources, type OrgIdSources } from './org-id-sources'
 import { personalDataCheck } from './personal-data'
+import { personalTokensCheck } from './personal-tokens'
 import { checkOptOut, registerChecks } from './register'
 import { seamMap } from './seam-map'
 import { themeContrast } from './theme-contrast'
@@ -52,6 +53,7 @@ const IMPLEMENTATIONS: Readonly<Record<string, CheckImpl>> = {
     'simulated-only': simulatedOnlyCheck,
     'theme-tokens': themeTokens,
     'simulated-ports': simulatedPorts,
+    'personal-tokens': personalTokensCheck,
     'theme-contrast': themeContrast,
     'theme-provider': themeProvider,
     'i18n-partition': i18nPartition,

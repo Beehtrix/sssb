@@ -40,6 +40,7 @@ import * as m0041 from './0041_audit_sign_ins'
 import * as m0043 from './0043_device_logins'
 import * as m0044 from './0044_personal_token_hardening'
 import * as m0045 from './0045_login_sweep'
+import * as m0046 from './0046_personal_token_cap_and_app_revoke'
 
 /**
  * Static migration registry (no filesystem scanning — bundles cleanly into the Lambda migrator and
@@ -98,6 +99,7 @@ export const frameworkMigrations: Record<string, Migration> = {
     '0043_device_logins': m0043,
     '0044_personal_token_hardening': m0044,
     '0045_login_sweep': m0045,
+    '0046_personal_token_cap_and_app_revoke': m0046,
 }
 
 export const migrations: Record<string, Migration> = { ...frameworkMigrations, ...appMigrations }

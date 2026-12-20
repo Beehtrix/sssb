@@ -42,6 +42,14 @@ export interface DbFamily {
     /** The selected rows, locked for the rest of the transaction (`FOR UPDATE` in Postgres). Use with `$call`. */
     lockRow<D, TB extends keyof D, O>(query: SelectQueryBuilder<D, TB, O>): SelectQueryBuilder<D, TB, O>
     /**
+     * Waits for, then takes, a lock on `key` held until `trx` ends, so transactions that take the same key run their
+     * work one after another (a transaction-scoped advisory lock on a 64-bit hash of `key` in Postgres; two keys that
+     * hash alike only wait on each other). The same statement bounds how long `trx` may then sit idle to ten seconds
+     * (`idle_in_transaction_session_timeout`), so a server frozen before its commit is cut off, and the lock released,
+     * within seconds. Take it first in the transaction, before anything another request could wait on.
+     */
+    lockKey(trx: Transaction<DB>, key: string): Promise<void>
+    /**
      * The clock every EXPIRY is judged on, as a value to compare or write: `now()` in Postgres, the transaction's start.
      * Under the simulated database it is the Simulator's world clock instead (`setWorldClock`), bound as a timestamp,
      * so advancing the clock expires a token or a login. An instant that is compared with it, an expiry a module sets,
@@ -181,6 +189,13 @@ const postgresFamily: DbFamily = {
     isolation: 'rls',
     json: jsonb,
     lockRow: (query) => query.forUpdate(),
+    lockKey: async (trx, key) => {
+        // The key is a bound parameter; the timeout is set where the lock is taken, in one statement.
+        await sql`
+            SELECT pg_catalog.set_config('idle_in_transaction_session_timeout', '10s', true) AS timeout
+            FROM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(${key}, 0))
+        `.execute(trx)
+    },
     currentTime: () => (worldClock ? sql<string>`${worldClock().toISOString()}::timestamptz` : sql<string>`now()`),
     realTime: () => sql<string>`now()`,
     writeTime: () => sql<string>`clock_timestamp()`,

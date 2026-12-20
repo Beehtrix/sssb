@@ -98,6 +98,7 @@ import type {
 } from './contracts'
 import { type DemoSighting, recordDemoSighting } from './directory-twin'
 import { type DemoToken, listDemoTokens, mintDemoToken, revokeDemoToken, revokeDemoTokensInTeam } from './token-twin'
+import { declaredPersonalTokenCap } from '../core/personal-token-cap'
 import {
     approveErasure,
     buildDemoArchive,
@@ -1567,6 +1568,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                 expiresInDays: input.expiresInDays,
                 nowMs: Date.now() + clockOffsetMs,
                 seq: tokenSeq.current + 1,
+                cap: declaredPersonalTokenCap(),
             })
             tokenSeq.current += 1
             commitTokens(minted.rows)
@@ -1574,6 +1576,11 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                 owner: person.id,
                 expires: minted.row.expiresAt === null ? 'never' : 'set',
             })
+            // The deployment's cap made room (`revoke-least-recently-used`): each revoked token's row, under the person
+            // who minted, as the server records it in the mint's own transaction.
+            for (const ended of minted.revoked) {
+                logAudit('personal-token.revoked', 'PersonalToken', ended.id, { owner: person.id, reason: 'cap' })
+            }
             return minted.text
         },
         /** Revokes one of the signed-in person's own tokens; a token that is not theirs, or is revoked already, is one refusal. */

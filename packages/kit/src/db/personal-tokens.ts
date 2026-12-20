@@ -1,5 +1,6 @@
 import type { Transaction } from 'kysely'
 import type { Credential } from '../core/abilities'
+import { DEFAULT_PERSONAL_TOKEN_CAP, PERSONAL_TOKENS_MAX_LIVE, type PersonalTokenCap } from '../core/personal-token-cap'
 import type { DbPort } from '../ports/db'
 import { recordAuditEventIn, recordAuditEventsIn } from './audit'
 import { currentInstant, family } from './family'
@@ -12,11 +13,21 @@ import type { DB } from './schema'
  */
 
 /**
- * Why a token stopped: the CHECK's list (0039, and 0044's `restore` and `second-factor`). `restore`: a database restore
- * was detected, and every live token of the tenant was revoked (../server-lib/personal-token-restore-guard.ts);
- * `second-factor`: minted without a second factor, and the deployment now requires one of its person.
+ * Why a token stopped: the CHECK's list (0039, 0044's `restore` and `second-factor`, and 0046's `cap` and `app`).
+ * `restore`: a database restore was detected, and every live token of the tenant was revoked
+ * (../server-lib/personal-token-restore-guard.ts); `second-factor`: minted without a second factor, and the deployment
+ * now requires one of its person; `cap`: its person minted another in the team past the deployment's cap, under
+ * `revoke-least-recently-used`, and it was their least recently used; `app`: the app revoked it, in a transaction of its
+ * own change ({@link revokePersonalTokensIn}), with a code on the audit row saying why.
  */
-export type PersonalTokenRevokedReason = 'owner' | 'standing' | 'member-removed' | 'restore' | 'second-factor'
+export type PersonalTokenRevokedReason =
+    | 'owner'
+    | 'standing'
+    | 'member-removed'
+    | 'restore'
+    | 'second-factor'
+    | 'cap'
+    | 'app'
 
 /** A token as its owner's list shows it: never its hash. */
 export interface PersonalTokenRow {
@@ -113,13 +124,14 @@ export interface NewPersonalToken {
     secondFactor: boolean
     /** Who the audit row names as having minted it, with the credential they came with; the owner, normally. */
     audit: { actorUserId: string; credential?: Credential | null; via?: string }
+    /**
+     * The cap on the person's live tokens in the team, and what a mint at it does (the identity seam's
+     * `personalTokens`, ../core/personal-token-cap.ts). Absent: SSSB's own, {@link PERSONAL_TOKENS_MAX_LIVE}, refused.
+     */
+    cap?: PersonalTokenCap
 }
 
-/**
- * How many live tokens one person may hold in one team. Past it a mint is refused: a token is cheap to make and hard
- * to account for, and a person who needs more has forgotten what the others are for.
- */
-export const PERSONAL_TOKENS_MAX_LIVE = 25
+export { PERSONAL_TOKENS_MAX_LIVE }
 
 /**
  * How many tokens one person may mint in one team in a day, revoked ones included: the live cap alone would let a
@@ -134,17 +146,24 @@ const DAY_MS = 86_400_000
  * owner's list shows it. It stores nothing, and returns:
  * - `'erasing'` while an erasure of the person in the tenant is running or settling: a mint racing the erasure's
  *   start must not put back what it deletes;
- * - `'too-many'` when the person already holds {@link PERSONAL_TOKENS_MAX_LIVE} live tokens in the team, or has minted
- *   {@link PERSONAL_TOKENS_MAX_DAILY} there in the last day (soft bounds: two mints at the same instant may each pass
- *   one by one);
+ * - `'too-many'` when the person has minted {@link PERSONAL_TOKENS_MAX_DAILY} tokens in the team in the last day, or,
+ *   under the cap's `refuse` (the default), already holds its `maxLive` live tokens there;
  * - `'late'` once two minutes have passed since the mint began: its deadline is the server's clock plus two minutes,
  *   judged by the database's clock, so a server clock more than two minutes behind the database's, or more than a
  *   minute ahead of it, makes every mint `late`.
  *
- * The same guard as the people directory's sightings (./people-directory.ts): after the tenant scope's own setting,
- * the transaction's first statement is the insert, whose source checks all three and sets
- * `idle_in_transaction_session_timeout`, so a server frozen before its commit is cut off within seconds, long before
- * an erasure's settle pass runs the eraser again, and it locks nothing another request waits on before then.
+ * Under the cap's `revoke-least-recently-used`, a mint at the cap is stored, and in the same transaction the person's
+ * live tokens in the team beyond the cap, the new one counted, are revoked (`cap`), least recently used first: by
+ * `last_used_at`, or `created_at` for a token never used. Each revocation has its `personal-token.revoked` audit row,
+ * under the minting actor, with reason `cap`. A cap lowered since the person minted leaves them that many fewer.
+ *
+ * Mints of one person in one team take turns: the transaction's first statement waits for a transaction-scoped
+ * advisory lock keyed on the tenant, the team and the person, so two mints at the same instant cannot both pass a cap
+ * that only one fits under, and two revocations cannot each keep a token the other revoked to make room for. The same
+ * statement sets `idle_in_transaction_session_timeout`, as the people directory's sightings do
+ * (./people-directory.ts), so a server frozen before its commit is cut off within seconds, releasing the lock, long
+ * before an erasure's settle pass runs the eraser again; nothing another request waits on is held before then. The
+ * insert that follows checks the erasure, the caps and the deadline in its own source.
  *
  * A team of another tenant is refused by the foreign key (0039's pair), so `orgId` must be the tenant's.
  */
@@ -153,9 +172,11 @@ export async function insertPersonalToken(
     token: NewPersonalToken,
 ): Promise<PersonalTokenRow | 'erasing' | 'too-many' | 'late'> {
     const { tenantId, orgId, userId } = token
+    const cap = token.cap ?? DEFAULT_PERSONAL_TOKEN_CAP
     const deadline = new Date(Date.now() + MINT_DEADLINE_MS)
     const since = new Date(Date.now() - DAY_MS)
     return db.withTenant(tenantId, async (trx) => {
+        await family.lockKey(trx, `sssb.personal-token-mint ${tenantId} ${orgId} ${userId}`)
         const source = trx
             .selectNoFrom((eb) => [
                 eb.cast<string>(eb.val(tenantId), 'uuid').as('tenant_id'),
@@ -189,20 +210,22 @@ export async function insertPersonalToken(
                     ),
                 ),
             )
-            .where((eb) =>
-                eb(
-                    eb
-                        .selectFrom('personal_tokens')
-                        .select((count) => count.fn.countAll().as('n'))
-                        .where('tenant_id', '=', tenantId)
-                        .where('org_id', '=', orgId)
-                        .where('user_id', '=', userId)
-                        .where('revoked_at', 'is', null)
-                        .where((live) =>
-                            live.or([live('expires_at', 'is', null), live('expires_at', '>', family.currentTime())]),
-                        ),
-                    '<',
-                    PERSONAL_TOKENS_MAX_LIVE,
+            .$if(cap.onCap === 'refuse', (query) =>
+                query.where((eb) =>
+                    eb(
+                        eb
+                            .selectFrom('personal_tokens')
+                            .select((count) => count.fn.countAll().as('n'))
+                            .where('tenant_id', '=', tenantId)
+                            .where('org_id', '=', orgId)
+                            .where('user_id', '=', userId)
+                            .where('revoked_at', 'is', null)
+                            .where((live) =>
+                                live.or([live('expires_at', 'is', null), live('expires_at', '>', family.currentTime())]),
+                            ),
+                        '<',
+                        cap.maxLive,
+                    ),
                 ),
             )
             .where((eb) =>
@@ -218,20 +241,13 @@ export async function insertPersonalToken(
                     PERSONAL_TOKENS_MAX_DAILY,
                 ),
             )
-            .where((eb) =>
-                eb(
-                    eb.fn('set_config', [eb.val('idle_in_transaction_session_timeout'), eb.val('10s'), eb.lit(true)]),
-                    'is not',
-                    null,
-                ),
-            )
         const row = await trx
             .insertInto('personal_tokens')
             .columns(['tenant_id', 'org_id', 'user_id', 'label', 'token_hash', 'expires_at', 'second_factor'])
             .expression(source)
             .returning(LISTED)
             .executeTakeFirst()
-        if (!row) return whyNotStored(trx, tenantId, orgId, userId, since)
+        if (!row) return whyNotStored(trx, tenantId, orgId, userId, since, cap)
         await recordAuditEventIn(db, trx, {
             orgId,
             actorUserId: token.audit.actorUserId,
@@ -245,17 +261,59 @@ export async function insertPersonalToken(
                 ...(token.audit.via === undefined ? {} : { via: token.audit.via }),
             },
         })
+        if (cap.onCap === 'revoke-least-recently-used') {
+            const revoked = await trx
+                .updateTable('personal_tokens')
+                .set({ revoked_at: family.currentTime(), revoked_reason: 'cap' })
+                .where('tenant_id', '=', tenantId)
+                .where('id', 'in', (eb) =>
+                    eb
+                        .selectFrom('personal_tokens')
+                        .select('id')
+                        .where('tenant_id', '=', tenantId)
+                        .where('org_id', '=', orgId)
+                        .where('user_id', '=', userId)
+                        .where('id', '!=', row.id)
+                        .where('revoked_at', 'is', null)
+                        .where((live) =>
+                            live.or([live('expires_at', 'is', null), live('expires_at', '>', family.currentTime())]),
+                        )
+                        // The most recently used first, so the ones past the cap (the new token holding its first
+                        // place) are the least recently used: a token never used counts from when it was minted.
+                        .orderBy((eb) => eb.fn.coalesce('last_used_at', 'created_at'), 'desc')
+                        .orderBy('created_at', 'desc')
+                        .orderBy('id', 'desc')
+                        .offset(cap.maxLive - 1),
+                )
+                .where('revoked_at', 'is', null)
+                .returning(['id', 'org_id'])
+                .execute()
+            await recordAuditEventsIn(
+                db,
+                trx,
+                revoked.map((ended) => ({
+                    orgId: ended.org_id,
+                    actorUserId: token.audit.actorUserId,
+                    credential: token.audit.credential ?? null,
+                    action: 'personal-token.revoked' as const,
+                    subjectType: 'PersonalToken' as const,
+                    subjectId: ended.id,
+                    detail: { owner: userId, reason: 'cap' },
+                })),
+            )
+        }
         return rowOf(row)
     })
 }
 
-/** Why the guarded insert stored nothing: an erasure, the cap, or else its deadline. */
+/** Why the guarded insert stored nothing: an erasure, a cap, or else its deadline. */
 async function whyNotStored(
     trx: Transaction<DB>,
     tenantId: string,
     orgId: string,
     userId: string,
     since: Date,
+    cap: PersonalTokenCap,
 ): Promise<'erasing' | 'too-many' | 'late'> {
     const erasing = await trx
         .selectFrom('personal_data_requests')
@@ -266,7 +324,7 @@ async function whyNotStored(
         .where('subject_user_id', '=', userId)
         .executeTakeFirst()
     if (erasing) return 'erasing'
-    if ((await liveCount(trx, tenantId, orgId, userId)) >= PERSONAL_TOKENS_MAX_LIVE) return 'too-many'
+    if (cap.onCap === 'refuse' && (await liveCount(trx, tenantId, orgId, userId)) >= cap.maxLive) return 'too-many'
     const minted = await trx
         .selectFrom('personal_tokens')
         .select((eb) => eb.fn.countAll<string>().as('n'))
@@ -596,4 +654,83 @@ async function recordRevocation(
         subjectId: row.id,
         detail: { owner, reason },
     })
+}
+
+/** What {@link revokePersonalTokensIn} revokes, and how its audit rows say so. */
+export interface RevokePersonalTokensIn {
+    /** The person whose live tokens are revoked: their user id, as the auth port gives it. */
+    personId: string
+    /**
+     * Why, as the app's own code: a lower-case slug of up to 32 characters (`role-removed`), recorded on each audit row
+     * as `code`, beside the reason `app`. A code, never a name or an address, as every audit detail.
+     */
+    code: string
+    /** Who revokes, recorded as each audit row's actor: the person acting in the app's change, or a system actor. */
+    by: RevokedBy
+    /** Only the tokens acting in this team (its id, in the transaction's tenant); absent, every team's in the tenant. */
+    orgId?: string
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+const CODE = /^[a-z][a-z0-9-]{0,31}$/
+
+/**
+ * Revokes every live token of `personId` in the tenant `trx` is scoped to (one team's, with `orgId`), on the caller's
+ * transaction, as `recordAuditEventIn` records on it: the revocations and their `personal-token.revoked` audit rows
+ * (reason `app`, with the app's `code`) commit with the app's own change, or roll back with it. Returns how many it
+ * revoked. An expired token is left as it is: it acts as nobody.
+ *
+ * Call it inside `db.withTenant(tenantId, async (trx) => …)`, after the route has authorized the change it belongs to;
+ * it takes no tenant, since the tenant is the transaction's, and authorizes nothing. Outside a tenant's transaction it
+ * finds no token and revokes nothing.
+ *
+ * @throws Error (a programming error) for an empty or machine person id, an `orgId` that is not a uuid, or a `code`
+ *   that is not a lower-case slug of up to 32 characters.
+ */
+export async function revokePersonalTokensIn(
+    db: DbPort,
+    trx: Transaction<DB>,
+    input: RevokePersonalTokensIn,
+): Promise<number> {
+    if ('tenantId' in input) {
+        throw new Error(
+            'SSSB: revokePersonalTokensIn takes no tenantId: it revokes in the tenant its transaction is scoped to',
+        )
+    }
+    const { personId, orgId, code, by } = input
+    if (typeof personId !== 'string' || personId === '' || personId.includes(':')) {
+        throw new Error("revokePersonalTokensIn: personId must be a person's user id (not empty, no colon)")
+    }
+    if (orgId !== undefined && !UUID.test(orgId)) {
+        throw new Error('revokePersonalTokensIn: orgId must be a uuid, in lower case')
+    }
+    if (typeof code !== 'string' || !CODE.test(code)) {
+        throw new Error('revokePersonalTokensIn: code must be a lower-case slug of up to 32 characters')
+    }
+    const revoked = await trx
+        .updateTable('personal_tokens')
+        .set({ revoked_at: family.currentTime(), revoked_reason: 'app' })
+        .where('tenant_id', '=', family.scopedTenant())
+        .where('user_id', '=', personId)
+        .$if(orgId !== undefined, (query) => query.where('org_id', '=', orgId!))
+        .where('revoked_at', 'is', null)
+        .where((eb) => eb.or([eb('expires_at', 'is', null), eb('expires_at', '>', family.currentTime())]))
+        .returning(['id', 'org_id'])
+        .execute()
+    for (let at = 0; at < revoked.length; at += AUDIT_ROWS_PER_INSERT) {
+        await recordAuditEventsIn(
+            db,
+            trx,
+            revoked.slice(at, at + AUDIT_ROWS_PER_INSERT).map((row) => ({
+                orgId: row.org_id,
+                actorUserId: by.actorUserId,
+                credential: by.credential ?? null,
+                action: 'personal-token.revoked' as const,
+                subjectType: 'PersonalToken' as const,
+                subjectId: row.id,
+                detail: { owner: personId, reason: 'app', code },
+            })),
+        )
+    }
+    return revoked.length
 }
