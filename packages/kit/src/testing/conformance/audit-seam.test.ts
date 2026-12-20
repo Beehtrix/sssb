@@ -272,6 +272,30 @@ describe("the audit-seam check's reading of AppAuditAction", () => {
         expect(appAuditVerbs(global)).toEqual({ verbs: ['a.b', 'e.f'], problems: [] })
     })
 
+    it("reads an import() type, a function another file adds to, and a primitive's keys, from the whole program", () => {
+        // Each reaches past the seam without a name the seam alone could see fail (safeinsights/sssb#1063's review).
+        const importType = app("export type AppAuditAction = (typeof import('./more'))['VERBS'][number]\n", {
+            'more.ts': "export const VERBS = ['a.b', 'c.d'] as const\n",
+        })
+        expect(appAuditVerbs(importType)).toEqual({ verbs: ['a.b', 'c.d'], problems: [] })
+        const overloaded = app(
+            "export declare function f(): 'a.b'\n" +
+                'export type AppAuditAction = typeof f extends (...a: never[]) => infer R ? R : never\n',
+            { 'aug.d.ts': "export {}\ndeclare module './audit' {\n    function f(x: number): 'c.d'\n}\n" },
+        )
+        writeFileSync(path.join(overloaded, 'tsconfig.json'), JSON.stringify({ include: ['src'] }))
+        expect(appAuditVerbs(overloaded)).toEqual({ verbs: ['c.d'], problems: [] })
+        const primitive = app(
+            '/// <reference path="./g.d.ts" />\nexport type AppAuditAction = Exclude<keyof true, \'valueOf\'>\n',
+            { 'g.d.ts': "interface Boolean {\n    'docket.created': true\n}\n" },
+        )
+        expect(appAuditVerbs(primitive)).toEqual({ verbs: ['docket.created'], problems: [] })
+        const indexed = app("/// <reference path=\"./g.d.ts\" />\nexport type AppAuditAction = ''['verb']\n", {
+            'g.d.ts': "interface String {\n    verb: 'c.d'\n}\n",
+        })
+        expect(appAuditVerbs(indexed)).toEqual({ verbs: ['c.d'], problems: [] })
+    })
+
     it("reads SSSB's fixture, whose seam is test-fixture/app-config/audit.ts, from the seam alone", () => {
         // The fixture's seam imports the kit, so its whole program is thousands of files: read alone, it is one
         // program of the seam and the default library, none of its imports followed (safeinsights/sssb#1063).

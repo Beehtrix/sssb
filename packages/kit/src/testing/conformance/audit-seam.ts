@@ -184,16 +184,45 @@ function exportedAuditAction(program: ts.Program, file: string): ts.Symbol | und
     return seam && checker.getExportsOfModule(seam).find((symbol) => symbol.name === 'AppAuditAction')
 }
 
-/** Declarations another file may add to (an augmentation, a global), so one file never decides what they hold. */
-const MERGEABLE = ts.SymbolFlags.Interface | ts.SymbolFlags.Class | ts.SymbolFlags.Enum | ts.SymbolFlags.Module
+/**
+ * The syntax a seam may decide its own verbs with: literals and their unions, `never` and `string` in a template, an
+ * alias of the file's own (generic too), and `(typeof LIST)[number]` over a `const` list. Every other kind of node
+ * goes to the whole program, since it can reach past the file without naming anything there: an `import()` type, a
+ * function another module adds overloads to, `keyof` a primitive whose global interface a module augments.
+ */
+const DECIDABLE = new Set([
+    ts.SyntaxKind.TypeAliasDeclaration,
+    ts.SyntaxKind.TypeParameter,
+    ts.SyntaxKind.VariableDeclaration,
+    ts.SyntaxKind.Identifier,
+    ts.SyntaxKind.ExportKeyword,
+    ts.SyntaxKind.DeclareKeyword,
+    ts.SyntaxKind.LiteralType,
+    ts.SyntaxKind.StringLiteral,
+    ts.SyntaxKind.NumericLiteral,
+    ts.SyntaxKind.NoSubstitutionTemplateLiteral,
+    ts.SyntaxKind.UnionType,
+    ts.SyntaxKind.ParenthesizedType,
+    ts.SyntaxKind.TypeReference,
+    ts.SyntaxKind.TypeQuery,
+    ts.SyntaxKind.IndexedAccessType,
+    ts.SyntaxKind.TemplateLiteralType,
+    ts.SyntaxKind.TemplateLiteralTypeSpan,
+    ts.SyntaxKind.TemplateHead,
+    ts.SyntaxKind.TemplateMiddle,
+    ts.SyntaxKind.TemplateTail,
+    ts.SyntaxKind.StringKeyword,
+    ts.SyntaxKind.NumberKeyword,
+    ts.SyntaxKind.NeverKeyword,
+    ts.SyntaxKind.ArrayLiteralExpression,
+    ts.SyntaxKind.AsExpression,
+])
 
 /**
- * Whether `symbol`'s type is decided in `file` alone: it is no import or re-export, it and every name its declarations
- * use (and every name theirs use, in turn) are declared in `file` and nowhere else, and none is a kind of declaration
- * another file could add to. Then `file` read with no import resolved gives the type the app's whole program gives.
- * Anything else is read from the whole program: a name that resolves to nothing read alone (an import type's, a global
- * of the project's declaration files), and a name declared elsewhere, the default library's (`Uppercase`) included,
- * which both programs read alike: declining it costs time, never an answer.
+ * Whether `symbol`'s type is decided in `file` alone: its declarations, and those of every name they use (and every
+ * name theirs use, in turn), are in `file` and nowhere else, outside any `declare global` or `declare module`, and
+ * written only in the syntax of {@link DECIDABLE}. Then `file` read with no import resolved gives the type the app's
+ * whole program gives. Anything else is read from the whole program, which costs time, never an answer.
  */
 function decidedInFile(checker: ts.TypeChecker, symbol: ts.Symbol, file: ts.SourceFile): boolean {
     const seen = new Set<ts.Symbol>()
@@ -202,34 +231,31 @@ function decidedInFile(checker: ts.TypeChecker, symbol: ts.Symbol, file: ts.Sour
         const current = pending.pop()!
         if (seen.has(current)) continue
         seen.add(current)
-        if (current.flags & (ts.SymbolFlags.Alias | MERGEABLE)) return false
+        if (current.flags & ts.SymbolFlags.Alias) return false
         const declarations = current.declarations ?? []
         if (declarations.length === 0) return false
         for (const declaration of declarations) {
             if (declaration.getSourceFile() !== file) return false
+            if (ts.findAncestor(declaration.parent, ts.isModuleDeclaration)) return false
             let decided = true
             const visit = (node: ts.Node): void => {
                 if (!decided) return
+                if (!DECIDABLE.has(node.kind)) decided = false
+                // A list's members, `(typeof LIST)[number]`: no index on a primitive's apparent type.
+                else if (ts.isIndexedAccessTypeNode(node)) {
+                    let object = node.objectType
+                    while (ts.isParenthesizedTypeNode(object)) object = object.type
+                    decided = node.indexType.kind === ts.SyntaxKind.NumberKeyword && ts.isTypeQueryNode(object)
+                } else if (ts.isTypeQueryNode(node)) decided = ts.isIdentifier(node.exprName)
                 // The `const` of `as const` is the assertion, not a name the file declares.
-                if (ts.isIdentifier(node) && !ts.isConstTypeReference(node.parent)) {
+                else if (ts.isIdentifier(node) && !ts.isConstTypeReference(node.parent)) {
                     const used = checker.getSymbolAtLocation(node)
                     if (used === undefined) decided = false
                     else pending.push(used)
-                    // `{ verbs }` names the property; the value it takes is another name's.
-                    if (ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node) {
-                        const value = checker.getShorthandAssignmentValueSymbol(node.parent)
-                        if (value === undefined) decided = false
-                        else pending.push(value)
-                    }
                 }
                 ts.forEachChild(node, visit)
             }
-            // A name a destructuring declares takes its type from the whole declaration's initializer.
-            let whole: ts.Node = declaration
-            while (ts.isBindingElement(whole) || ts.isObjectBindingPattern(whole) || ts.isArrayBindingPattern(whole)) {
-                whole = whole.parent
-            }
-            visit(whole)
+            visit(declaration)
             if (!decided) return false
         }
     }
