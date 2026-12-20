@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatTally, main, pathsInCommand, tallyTranscript } from '../../scripts/probe-tally.mjs'
+import { formatTally, gateOf, main, pathsInCommand, tallyTranscript } from '../../scripts/probe-tally.mjs'
 
 /**
  * The measured half of an adoption probe's tally (safeinsights/sssb#863): what an adopter agent read outside its
@@ -121,6 +121,20 @@ describe('probe-tally', () => {
         ])
         expect(tally.gateFailures).toBe(0)
         expect(tally.gateUnknown).toBe(1)
+    })
+
+    it('takes a gate only from a command’s head, and a failure from its output when a pipe hid the exit code', () => {
+        expect(gateOf('cat vitest.config.ts')).toBeUndefined()
+        expect(gateOf('grep -n "^\\[knip\\]" verify.log')).toBeUndefined()
+        expect(gateOf('cd apps/x && FOO=1 time pnpm exec vitest run src')?.[0]).toBe('test:unit')
+        expect(gateOf('(cd apps/x && timeout 400 npx tsc --noEmit -p .)')?.[0]).toBe('typecheck')
+        expect(gateOf('pnpm test:contract')?.[0]).toBe('test:contract')
+        const piped = use('Bash', { command: 'pnpm typecheck 2>&1 | tail -20' })
+        const tally = tallyTranscript(
+            [piped.line, result(piped.id, "src/a.ts(3,1): error TS2304: Cannot find name 'x'.", false)].join('\n'),
+            roots,
+        )
+        expect(tally.gateRuns.map((g) => g.failed)).toEqual([true])
     })
 
     it('reads file paths out of a shell command, never a flag, a URL or a bare word', () => {

@@ -27,17 +27,45 @@ const KIT_FILE =
     /(?:^|\/)node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?@sssb\/[^/]+\/|(?:^|\/)node_modules\/\.pnpm\/@sssb\+/
 const API_INDEX = /@sssb\/kit\/dist\/api-index\.md$/
 
-/** The gates an adopter's workspace runs, each matched in a shell command; the first that matches names the run. */
+/**
+ * The gates an adopter's workspace runs, each matched at the head of a simple command (after `time`, `timeout <n>`,
+ * variable assignments, and `pnpm exec`, `pnpm` or `npx` before a tool), so `cat vitest.config.ts` or a `grep` for
+ * `knip` in a log is no run. The first that matches names it.
+ */
 const GATES = [
-    ['verify', /\bpnpm\s+(?:run\s+)?verify\b/],
-    ['test:contract', /\bpnpm\s+(?:run\s+)?test:contract\b/],
-    ['test:e2e', /\bpnpm\s+(?:run\s+)?test:e2e\b|\bplaywright\s+test\b/],
-    ['test:unit', /\bpnpm\s+(?:run\s+)?test(?::unit)?\b|\bvitest\b/],
-    ['typecheck', /\bpnpm\s+(?:run\s+)?typecheck\b|\btsc\b/],
-    ['lint', /\bpnpm\s+(?:run\s+)?lint(?::fix)?\b|\beslint\b/],
-    ['knip', /\bknip\b/],
-    ['sssb', /\bsssb\s+(?:doctor|check-[\w-]+|ci)\b/],
+    ['verify', /^pnpm\s+(?:run\s+)?verify\b/],
+    ['test:contract', /^pnpm\s+(?:run\s+)?test:contract\b/],
+    ['test:e2e', /^pnpm\s+(?:run\s+)?test:e2e\b|^playwright\s+test\b/],
+    ['test:unit', /^pnpm\s+(?:run\s+)?test(?::unit|:coverage)?(?:\s|$)|^vitest(?:\s|$)/],
+    ['typecheck', /^pnpm\s+(?:run\s+)?typecheck\b|^tsc(?:\s|$)/],
+    ['lint', /^pnpm\s+(?:run\s+)?lint(?::fix)?(?:\s|$)|^eslint(?:\s|$)/],
+    ['knip', /^pnpm\s+(?:run\s+)?knip\b|^knip(?:\s|$)/],
+    ['sssb', /^sssb\s+(?:doctor|check-[\w-]+|ci)\b/],
 ]
+
+/** What a gate prints when it fails, for a run whose exit code a pipe hid (`pnpm verify | tail`). */
+const FAILED_OUTPUT =
+    /\b\d+ failed\b|\berror TS\d+|✖ \d+ problems?|\bELIFECYCLE\b|exited with code [1-9]|\bTimed out \d+ms\b|^Unused (?:files|exports|exported types|dependencies)\b/m
+
+/**
+ * The gate a shell command runs, if any: the first simple command whose head is one.
+ * @param {string} run the command, its heredocs taken out
+ * @returns {[string, RegExp] | undefined} the gate's name and pattern
+ */
+export function gateOf(run) {
+    for (const segment of run.split(/&&|\|\||[;|\n()]/)) {
+        const head = segment
+            .trim()
+            .replace(/^(?:[A-Za-z_][\w]*=\S*\s+)+/, '')
+            .replace(/^time\s+/, '')
+            .replace(/^timeout\s+\d+\s+/, '')
+            .replace(/^(?:[A-Za-z_][\w]*=\S*\s+)+/, '')
+            .replace(/^(?:pnpm\s+exec|npx)\s+/, '')
+        const found = GATES.find(([, pattern]) => pattern.test(head))
+        if (found) return found
+    }
+    return undefined
+}
 
 /**
  * A shell command with its heredocs' bodies taken out: text an agent writes to a file (its friction log) names
@@ -82,7 +110,7 @@ export function pathsInCommand(command, cwd) {
             const token = raw.replace(/^['"=]+|['",:]+$/g, '').replace(/^[a-zA-Z_]+=/, '')
             if (!token || token.startsWith('-') || token.includes('://')) continue
             const last = token.split('/').pop() ?? ''
-            if (!/^[^.*?]*[^.]\.[A-Za-z0-9]+$/.test(last) && !token.includes('node_modules/@sssb/')) continue
+            if (/[*?]/.test(token) || !/^[^.].*\.[A-Za-z0-9]+$/.test(last)) continue
             found.add(path.resolve(dir, token))
         }
     }
@@ -146,13 +174,13 @@ export function tallyTranscript(text, roots) {
                 } else if (part.name === 'Bash' && typeof input.command === 'string') {
                     for (const file of pathsInCommand(input.command, workspace)) noteFile(file)
                     const run = withoutHeredocs(input.command)
-                    const match = GATES.find(([, pattern]) => pattern.test(run))
+                    const match = gateOf(run)
                     if (match) {
-                        const [gate, pattern] = match
+                        const [gate] = match
                         pending.set(part.id, {
                             gate,
                             startedAt: at,
-                            command: run.split('\n').find((line) => pattern.test(line)) ?? run,
+                            command: run.split('\n').find((line) => gateOf(line)) ?? run,
                             background: input.run_in_background === true,
                         })
                     }
@@ -178,7 +206,9 @@ export function tallyTranscript(text, roots) {
                         background || at === null || started.startedAt === null
                             ? null
                             : Math.round(at - started.startedAt),
-                    failed: background ? null : part.is_error === true || /^Exit code [1-9]/m.test(body),
+                    failed: background
+                        ? null
+                        : part.is_error === true || /^Exit code [1-9]/m.test(body) || FAILED_OUTPUT.test(body),
                 })
             }
         }
