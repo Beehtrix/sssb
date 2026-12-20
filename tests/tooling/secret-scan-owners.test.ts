@@ -49,14 +49,21 @@ function ownersOf(entries: readonly Entry[], file: string): string[] {
     return entries.filter((entry) => entry.regex.test(file)).at(-1)?.owners ?? []
 }
 
-/** The job's `run` scripts. */
-function jobRuns(): string[] {
+/** The job's steps: their `run` scripts, and the files their `with` inputs name (`node-version-file: .nvmrc`). */
+function jobSteps(): { runs: string[]; inputFiles: string[] } {
     const workflow = parseYaml(readFileSync(path.join(ROOT, WORKFLOW), 'utf8')) as {
-        jobs: Record<string, { steps: { run?: string }[] }>
+        jobs: Record<string, { steps: { run?: string; with?: Record<string, unknown> }[] }>
     }
     const steps = workflow.jobs['secret-scan']?.steps
     if (!steps) throw new Error('no secret-scan job')
-    return steps.flatMap((step) => (step.run === undefined ? [] : [step.run]))
+    return {
+        runs: steps.flatMap((step) => (step.run === undefined ? [] : [step.run])),
+        inputFiles: steps.flatMap((step) =>
+            Object.entries(step.with ?? {}).flatMap(([key, value]) =>
+                key.endsWith('-file') && typeof value === 'string' ? [value] : [],
+            ),
+        ),
+    }
 }
 
 /** The repository files a module loads or reads beside itself: its relative imports, and `new URL('./…', import.meta.url)`. */
@@ -65,8 +72,11 @@ function reaches(file: string): string[] {
     const found = new Set<string>()
     const statics = /^\s*(?:import|export)\b[^'"`;]*?\bfrom\s+['"](\.{1,2}\/[^'"]+)['"]/gm
     const bare = /^\s*import\s+['"](\.{1,2}\/[^'"]+)['"]/gm
+    const dynamic = /\bimport\(\s*['"](\.{1,2}\/[^'"]+)['"]\s*\)/g
     const urls = /new URL\(\s*['"](\.{1,2}\/[^'"]+)['"]\s*,\s*import\.meta\.url\s*\)/g
-    for (const pattern of [statics, bare, urls]) {
+    // bin/sssb.js loads every command by `import()`, and only check-gitleaks's is the job's: scanFiles adds that one
+    const patterns = file === 'packages/tools/bin/sssb.js' ? [statics, bare, urls] : [statics, bare, dynamic, urls]
+    for (const pattern of patterns) {
         for (const match of text.matchAll(pattern)) {
             found.add(path.posix.join(path.posix.dirname(file), match[1] ?? ''))
         }
@@ -76,8 +86,9 @@ function reaches(file: string): string[] {
 
 /** Every file the job runs or reads from the checkout. */
 function scanFiles(): string[] {
-    const runs = jobRuns().join('\n')
-    const entries = new Set<string>([WORKFLOW, CONFIG_FILE, CASES_FILE])
+    const steps = jobSteps()
+    const runs = steps.runs.join('\n')
+    const entries = new Set<string>([WORKFLOW, CONFIG_FILE, CASES_FILE, ...steps.inputFiles])
     for (const match of runs.matchAll(/\b(?:bash|node)\s+([A-Za-z0-9._/-]+\.(?:sh|js|mjs))/g))
         entries.add(match[1] ?? '')
     for (const match of runs.matchAll(/--config\s+([A-Za-z0-9._/-]+)/g)) entries.add(match[1] ?? '')
@@ -111,6 +122,7 @@ describe("the secret-scan job's own files", () => {
                 '.github/workflows/checks.yml',
                 '.gitleaks-probe.json',
                 '.gitleaks.toml',
+                '.nvmrc',
                 'packages/tools/bin/sssb.js',
                 'packages/tools/src/app.js',
                 'packages/tools/src/commands/check-gitleaks.js',
@@ -129,6 +141,10 @@ describe("the secret-scan job's own files", () => {
         expect(unowned).toEqual([])
         // and CODEOWNERS itself, which a pull request could otherwise narrow for the ones after it
         expect(ownersOf(entries, 'CODEOWNERS')).not.toEqual([])
+        // GitHub reads the first of .github/CODEOWNERS, CODEOWNERS and docs/CODEOWNERS, so one added ahead of the root's
+        // would silently replace it; one behind it is never read, and only misleads
+        for (const other of ['.github/CODEOWNERS', 'docs/CODEOWNERS'])
+            expect(existsSync(path.join(ROOT, other)), other).toBe(false)
     })
 
     it('reads CODEOWNERS as GitHub does for the forms it uses', () => {

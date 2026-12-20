@@ -19,6 +19,7 @@
 # list from the job and fails a file it runs that no entry here owns.
 /.gitleaks.toml                                   @jpslav
 /.gitleaks-probe.json                             @jpslav
+/.nvmrc                                           @jpslav
 /scripts/gitleaks-defaults.mjs                    @jpslav
 /packages/tools/bin/sssb.js                       @jpslav
 /packages/tools/src/app.js                        @jpslav
