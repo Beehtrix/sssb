@@ -596,6 +596,31 @@ async function proveCap(context: RlsProofContext, orgId: string, stamp: string):
     // and under `refuse`, nothing is minted until the person is under it
     expect(await mintFor(context, orgId, lowered, 'e', { maxLive: 1, onCap: 'refuse' })).toBe('too-many')
 
+    // an expired token is not live: it does not count toward the cap, and the cap never revokes it (it keeps no reason)
+    const lapsing = `tok-cap-expired-${stamp}`
+    const [expired] = await db
+        .insertInto('personal_tokens')
+        .values({
+            tenant_id: alphaTenantId,
+            org_id: orgId,
+            user_id: lapsing,
+            label: 'expired',
+            token_hash: hashOf(`expired-cap-${stamp}`),
+            created_at: '2020-01-01T00:00:00.000Z',
+            expires_at: '2020-01-08T00:00:00.000Z',
+        })
+        .returning('id')
+        .execute()
+    expect(typeof (await mintFor(context, orgId, lapsing, 'live-1', { maxLive: 1, onCap: 'refuse' }))).toBe('object')
+    await mintFor(context, orgId, lapsing, 'live-2', { maxLive: 1, onCap: 'revoke-least-recently-used' })
+    expect(JSON.stringify(await liveLabels(context, lapsing))).toBe(JSON.stringify(['expired', 'live-2']))
+    const stillExpired = await db
+        .selectFrom('personal_tokens')
+        .select(['revoked_at', 'revoked_reason'])
+        .where('id', '=', expired!.id)
+        .executeTakeFirstOrThrow()
+    expect(JSON.stringify([stillExpired.revoked_at, stillExpired.revoked_reason])).toBe(JSON.stringify([null, null]))
+
     // the cap is one person's in one team: a mint revokes, and a full team refuses, nothing of anyone else's or of
     // another team's
     const [otherTeam] = await db
