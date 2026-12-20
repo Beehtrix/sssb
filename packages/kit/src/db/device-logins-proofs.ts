@@ -431,8 +431,9 @@ async function proveStore(
 /**
  * Runs `sequence` until one run of it falls inside one rate window, and answers what that run saw; `attempt` names its
  * buckets, fresh each run. The windows are fixed on the server's clock (`windowStartOf`, ./device-logins.ts), so a run
- * that crosses an edge starts counting again part-way and proves nothing. A run takes milliseconds against a window of
- * {@link RATE_WINDOW_MAX_MS}, so a second run is rare; the third is answered whatever it saw, for the caller to judge.
+ * that crosses an edge starts counting again part-way and proves nothing (safeinsights/sssb#1106). A run takes
+ * milliseconds against a window of {@link RATE_WINDOW_MAX_MS}, so a second run is rare; the third is answered whatever
+ * it saw, for the caller to judge.
  */
 async function inOneRateWindow<T>(sequence: (attempt: number) => Promise<T>): Promise<T> {
     const windowNow = () => Math.floor(Date.now() / RATE_WINDOW_MAX_MS)

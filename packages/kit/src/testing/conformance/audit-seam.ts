@@ -140,7 +140,15 @@ export function appAuditVerbs(appDir: string): { verbs: string[]; problems: stri
     return auditVerbsOfFile(path.join(appDir, relative), relative)
 }
 
-/** `appAuditVerbs`, for one seam file; `shown` is how the file is named in a problem. */
+/**
+ * `appAuditVerbs`, for one seam file; `shown` is how the file is named in a problem.
+ *
+ * The seam is read alone first, none of its imports followed, and the answer taken from there when the type is decided
+ * in that file ({@link decidedInFile}), as an app's verbs usually are: a union of literals or a `const` list. Only a
+ * type that reaches past the file is read from the app's program, every module the seam imports and theirs in turn:
+ * thousands of files once the seam imports the kit, which the TypeScript compiler takes seconds to load, and many times
+ * that under a coverage run (safeinsights/sssb#1063).
+ */
 export function auditVerbsOfFile(file: string, shown: string = file): { verbs: string[]; problems: string[] } {
     // The app's own module settings, so an alias (`@/…`) in an import of the seam resolves as it does in the app.
     const parsed = projectOf(file)
@@ -150,14 +158,86 @@ export function auditVerbsOfFile(file: string, shown: string = file): { verbs: s
         types: [],
         skipLibCheck: true,
     }
+    const alone = ts.createProgram({ rootNames: [file], options: { ...options, noResolve: true } })
+    const local = exportedAuditAction(alone, file)
+    const seam = alone.getSourceFile(file)
+    if (local && seam && decidedInFile(alone.getTypeChecker(), local, seam)) {
+        return verbsOf(alone.getTypeChecker(), local, shown)
+    }
     // The project's declaration files too, where a verb type may be declared globally.
     const declarations = (parsed?.fileNames ?? []).filter((name) => name.endsWith('.d.ts'))
-    const program = ts.createProgram({ rootNames: [file, ...declarations], options })
+    // What the seam alone read (it and the default library) is parsed already, under the same options.
+    const host = ts.createCompilerHost(options)
+    const parse = host.getSourceFile.bind(host)
+    host.getSourceFile = (name, ...rest) => alone.getSourceFile(name) ?? parse(name, ...rest)
+    const program = ts.createProgram({ rootNames: [file, ...declarations], options, host })
+    const exported = exportedAuditAction(program, file)
+    if (!exported) return { verbs: [], problems: [`${shown} exports no AppAuditAction`] }
+    return verbsOf(program.getTypeChecker(), exported, shown)
+}
+
+/** The seam module's `AppAuditAction` export in `program`, if it has one. */
+function exportedAuditAction(program: ts.Program, file: string): ts.Symbol | undefined {
     const source = program.getSourceFile(file)
     const checker = program.getTypeChecker()
     const seam = source && checker.getSymbolAtLocation(source)
-    const exported = seam && checker.getExportsOfModule(seam).find((symbol) => symbol.name === 'AppAuditAction')
-    if (!exported) return { verbs: [], problems: [`${shown} exports no AppAuditAction`] }
+    return seam && checker.getExportsOfModule(seam).find((symbol) => symbol.name === 'AppAuditAction')
+}
+
+/** Declarations another file may add to (an augmentation, a global), so one file never decides what they hold. */
+const MERGEABLE = ts.SymbolFlags.Interface | ts.SymbolFlags.Class | ts.SymbolFlags.Enum | ts.SymbolFlags.Module
+
+/**
+ * Whether `symbol`'s type is decided in `file` alone: it is no import or re-export, it and every name its declarations
+ * use (and every name theirs use, in turn) are declared in `file` and nowhere else, and none is a kind of declaration
+ * another file could add to. Then `file` read with no import resolved gives the type the app's whole program gives.
+ * Anything else is read from the whole program: a name that resolves to nothing read alone (an import type's, a global
+ * of the project's declaration files), and a name declared elsewhere, the default library's (`Uppercase`) included,
+ * which both programs read alike: declining it costs time, never an answer.
+ */
+function decidedInFile(checker: ts.TypeChecker, symbol: ts.Symbol, file: ts.SourceFile): boolean {
+    const seen = new Set<ts.Symbol>()
+    const pending = [symbol]
+    while (pending.length > 0) {
+        const current = pending.pop()!
+        if (seen.has(current)) continue
+        seen.add(current)
+        if (current.flags & (ts.SymbolFlags.Alias | MERGEABLE)) return false
+        const declarations = current.declarations ?? []
+        if (declarations.length === 0) return false
+        for (const declaration of declarations) {
+            if (declaration.getSourceFile() !== file) return false
+            let decided = true
+            const visit = (node: ts.Node): void => {
+                if (!decided) return
+                // The `const` of `as const` is the assertion, not a name the file declares.
+                if (ts.isIdentifier(node) && !ts.isConstTypeReference(node.parent)) {
+                    const used = checker.getSymbolAtLocation(node)
+                    if (used === undefined) decided = false
+                    else pending.push(used)
+                    // `{ verbs }` names the property; the value it takes is another name's.
+                    if (ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node) {
+                        const value = checker.getShorthandAssignmentValueSymbol(node.parent)
+                        if (value === undefined) decided = false
+                        else pending.push(value)
+                    }
+                }
+                ts.forEachChild(node, visit)
+            }
+            // A name a destructuring declares takes its type from the whole declaration's initializer.
+            let whole: ts.Node = declaration
+            while (ts.isBindingElement(whole) || ts.isObjectBindingPattern(whole) || ts.isArrayBindingPattern(whole)) {
+                whole = whole.parent
+            }
+            visit(whole)
+            if (!decided) return false
+        }
+    }
+    return true
+}
+
+/** The verbs of `symbol`, the seam's `AppAuditAction`, and what kept any from being read. */
+function verbsOf(checker: ts.TypeChecker, exported: ts.Symbol, shown: string): { verbs: string[]; problems: string[] } {
     const symbol = exported.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(exported) : exported
     const type = checker.getDeclaredTypeOfSymbol(symbol)
     if (type.flags & ts.TypeFlags.Never) return { verbs: [], problems: [] }

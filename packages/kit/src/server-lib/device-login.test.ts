@@ -112,7 +112,8 @@ async function errorOf(response: Response): Promise<string> {
 /**
  * Holds `Date` for the rest of the test at second 5 of a minute no other test holds: the device login counts in fixed
  * one-minute windows of the server's clock (`windowStartOf`, ../db/device-logins.ts), so a test that counts up to a cap
- * on the real clock and crosses a minute boundary starts again from nothing and never reaches it.
+ * on the real clock and crosses a minute boundary starts again from nothing and never reaches it
+ * (safeinsights/sssb#1106).
  */
 function holdClockInAMinuteOfItsOwn(): void {
     vi.useFakeTimers({ toFake: ['Date'] })
