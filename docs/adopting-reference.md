@@ -1196,6 +1196,10 @@ without a second factor once the deployment requires one of its person (`second-
 restore that undid a revocation, every live token of the tenant (`restore`): it keeps a counter of revocations beside
 the erasure log in storage, which a restore does not touch, so with storage `none` a restore brings revoked tokens back
 (safeinsights/sssb#991). Only a session lists and revokes a person's tokens.
+A person holds at most 25 live tokens in a team; a deployment may lower that in `params.auth.personalTokens`, and choose
+whether a mint at the cap is refused or revokes the person's least recently used token there (`cap`), on every mint
+path (safeinsights/sssb#1075). A change of your app's that a person's tokens should not outlive revokes them on its own
+transaction with `revokePersonalTokensIn` (`app`, #1076). The guide's `callers-and-tokens` topic has both.
 A stopped token that is sent again is a 401 like any other, and SSSB's verifier writes `sign-in.failed` on its team's
 audit trail, as its owner, with the token as the credential and the reason (`revoked`, `expired` or `standing`), at
 most once per token, about 20 rows per person per team and about 500 per team, in 15 minutes (counted without a lock,
