@@ -37,6 +37,15 @@ vi.mock('./second-factor', () => ({
     },
 }))
 
+/** The identity seam's `personalTokens`, the deployment's cap: undefined declares none. */
+const capSeam = vi.hoisted(() => ({ value: undefined as unknown }))
+vi.mock('@sssb/app-config/identity', async (original) => ({
+    ...(await original<Record<string, unknown>>()),
+    get personalTokens() {
+        return capSeam.value
+    },
+}))
+
 const { approveCliLoginPOST, cliLoginTokenPOST } = await import('./cli-login-handlers')
 const { requirePersonCaller } = await import('./person-caller')
 const { personalTokens, listOwnPersonalTokens } = await import('./personal-tokens')
@@ -63,6 +72,7 @@ beforeEach(async () => {
     h.covers = false
     h.stepUp = null
     h.member = { role: 'member', restricted: false } as MemberStanding
+    capSeam.value = undefined
 })
 
 /** A CLI's PKCE pair. */
@@ -157,6 +167,22 @@ describe('the command-line login, end to end', () => {
             marks.push(stored.second_factor)
         }
         expect(marks).toEqual([false, false, true])
+    })
+
+    test("the trade applies the deployment's cap, under either policy (safeinsights/sssb#1075)", async () => {
+        capSeam.value = { maxLivePerPerson: 1 }
+        const first = await approved()
+        expect((await trade({ code: first.code, codeVerifier: first.verifier, redirectUri: REDIRECT })).status).toBe(200)
+        const refused = await approved()
+        const response = await trade({ code: refused.code, codeVerifier: refused.verifier, redirectUri: REDIRECT })
+        expect(response.status).toBe(409)
+        expect(await response.json()).toEqual({ error: 'too-many' })
+        capSeam.value = { maxLivePerPerson: 1, onCap: 'revoke-least-recently-used' }
+        const replacing = await approved()
+        const ok = await trade({ code: replacing.code, codeVerifier: replacing.verifier, redirectUri: REDIRECT })
+        expect(ok.status).toBe(200)
+        const listed = await listOwnPersonalTokens(harbor, h.user!.id)
+        expect(listed.map((t) => t.revokedReason)).toEqual([null, 'cap'])
     })
 
     test('a code trades once', async () => {
