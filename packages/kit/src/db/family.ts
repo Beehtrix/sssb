@@ -46,7 +46,7 @@ export interface DbFamily {
      * work one after another (a transaction-scoped advisory lock on a 64-bit hash of `key` in Postgres; two keys that
      * hash alike only wait on each other). The same statement bounds how long `trx` may then sit idle to ten seconds
      * (`idle_in_transaction_session_timeout`), so a server frozen before its commit is cut off, and the lock released,
-     * within seconds. Take it first in the transaction, before anything another request could wait on.
+     * within seconds. Take it before the transaction locks or writes anything another request could wait on.
      */
     lockKey(trx: Transaction<DB>, key: string): Promise<void>
     /**

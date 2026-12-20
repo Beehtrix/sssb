@@ -34,7 +34,7 @@ import type { PersonalTokenCap } from '../core/personal-token-cap'
  *   `revoke-least-recently-used` (by last use, else when made; each revocation audited with reason `cap`), a cap
  *   lowered below what a person holds, and mints at the same instant, which take turns and so never pass the cap;
  * - `revokePersonalTokensIn` (#1076) on the caller's transaction: nothing when it rolls back, the person's live tokens
- *   in the transaction's tenant alone (one team's with `orgId`) with their audit rows when it commits, and nothing
+ *   in the transaction's tenant alone (one team's with `orgId`) with their audit rows when it commits, and a refusal
  *   outside a tenant's transaction;
  * - the restore guard's counter (`personal_token_restore_guard`, 0044): isolated by tenant, its tenant never moved, no
  *   DELETE, and never below zero; its step (./personal-token-restore-guard.ts) through the port as `app_user`.
@@ -736,7 +736,7 @@ async function proveRevokeIn(context: RlsProofContext, alphaOrgId: string, demoO
     expect((await auditedOf()).length).toBe(2)
 
     // outside a tenant's transaction it throws, revoking nothing: as app_user with no tenant set, and on the privileged
-    // connection, which no policy holds, where only the refusal keeps it from every tenant's tokens
+    // connection, which no policy holds
     const asAppUser = await thrown(() =>
         appDb.transaction().execute(async (trx) => {
             await sql`SELECT set_config('role', 'app_user', true)`.execute(trx)

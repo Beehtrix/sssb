@@ -120,7 +120,7 @@ export interface NewPersonalToken {
     audit: { actorUserId: string; credential?: Credential | null; via?: string }
     /**
      * The cap on the person's live tokens in the team, and what a mint at it does (the identity seam's
-     * `personalTokens`, ../core/personal-token-cap.ts). Absent: SSSB's own, {@link PERSONAL_TOKENS_MAX_LIVE}, refused.
+     * `personalTokens`, ../core/personal-token-cap-seam.ts). Absent: SSSB's own, {@link PERSONAL_TOKENS_MAX_LIVE}, refused.
      */
     cap?: PersonalTokenCap
 }
@@ -151,7 +151,7 @@ const DAY_MS = 86_400_000
  * `last_used_at`, or `created_at` for a token never used. Each revocation has its `personal-token.revoked` audit row,
  * under the minting actor, with reason `cap`. A cap lowered since the person minted leaves them that many fewer.
  *
- * Mints of one person in one team take turns: the transaction's first statement waits for a transaction-scoped
+ * Mints of one person in one team take turns: the first statement after the tenant scope's own waits for a transaction-scoped
  * advisory lock keyed on the tenant, the team and the person, so two mints at the same instant cannot both pass a cap
  * that only one fits under, and two revocations cannot each keep a token the other revoked to make room for. The same
  * statement sets `idle_in_transaction_session_timeout`, as the people directory's sightings do

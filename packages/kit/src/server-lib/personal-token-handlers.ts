@@ -84,8 +84,8 @@ export async function personalTokensGET(request: Request): Promise<Response> {
  * Mints a token for the signed-in person in their ACTIVE team (mount as `POST` at
  * `src/app/api/personal-tokens/route.ts`): body `{ label, expiresInDays }`, `expiresInDays` a whole number from 1 to
  * 366, or null for never. Answers 201 `{ token, row }`: the token's text, which is shown once and never again. 400
- * `invalid-label` or `invalid-expiry`; 404 for a person in no team; 409 `too-many` (25 live tokens in the team, or 50
- * minted there in the last day) or `erasing` (an erasure of theirs is running); 503 `late` (the mint ran past its
+ * `invalid-label` or `invalid-expiry`; 404 for a person in no team; 409 `too-many` (as many live tokens in the team as the
+ * deployment's cap allows under `refuse`, 25 unless it sets fewer, or 50 minted there in the last day) or `erasing` (an erasure of theirs is running); 503 `late` (the mint ran past its
  * deadline: ask again); 403 `second-factor-step-up` where the deployment requires a second factor of them and theirs
  * is older than ten minutes.
  */

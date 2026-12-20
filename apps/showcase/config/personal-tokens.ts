@@ -2,7 +2,8 @@ import type { PersonalTokenCapSetting } from '@sssb/kit/server-lib/personal-toke
 
 /**
  * The cap on a person's live personal API tokens in one team, `params.auth.personalTokens` (./params.ts), which every
- * mint applies in its own transaction (the profile's, and the command-line and device logins'). Here, three live tokens a person in a team, the least recently used revoked to make room for a fourth.
+ * mint applies in its own transaction (the profile's, and the command-line and device logins').
+ * Here, three live tokens a person in a team, the least recently used revoked to make room for a fourth.
  * - `maxLivePerPerson`: a whole number from 1 to 25, SSSB's own cap, which it can lower and never raise; left
  *   undefined, 25.
  * - `onCap`: what a mint at the cap does. 'refuse' (the default) answers 409 `too-many`; 'revoke-least-recently-used'

@@ -8,7 +8,7 @@ import type { CheckImpl } from './types'
 /**
  * `personal-tokens`: every mint applies the cap the deployment declares on a person's live personal API tokens in a
  * team (`params.auth.personalTokens`, `config/params.ts`, which `SssbApp` checks at synth). The server and the static
- * demo read it from the identity seam's `personalTokens` (`@sssb/kit/core/personal-token-cap`), which the browser bundle
+ * demo read it from the identity seam's `personalTokens` (`../../core/personal-token-cap-seam.ts`), which the browser bundle
  * may import. So the check holds the two to one declaration, each one SSSB takes: at most SSSB's own cap of 25, and
  * `refuse` or `revoke-least-recently-used`. An app that declares neither passes: SSSB's own cap, refused past it.
  */

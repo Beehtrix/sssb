@@ -31,14 +31,17 @@ Read this before accepting a personal API token, a service key, a machine upload
   both command-line logins' alike, so a route of yours needs nothing for it. `onCap: 'refuse'` (the default) answers a
   mint at the cap 409 `too-many`; `'revoke-least-recently-used'` makes the token and revokes the person's live tokens in
   the team past the cap, the least recently used first (by its last use, or when it was made for one never used), each
-  shown in their list as revoked to make room and audited as `personal-token.revoked` with reason `cap`. A cap lowered
-  below what someone holds leaves them that many fewer at their next mint. The day's 50 still refuse under either.
-  Mints of one person in one team take turns, so two at the same instant never pass the cap.
+  shown in their list as revoked to make room and audited as `personal-token.revoked` with reason `cap`; a cap lowered
+  below what someone holds leaves them exactly the cap at their next mint. The day's 50 still refuse under either.
+  Mints of one person in one team take turns, so two at the same instant never pass the cap. Under `'refuse'`, a
+  command-line or device login a person approves at the cap is refused at its trade or poll, its code spent
+  (safeinsights/sssb#1113): they revoke a token and approve again.
 - To revoke a person's tokens as part of a change of your own (taking away a role of your app's that their tokens rely
   on), call `revokePersonalTokensIn(db, trx, { personId, code, by })` from `@sssb/kit/server-lib/personal-tokens` on the
   `trx` of the `withTenant` that makes the change, after the route authorizes it, as `recordAuditEventIn` records on
   it: the revocations and their audit rows commit with your change, or roll back with it. It revokes every live token of
-  the person in the transaction's tenant, or one team's with `orgId`, and answers how many. Each is revoked with reason
+  the person in the transaction's tenant, or one team's with `orgId`, and answers how many; outside a tenant's
+  transaction it throws. Each is revoked with reason
   `app`, which the person's list shows as revoked by the app, and audited under `by` (`{ actorUserId, credential }`,
   the person acting, or a system actor of yours) with your `code`, a lower-case slug of up to 32 characters
   (`role-removed`): a code, never a name. Never write `personal_tokens` yourself: it is SSSB's store, and its shape

@@ -26,8 +26,8 @@
   shows such a token as revoked by the app.
 
 **To adopt.** For a cap, add `config/personal-tokens.ts` exporting
-`personalTokens = { maxLivePerPerson: 5 as number | undefined, onCap: 'revoke-least-recently-used' as 'refuse' | 'revoke-least-recently-used' }`,
-hold it in `config/params.ts` as `auth: { …, personalTokens }`, and export it from `src/app-config/identity.ts`
+`const personalTokens: PersonalTokenCapSetting = { maxLivePerPerson: 5, onCap: 'revoke-least-recently-used' }` (the
+type from `@sssb/kit/server-lib/personal-tokens`, imported with `import type`), hold it in `config/params.ts` as `auth: { …, personalTokens }`, and export it from `src/app-config/identity.ts`
 (`export { personalTokens } from '../../config/personal-tokens'`), as the generated app does. To revoke with a change
 of your own, inside its `db.withTenant(tenantId, async (trx) => …)` and after its `authorize(...)`:
 `await revokePersonalTokensIn(db, trx, { personId, code: 'role-removed', by: { actorUserId: user.id, credential } })`.
