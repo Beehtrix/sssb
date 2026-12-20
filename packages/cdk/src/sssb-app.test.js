@@ -1152,9 +1152,7 @@ describe('the synth assertions fail', () => {
         expect(withAuth({ personalTokens: { onCap: 'revoke-oldest' } })).toThrow(
             /params\.auth\.personalTokens\.onCap must be refuse or revoke-least-recently-used/,
         )
-        expect(
-            withAuth({ personalTokens: { maxLivePerPerson: 5, onCap: 'revoke-least-recently-used' } }),
-        ).not.toThrow()
+        expect(withAuth({ personalTokens: { maxLivePerPerson: 5, onCap: 'revoke-least-recently-used' } })).not.toThrow()
         expect(withAuth({ personalTokens: { maxLivePerPerson: undefined, onCap: undefined } })).not.toThrow()
         expect(withAuth({ tenancy: 'single', tenantSlug: 'harbor' })).not.toThrow()
         expect(withAuth({ ...single, orgSource: 'fixed', homeOrgSlug: 'depot' })).not.toThrow()

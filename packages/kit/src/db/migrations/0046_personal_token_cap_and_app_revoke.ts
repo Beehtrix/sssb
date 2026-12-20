@@ -34,7 +34,9 @@ export async function down(db: Kysely<unknown>): Promise<void> {
     await sql`ALTER TABLE public.personal_tokens DISABLE TRIGGER personal_tokens_stay_revoked`.execute(db)
     await sql`ALTER TABLE public.personal_tokens NO FORCE ROW LEVEL SECURITY`.execute(db)
     await sql`ALTER TABLE public.personal_tokens DISABLE ROW LEVEL SECURITY`.execute(db)
-    await sql`UPDATE public.personal_tokens SET revoked_reason = 'owner' WHERE revoked_reason IN ('cap', 'app')`.execute(db)
+    await sql`UPDATE public.personal_tokens SET revoked_reason = 'owner' WHERE revoked_reason IN ('cap', 'app')`.execute(
+        db,
+    )
     await sql`ALTER TABLE public.personal_tokens ENABLE ROW LEVEL SECURITY`.execute(db)
     await sql`ALTER TABLE public.personal_tokens FORCE ROW LEVEL SECURITY`.execute(db)
     await sql`ALTER TABLE public.personal_tokens ENABLE TRIGGER personal_tokens_stay_revoked`.execute(db)

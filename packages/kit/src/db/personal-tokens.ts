@@ -21,13 +21,7 @@ import type { DB } from './schema'
  * own change ({@link revokePersonalTokensIn}), with a code on the audit row saying why.
  */
 export type PersonalTokenRevokedReason =
-    | 'owner'
-    | 'standing'
-    | 'member-removed'
-    | 'restore'
-    | 'second-factor'
-    | 'cap'
-    | 'app'
+    'owner' | 'standing' | 'member-removed' | 'restore' | 'second-factor' | 'cap' | 'app'
 
 /** A token as its owner's list shows it: never its hash. */
 export interface PersonalTokenRow {
@@ -221,7 +215,10 @@ export async function insertPersonalToken(
                             .where('user_id', '=', userId)
                             .where('revoked_at', 'is', null)
                             .where((live) =>
-                                live.or([live('expires_at', 'is', null), live('expires_at', '>', family.currentTime())]),
+                                live.or([
+                                    live('expires_at', 'is', null),
+                                    live('expires_at', '>', family.currentTime()),
+                                ]),
                             ),
                         '<',
                         cap.maxLive,

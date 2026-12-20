@@ -694,7 +694,9 @@ describe('revoking', () => {
         // Rolled back with the app's change: nothing revoked, nothing audited.
         await expect(
             fakeDb.withTenant(harbor, async (trx) => {
-                expect(await tokens.revokePersonalTokensIn(fakeDb, trx, { personId: who, code: 'role-removed', by })).toBe(1)
+                expect(
+                    await tokens.revokePersonalTokensIn(fakeDb, trx, { personId: who, code: 'role-removed', by }),
+                ).toBe(1)
                 throw new Error('the app change failed')
             }),
         ).rejects.toThrow('the app change failed')
@@ -716,7 +718,9 @@ describe('revoking', () => {
             .where('action', '=', 'personal-token.revoked')
             .where('detail', '@>', JSON.stringify({ owner: who }) as never)
             .execute()
-        expect(audit).toEqual([{ actor_user_id: 'fixture-lead', detail: { owner: who, reason: 'app', code: 'role-removed' } }])
+        expect(audit).toEqual([
+            { actor_user_id: 'fixture-lead', detail: { owner: who, reason: 'app', code: 'role-removed' } },
+        ])
     })
 
     test("only the owner's own live token, once, and never another tenant's", async () => {

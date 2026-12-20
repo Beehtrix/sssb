@@ -172,7 +172,9 @@ describe('the command-line login, end to end', () => {
     test("the trade applies the deployment's cap, under either policy (safeinsights/sssb#1075)", async () => {
         capSeam.value = { maxLivePerPerson: 1 }
         const first = await approved()
-        expect((await trade({ code: first.code, codeVerifier: first.verifier, redirectUri: REDIRECT })).status).toBe(200)
+        expect((await trade({ code: first.code, codeVerifier: first.verifier, redirectUri: REDIRECT })).status).toBe(
+            200,
+        )
         const refused = await approved()
         const response = await trade({ code: refused.code, codeVerifier: refused.verifier, redirectUri: REDIRECT })
         expect(response.status).toBe(409)
