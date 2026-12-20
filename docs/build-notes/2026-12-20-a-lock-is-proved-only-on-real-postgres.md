@@ -13,5 +13,6 @@ Lesson: a guarantee about two requests at the same instant is proved by `pnpm te
 out, watch the contract proof go red, put it back; a unit run proves nothing about it.
 
 A second lesson, from review: a type an app's `config/` imports from a server module of the kit pulls that module's
-graph into every program that reads `config/params.ts`, the infra program included (`tsc -p apps/starter/infra`
-listed about 220 more files). Keep `config/` free of kit imports, as `config/ports.ts` is.
+graph into every program that reads `config/params.ts`, the infra program included: `tsc -p apps/starter/infra
+--listFilesOnly` listed 6,337 files with such an import and 2,824 without it, and the generated workspace's test of that
+program ran out of buffer. Keep `config/` free of kit imports, as `config/ports.ts` is.
