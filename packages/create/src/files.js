@@ -563,6 +563,10 @@ jobs:
                   EVENT_NAME: \${{ github.event_name }}
                   DEFAULT_BRANCH: \${{ github.event.repository.default_branch }}
                   HEAD_SHA: \${{ github.event.pull_request.head.sha }}
+                  # The branches \`on.push.branches\` names, above: a pull request's scan fails unless the default
+                  # branch is one of them, so a renamed default branch cannot leave its pushes unscanned. Rename the
+                  # default branch in both places.
+                  PUSH_BRANCHES: main
               run: |
                   tarball="$RUNNER_TEMP/gitleaks.tar.gz"
                   if ! { [ -f "$tarball" ] && echo "$GITLEAKS_SHA256  $tarball" | sha256sum -c -; }; then

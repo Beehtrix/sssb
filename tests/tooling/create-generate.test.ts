@@ -437,7 +437,15 @@ describe('@sssb/create: the generated workspace', () => {
         }
         const ours = stepOf(readFileSync(path.join(REPO, '.github/workflows/checks.yml'), 'utf8'))
         const generated = stepOf(read(ws, '.github/workflows/checks.yml'))
-        expect(generated?.env).toEqual(ours?.env)
+        // the same inputs but PUSH_BRANCHES, which is each workflow's own push trigger (SSSB's names its integration
+        // branches too): the script fails a pull request's scan unless the default branch is among them
+        const { PUSH_BRANCHES: ourPushBranches, ...ourEnv } = (ours?.env ?? {}) as Record<string, string>
+        const { PUSH_BRANCHES: pushBranches, ...generatedEnv } = (generated?.env ?? {}) as Record<string, string>
+        expect(generatedEnv).toEqual(ourEnv)
+        expect(ourPushBranches).toBeDefined()
+        const trigger = parseYaml(read(ws, '.github/workflows/checks.yml')) as { on: { push: { branches: string[] } } }
+        expect(trigger.on.push.branches).toEqual(['main'])
+        expect(pushBranches).toBe(trigger.on.push.branches.join(' '))
         const tail = (run: string | undefined) =>
             (run ?? '')
                 .trim()
@@ -449,6 +457,16 @@ describe('@sssb/create: the generated workspace', () => {
         expect(read(ws, '.github/scripts/secret-scan-range.sh')).toBe(
             readFileSync(path.join(REPO, '.github/scripts/secret-scan-range.sh'), 'utf8'),
         )
+        // setup-node between the scan and the check runs nothing in the checkout: no package-manager cache in either
+        const setupNode = (text: string) =>
+            (
+                parseYaml(text) as {
+                    jobs: Record<string, { steps: { uses?: string; with?: Record<string, unknown> }[] }>
+                }
+            ).jobs['secret-scan']?.steps.find((s) => s.uses?.startsWith('actions/setup-node@'))?.with
+        const ourSetup = setupNode(readFileSync(path.join(REPO, '.github/workflows/checks.yml'), 'utf8'))
+        expect(ourSetup?.['package-manager-cache']).toBe(false)
+        expect(setupNode(read(ws, '.github/workflows/checks.yml'))).toEqual(ourSetup)
     })
 
     // "No leaks found" cannot tell a narrow allowlist from a hole (safeinsights/sssb#827): the job runs SSSB's allowlist

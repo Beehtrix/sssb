@@ -9,5 +9,20 @@
 /packages/kit/src/adapters/     @jpslav
 /packages/kit/test-fixture/     @jpslav
 /tests/docs/                     @jpslav
-/.github/workflows/              @jpslav
+/.github/                        @jpslav
+/CODEOWNERS                      @jpslav
 /docs/adr/                       @jpslav
+
+# What the secret-scan job runs or reads from a pull request's own tree (safeinsights/sssb#902): a pull_request run takes
+# them from its head, so a change to one can switch the scan off for that very pull request, and owner review is the
+# guard. `/.github/` above holds the workflow and the range script. tests/tooling/secret-scan-owners.test.ts derives the
+# list from the job and fails a file it runs that no entry here owns.
+/.gitleaks.toml                                   @jpslav
+/.gitleaks-probe.json                             @jpslav
+/.nvmrc                                           @jpslav
+/scripts/gitleaks-defaults.mjs                    @jpslav
+/packages/tools/bin/sssb.js                       @jpslav
+/packages/tools/src/app.js                        @jpslav
+/packages/tools/src/commands/check-gitleaks.js    @jpslav
+/packages/tools/src/gitleaks-*.js                 @jpslav
+/packages/tools/src/defaults.gitleaks.toml        @jpslav

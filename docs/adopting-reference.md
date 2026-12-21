@@ -154,7 +154,9 @@ ends as the signal asked.
   `secret-scan` runs gitleaks with your `.gitleaks.toml` over every commit a pull request would bring to your default
   branch (measured from that branch, not the pull request's base, so a pull request opened into another branch and
   retargeted later was already read in full), and over a push to `main`'s whole history, never every branch
-  (`.github/scripts/secret-scan-range.sh` picks the range), then `sssb check-gitleaks`
+  (`.github/scripts/secret-scan-range.sh` picks the range; a pull request's scan fails unless your default branch is
+  one the workflow's `on.push.branches` names, which the step's `PUSH_BRANCHES` repeats, so rename the default branch
+  in both, or its pushes go unscanned), then `sssb check-gitleaks`
   (fetched from the registry at the version range your root `package.json` gives `@sssb/tools`, so no pnpm command runs
   after the scan), which fails a `.gitleaks.toml` holding anything but `[extend]` and entries scoped to
   one value and one rule, fails a `.gitleaksignore`, and proves each entry with gitleaks: the value is skipped and a
@@ -166,10 +168,13 @@ ends as the signal asked.
   font and `.bin` files, and more), so `sssb check-gitleaks --range` reads the same range again with the same rules,
   shipped in `@sssb/tools` without that path list, and your own entries: only your root `.gitleaks.toml` is skipped,
   whose regexes are the values it allows. It also pulls text stored as UTF-16 or UTF-32, which the scan cannot read as
-  committed, out of the same diff and reads it. Neither reads a compressed file (gzip; a stored zip or tar is read) or
-  a value in a file name, a commit message or an author. The range script and the
+  committed, out of the same diff and reads it. Neither reads a compressed file (gzip; a stored zip or tar is read),
+  a value in a file name, a commit message or an author, a Git LFS object (the diff holds only its pointer), a
+  submodule's contents, or an encoding gitleaks does not decode (a
+  reversed or rot13 string, say; base64 and hex are decoded). The range script and the
   workflow run as the pull request writes them, so review a change under `.github/` as you would the workflow itself:
-  `CODEOWNERS` is the place to require it.
+  `CODEOWNERS` is the place to require it (the generated one owns every path, and a ruleset or branch protection that
+  requires review from Code Owners enforces it).
 - **The owner files**, from `--repo` and `--owner`: `CODEOWNERS`, `SECURITY.md` (your own short policy, which
   points at SSSB only for a root cause in a shape SSSB gave the app), `CODE_OF_CONDUCT.md`, and under
   `.github/ISSUE_TEMPLATE/` a two-field bug form and a `config.yml` linking the security advisory form.
