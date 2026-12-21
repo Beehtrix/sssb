@@ -2,6 +2,7 @@ import type { Transaction } from 'kysely'
 import type { DbPort } from '../ports/db'
 import { recordAuditEventIn } from './audit'
 import { currentInstant, family } from './family'
+import { personalTokenLockKey } from './personal-token-lock'
 import type { DB } from './schema'
 
 /**
@@ -59,9 +60,11 @@ const APPROVE_DEADLINE_LEAD_MAX_MS = 3 * 60 * 1_000
  *   minutes, judged by the database's clock, so a server clock more than two minutes behind the database's, or more
  *   than a minute ahead of it, makes every approval `late`.
  *
- * As a token's mint does (./personal-tokens.ts), the transaction's first statement after the tenant scope's setting is
- * the insert, whose source checks all three and sets `idle_in_transaction_session_timeout`, so a server frozen before
- * its commit is cut off within seconds and holds no lock an erasure waits on before then.
+ * As a token's mint does (./personal-tokens.ts), the transaction's first statement after the tenant scope's setting
+ * takes the person's lock (`personalTokenLockKey`) and sets `idle_in_transaction_session_timeout`, so a server frozen
+ * before its commit is cut off within seconds and holds no lock an erasure waits on before then; the insert that
+ * follows checks all three in its source. The lock orders the approval with `revokePersonalTokensIn`: an approval
+ * committed before it is cancelled by it, and one that waited for it is stored after the app's change.
  */
 export async function insertCliLoginCode(
     db: DbPort,
@@ -74,6 +77,7 @@ export async function insertCliLoginCode(
     // The audit rows counted are stamped by the database port's clock, the Simulator's in a simulated world.
     const since = new Date((db.now?.() ?? new Date(now)).getTime() - DAY_MS)
     return db.withTenant(tenantId, async (trx) => {
+        await family.lockKey(trx, personalTokenLockKey(tenantId, userId))
         const source = trx
             .selectNoFrom((eb) => [
                 eb.cast<string>(eb.val(tenantId), 'uuid').as('tenant_id'),
@@ -127,13 +131,6 @@ export async function insertCliLoginCode(
                         eb.val(new Date(deadline.getTime() - APPROVE_DEADLINE_LEAD_MAX_MS).toISOString()),
                         'timestamptz',
                     ),
-                ),
-            )
-            .where((eb) =>
-                eb(
-                    eb.fn('set_config', [eb.val('idle_in_transaction_session_timeout'), eb.val('10s'), eb.lit(true)]),
-                    'is not',
-                    null,
                 ),
             )
         const stored = await trx
@@ -203,18 +200,22 @@ async function whyNotStored(
     return Number(approved.n) >= CLI_LOGIN_APPROVALS_MAX_DAILY ? 'too-many' : 'late'
 }
 
+/** A code found for a trade, not yet spent: what the person approved, and whether it is still live. */
+export interface FoundCliLoginCode extends TakenCliLoginCode {
+    /** False once it has expired by the database's clock: it trades for nothing, and the trade spends it. */
+    live: boolean
+}
+
 /**
- * Takes the code whose hash is `hash` in the tenant, ONCE: deletes it, expired or not, and returns what was approved,
- * or null when there is none, it is another tenant's, or it had expired by the database's clock. Two trades of one code
- * cannot both have it: the delete is the read.
+ * The code whose hash is `hash` in the tenant, or null when there is none or it is another tenant's. It spends nothing:
+ * a trade reads the approval first, checks it, and spends it either with {@link spendCliLoginCode} (a check failed) or
+ * with {@link takeCliLoginCodeIn}, in the transaction that makes its token.
  */
-export async function takeCliLoginCode(db: DbPort, tenantId: string, hash: string): Promise<TakenCliLoginCode | null> {
+export async function findCliLoginCode(db: DbPort, tenantId: string, hash: string): Promise<FoundCliLoginCode | null> {
     return db.withTenant(tenantId, async (trx) => {
         const row = await trx
-            .deleteFrom('cli_login_codes')
-            .where('tenant_id', '=', tenantId)
-            .where('code_hash', '=', hash)
-            .returning((eb) => [
+            .selectFrom('cli_login_codes')
+            .select((eb) => [
                 'org_id',
                 'user_id',
                 'code_challenge',
@@ -224,8 +225,10 @@ export async function takeCliLoginCode(db: DbPort, tenantId: string, hash: strin
                 'second_factor',
                 eb('expires_at', '>', family.currentTime()).as('live'),
             ])
+            .where('tenant_id', '=', tenantId)
+            .where('code_hash', '=', hash)
             .executeTakeFirst()
-        if (!row || row.live !== true) return null
+        if (!row) return null
         return {
             orgId: row.org_id,
             userId: row.user_id,
@@ -234,6 +237,42 @@ export async function takeCliLoginCode(db: DbPort, tenantId: string, hash: strin
             label: row.label,
             expiresInDays: row.expires_in_days,
             secondFactor: row.second_factor === true,
+            live: row.live === true,
         }
     })
+}
+
+/** Deletes the code whose hash is `hash` in the tenant, if it is there: a trade whose check failed spends it. */
+export async function spendCliLoginCode(db: DbPort, tenantId: string, hash: string): Promise<void> {
+    await db.withTenant(tenantId, async (trx) => {
+        await takeCliLoginCodeIn(trx, tenantId, hash)
+    })
+}
+
+/**
+ * Takes the code whose hash is `hash` in the tenant, ONCE, on `trx` (the transaction that makes its token): deletes it
+ * and answers true, or false when it is gone (another trade took it, or `revokePersonalTokensIn` cancelled it). Two
+ * trades of one code cannot both have it: the delete is the read.
+ */
+export async function takeCliLoginCodeIn(trx: Transaction<DB>, tenantId: string, hash: string): Promise<boolean> {
+    const row = await trx
+        .deleteFrom('cli_login_codes')
+        .where('tenant_id', '=', tenantId)
+        .where('code_hash', '=', hash)
+        .returning('id')
+        .executeTakeFirst()
+    return row !== undefined
+}
+
+/**
+ * Deletes every code of `userId` in the tenant `trx` is scoped to (one team's, with `orgId`), approved and not yet
+ * traded: `revokePersonalTokensIn`'s, under the person's lock, so no login approved before it mints after it.
+ */
+export async function deleteCliLoginCodesOfIn(trx: Transaction<DB>, userId: string, orgId?: string): Promise<void> {
+    await trx
+        .deleteFrom('cli_login_codes')
+        .where('tenant_id', '=', family.scopedTenant())
+        .where('user_id', '=', userId)
+        .$if(orgId !== undefined, (query) => query.where('org_id', '=', orgId!))
+        .execute()
 }

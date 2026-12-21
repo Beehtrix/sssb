@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { sql } from 'kysely'
-import { insertCliLoginCode, takeCliLoginCode } from './cli-login-codes'
+import { findCliLoginCode, insertCliLoginCode, spendCliLoginCode, takeCliLoginCodeIn } from './cli-login-codes'
 import type { RlsProofContext, RlsProofSuite } from './rls-proofs'
 import { runWithTenant } from './with-tenant'
 
@@ -12,8 +12,8 @@ import { runWithTenant } from './with-tenant'
  * - deleting a team deletes its codes;
  * - the CHECKs: a person's id, a hash and an `S256` challenge of the right shape, a loopback redirect, a label, a life
  *   of 1 to 366 days, and an expiry after the code's making and within ten minutes of it;
- * - the store's own statements (./cli-login-codes.ts) as `app_user`: an approval with its audit row, a take that finds
- *   a live code of its own tenant once and an expired one never, and the erasure guard.
+ * - the store's own statements (./cli-login-codes.ts) as `app_user`: an approval with its audit row, a lookup that finds
+ *   a code of its own tenant only (an expired one as not live), a take that has it once, and the erasure guard.
  *
  * Its erasure is proved with the eraser's (./personal-data-proofs.ts).
  */
@@ -216,14 +216,19 @@ async function proveStore(
         JSON.stringify([{ action: 'cli-login.approved', credential_kind: 'session' }]),
     )
 
-    // taken once, in its own tenant only
-    expect(await takeCliLoginCode(dbPort, demoTenantId, hash)).toBe(null)
-    const taken = await takeCliLoginCode(dbPort, alphaTenantId, hash)
-    expect(taken?.userId).toBe(userId)
-    expect(taken?.redirectUri).toBe('http://127.0.0.1:53682/callback')
-    expect(await takeCliLoginCode(dbPort, alphaTenantId, hash)).toBe(null)
+    // found in its own tenant only, and taken once
+    expect(await findCliLoginCode(dbPort, demoTenantId, hash)).toBe(null)
+    const found = await findCliLoginCode(dbPort, alphaTenantId, hash)
+    expect(found?.userId).toBe(userId)
+    expect(found?.redirectUri).toBe('http://127.0.0.1:53682/callback')
+    expect(found?.live).toBe(true)
+    expect(await dbPort.withTenant(demoTenantId, (trx) => takeCliLoginCodeIn(trx, demoTenantId, hash))).toBe(false)
+    expect(await dbPort.withTenant(alphaTenantId, (trx) => takeCliLoginCodeIn(trx, alphaTenantId, hash))).toBe(true)
+    expect(await dbPort.withTenant(alphaTenantId, (trx) => takeCliLoginCodeIn(trx, alphaTenantId, hash))).toBe(false)
+    expect(await findCliLoginCode(dbPort, alphaTenantId, hash)).toBe(null)
 
-    // an expired code is never taken (its row written as the owner, with a creation time in the past)
+    // an expired code is found as not live (its row written as the owner, with a creation time in the past), and a
+    // trade spends it
     const expiredHash = hashOf(`expired-${stamp}`)
     await db
         .insertInto('cli_login_codes')
@@ -240,8 +245,8 @@ async function proveStore(
             expires_at: new Date('2020-01-01T00:05:00.000Z'),
         })
         .execute()
-    expect(await takeCliLoginCode(dbPort, alphaTenantId, expiredHash)).toBe(null)
-    // and the take deleted it, as it deletes any code it is handed
+    expect((await findCliLoginCode(dbPort, alphaTenantId, expiredHash))?.live).toBe(false)
+    await spendCliLoginCode(dbPort, alphaTenantId, expiredHash)
     const left = await db.selectFrom('cli_login_codes').select('id').where('code_hash', '=', expiredHash).execute()
     expect(left.length).toBe(0)
     // an approval deletes the person's own expired codes

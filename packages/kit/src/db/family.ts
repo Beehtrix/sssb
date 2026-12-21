@@ -47,8 +47,11 @@ export interface DbFamily {
      * hash alike only wait on each other). The same statement bounds how long `trx` may then sit idle to ten seconds
      * (`idle_in_transaction_session_timeout`), so a server frozen before its commit is cut off, and the lock released,
      * within seconds. Take it before the transaction locks or writes anything another request could wait on.
+     *
+     * With `{ boundIdle: false }` it takes the lock alone and leaves the transaction's idle timeout as it was: for a
+     * transaction SSSB does not own (an app's, handed to a function of SSSB's), whose pace is the app's to set.
      */
-    lockKey(trx: Transaction<DB>, key: string): Promise<void>
+    lockKey(trx: Transaction<DB>, key: string, options?: { boundIdle?: boolean }): Promise<void>
     /**
      * The clock every EXPIRY is judged on, as a value to compare or write: `now()` in Postgres, the transaction's start.
      * Under the simulated database it is the Simulator's world clock instead (`setWorldClock`), bound as a timestamp,
@@ -191,7 +194,14 @@ const postgresFamily: DbFamily = {
     isolation: 'rls',
     json: jsonb,
     lockRow: (query) => query.forUpdate(),
-    lockKey: async (trx, key) => {
+    lockKey: async (trx, key, options) => {
+        if (options?.boundIdle === false) {
+            // The key is a bound parameter. A text column, not the lock's `void`, which the RDS Data API cannot return.
+            await sql`
+                SELECT 'locked'::text AS locked FROM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(${key}, 0))
+            `.execute(trx)
+            return
+        }
         // The key is a bound parameter; the timeout is set where the lock is taken, in one statement.
         await sql`
             SELECT pg_catalog.set_config('idle_in_transaction_session_timeout', '10s', true) AS timeout

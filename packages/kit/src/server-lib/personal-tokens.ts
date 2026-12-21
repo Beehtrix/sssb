@@ -1,15 +1,11 @@
-import { createHash, randomBytes } from 'node:crypto'
 import { auth, db } from '../adapters/index'
 import { describeFailure } from '../adapters/people-directory'
 import { issuedBeforeMembership } from '../authz/authorize'
 import type { Credential } from '../core/abilities'
-import { declaredPersonalTokenCap } from '../core/personal-token-cap-seam'
-import { currentInstant } from '../db/family'
 import { orgIdentityForId } from '../db/org-lookup'
 import { tenantSlugForId } from '../db/personal-data-lookups'
 import {
     type PersonalTokenRow,
-    insertPersonalToken,
     listPersonalTokens,
     revokePersonalToken,
     revokePersonalTokensInTeam,
@@ -19,11 +15,14 @@ import {
 } from '../db/personal-tokens'
 import { SIGN_IN_WRITE_DEADLINE_MS } from '../db/sign-ins'
 import { noteUnmatchedToken, recordRefusedToken, withinRefusalBudget } from './failed-sign-ins'
+import { type IssuePersonalTokenInput, type IssuedPersonalToken, hashOf, issueToken } from './personal-token-issue'
 import type { PersonCredentialVerifier, VerifiedPersonCredential } from './person-caller'
 
 export type { PersonalTokenRow } from '../db/personal-tokens'
 export { PERSONAL_TOKENS_MAX_DAILY, PERSONAL_TOKENS_MAX_LIVE, revokePersonalTokensIn } from '../db/personal-tokens'
 export type { RevokePersonalTokensIn, RevokedBy } from '../db/personal-tokens'
+export { PERSONAL_TOKEN_MAX_DAYS, PersonalTokenRefusedError, personalTokenLabel } from './personal-token-issue'
+export type { IssuePersonalTokenInput, IssuedPersonalToken, PersonalTokenRefusal } from './personal-token-issue'
 
 /**
  * Personal API tokens (safeinsights/sssb#108, phase 1): a secret a person mints from their own session, which a
@@ -68,17 +67,8 @@ export const PERSONAL_TOKEN_HEADER = 'x-sssb-token'
 /** The credential kind a token's actor carries, recorded on its audit rows. */
 const PERSONAL_TOKEN_KIND = 'api-token'
 
-/** The longest a token may be asked to live: a year. Longer, and no expiry (null) says it more honestly. */
-export const PERSONAL_TOKEN_MAX_DAYS = 366
-
-/** The longest label a person may give a token. */
-const PERSONAL_TOKEN_LABEL_MAX = 100
-
-const PREFIX = 'sssb_pat_'
 const TOKEN = /^sssb_pat_([0-9a-f]{32})_([0-9a-f]{64})$/
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
-/** Control, format, line and paragraph separator characters: none in a label, which is shown in lists. */
-const UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u
 /** Who a revocation is recorded under when SSSB itself revokes a token on its use. */
 const TOKENS_ACTOR = 'system:personal-tokens'
 
@@ -160,78 +150,12 @@ async function secondFactorNowRequired(tenantId: string, userId: string): Promis
     return false
 }
 
-/**
- * Why {@link issuePersonalToken} refused: a 400 for the first two, a 409 for `too-many` and `erasing`, and a 503 for
- * `late` (the mint took more than two minutes by the database's clock, or the server's clock runs ahead of it): ask
- * again.
- */
-export type PersonalTokenRefusal = 'invalid-label' | 'invalid-expiry' | 'too-many' | 'erasing' | 'late'
-
-/** {@link issuePersonalToken} refused; `code` says why. Nothing was stored. */
-export class PersonalTokenRefusedError extends Error {
-    readonly code: PersonalTokenRefusal
-    constructor(code: PersonalTokenRefusal) {
-        super(`personal token refused: ${code}`)
-        this.code = code
-        this.name = 'PersonalTokenRefusedError'
-    }
-}
-
-/** The SHA-256 of a token's whole text, as 64 lowercase hex digits: what the store keeps. */
-function hashOf(token: string): string {
-    return createHash('sha256').update(token, 'utf8').digest('hex')
-}
-
 /** The tenant a token names, as a uuid, or null for text that is not a token. */
 function tenantOf(token: string): string | null {
     const match = TOKEN.exec(token)
     if (!match) return null
     const hex = match[1]!
     return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
-}
-
-/** A label as stored: trimmed, 1 to {@link PERSONAL_TOKEN_LABEL_MAX} characters, nothing unprintable; else null. */
-export function personalTokenLabel(value: unknown): string | null {
-    if (typeof value !== 'string') return null
-    const label = value.trim()
-    if (label === '' || [...label].length > PERSONAL_TOKEN_LABEL_MAX || UNPRINTABLE.test(label)) return null
-    return label
-}
-
-/** What {@link issuePersonalToken} needs. */
-export interface IssuePersonalTokenInput {
-    /** The tenant of the team, from SSSB's lookup for the person's session (`tenantIdForSlug`). */
-    tenantId: string
-    /** The team the token acts in: the session's active team, by SSSB's lookup (`orgIdForSlug`). */
-    orgId: string
-    /** The person it acts as: the authorized person's own id, never one a request names. */
-    userId: string
-    /** What the person calls it (`personalTokenLabel`'s rules). */
-    label: string
-    /** When it stops verifying: within {@link PERSONAL_TOKEN_MAX_DAYS} days from now, or null for never. */
-    expiresAt: Date | null
-    /**
-     * The credential the person approved the login with, recorded on the `personal-token.created` audit row: their
-     * session, normally (`{ kind: 'session', id: null }`).
-     */
-    credential?: Credential | null
-    /**
-     * Whether the session that minted it, or approved the login that issues it, had passed a second factor of a person
-     * who has one set up (`sessionPassedOwnSecondFactor(user)`, `@sssb/kit/core/second-factor`). A token issued without one is revoked once the deployment requires a
-     * second factor of its person (reason `second-factor`). Absent reads as `false`.
-     */
-    secondFactor?: boolean
-    /**
-     * How the token was asked for, recorded on the audit row as `via`: a lower-case slug of up to 32 characters, such as
-     * SSSB's `cli-login`. Absent for a mint on the profile.
-     */
-    via?: string
-}
-
-/** A minted token: its text, shown to the person once, and its row as their list shows it. */
-export interface IssuedPersonalToken {
-    token: string
-    row: PersonalTokenRow
 }
 
 /**
@@ -269,44 +193,10 @@ export interface IssuedPersonalToken {
  *   identity seam whose `personalTokens` does not parse.
  */
 export async function issuePersonalToken(input: IssuePersonalTokenInput): Promise<IssuedPersonalToken> {
-    const { tenantId, orgId, userId } = input
-    if (!UUID.test(tenantId) || !UUID.test(orgId)) {
-        throw new Error('issuePersonalToken: the tenant and org ids must be uuids, in lower case')
-    }
-    if (userId === '' || userId.includes(':')) {
-        throw new Error("issuePersonalToken: the user id must be a person's (not empty, no colon)")
-    }
-    if (input.via !== undefined && !/^[a-z][a-z0-9-]{0,31}$/.test(input.via)) {
-        throw new Error('issuePersonalToken: via must be a lower-case slug of up to 32 characters')
-    }
-    const label = personalTokenLabel(input.label)
-    if (label === null) throw new PersonalTokenRefusedError('invalid-label')
-    const expiresAt = input.expiresAt
-    if (expiresAt !== null) {
-        const ahead = expiresAt.getTime() - currentInstant().getTime()
-        if (!Number.isFinite(ahead) || ahead <= 0 || ahead > PERSONAL_TOKEN_MAX_DAYS * 86_400_000) {
-            throw new PersonalTokenRefusedError('invalid-expiry')
-        }
-    }
-    const cap = declaredPersonalTokenCap()
-    const token = `${PREFIX}${tenantId.replaceAll('-', '')}_${randomBytes(32).toString('hex')}`
-    const stored = await insertPersonalToken(db, {
-        tenantId,
-        orgId,
-        userId,
-        label,
-        hash: hashOf(token),
-        expiresAt,
-        secondFactor: input.secondFactor === true,
-        cap,
-        audit: {
-            actorUserId: userId,
-            credential: input.credential ?? null,
-            ...(input.via === undefined ? {} : { via: input.via }),
-        },
-    })
-    if (typeof stored === 'string') throw new PersonalTokenRefusedError(stored)
-    return { token, row: stored }
+    const issued = await issueToken(input)
+    // Without a `spend` there is no approval to find gone, so a mint stores its token or throws.
+    if (issued === null) throw new Error('issuePersonalToken: a mint without an approval to spend stored nothing')
+    return issued
 }
 
 /**
