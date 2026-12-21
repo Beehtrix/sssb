@@ -8,5 +8,5 @@
 
 **Action.** none
 
-**What changed.** The app guide's tests topic says to run tour specs with at most 2 workers on CI with a 45 s budget per
-step, and to keep a smoke test that renders every component in each locale.
+**What changed.** The app guide's tests topic says to run the static demo's tour specs with at most 2 workers on CI, to
+budget a tour test 45 s a step, and to keep a smoke test that renders every component in each locale.

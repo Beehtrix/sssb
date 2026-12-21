@@ -6,7 +6,7 @@ in the refusals: the demo says "not found" where the server says "forbidden", or
 the server's screen shows only that it was. This page gives them one shape: one interface, an HTTP implementation and
 an in-memory one, one hook, and one test run against both.
 
-SSSB's apps don't do this: the showcase writes each demo twin beside its feature, with no shared client. Use it when
+SSSB's apps don't do this: the showcase writes its demo's twins feature by feature, with no shared client. Use it when
 several screens call the same API. The example is the showcase's ticket status
 (`apps/showcase/src/app/api/tickets/[id]/route.ts`); the files below are yours to write.
 
@@ -70,8 +70,9 @@ export function useTicketsApi(): TicketsApi {
 
 The refusal carries both halves of the route's answer: the status, and the body's `error`. Keep the second. A status
 alone cannot tell a forbidden step in a lifecycle from a lost race, and `response.statusText` is not your reason.
-`useKitFetch` (`@sssb/kit/components/kit-fetch`) is what you pass as `fetchJson`, so a waking database and an expired
-session are handled as everywhere else.
+`useKitFetch` (`@sssb/kit/components/kit-fetch`) is what you pass as `fetchJson`, so a refused session is sent to sign
+in as everywhere else. A write is sent once: a waking database reaches the screen as a refusal whose reason is
+`database-unavailable`.
 
 ## 2. In memory
 
@@ -99,8 +100,8 @@ export function memoryTicketsApi<Row extends TeamTicket>({
 }): TicketsApi {
     return {
         async setStatus(id, status) {
-            // The route's order: may this person change the team's tickets (403), is this one the team's (404), is
-            // the step allowed (409).
+            // The route's order once a request is well formed: may this person change the team's tickets (403), is
+            // this one the team's (404), is the step allowed (409).
             const orgId = actor.activeOrgId
             if (!defineAbilitiesFor(actor).can('update', { type: 'Ticket', orgId })) {
                 throw new Refusal(403, 'forbidden')
@@ -118,7 +119,11 @@ export function memoryTicketsApi<Row extends TeamTicket>({
 It judges with the same code the server does, the abilities (`defineAbilitiesFor`) and the state machine, and **in the
 same order**. SSSB's ticket route authorizes before it looks the row up, so a person who may not write is told 403
 whether or not the ticket exists, and another team's ticket is a 404 to someone who may. A twin that looks up first
-answers 404 to the first of those, and tells them which ids exist.
+answers 404 where the server answers 403, and tells them which ids exist.
+
+The twin leaves out what the route checks before that: the session, the body's shape, and that the id is a uuid (a 404
+from `requireUuidParam`, whoever asks). The client's types keep the body right, a screen sends only ids it was given,
+and a demo's ids need not be uuids.
 
 ## 3. One hook, two providers
 
@@ -133,36 +138,49 @@ export function TicketsOverHttp({ children }: { children: ReactNode }) {
 }
 ```
 
-A screen turns the refusal's `reason` into words from your catalog:
+A screen turns the refusal's `reason` into words from your catalog, here through the `refused` it is handed:
 
 ```tsx
-export function ResolveButton({ id, label }: { id: string; label: string }) {
+export function ResolveButton({
+    id,
+    label,
+    refused,
+}: {
+    id: string
+    label: string
+    /** Your catalog's words for a reason, `unknown` included. */
+    refused: (reason: string) => string
+}) {
     const tickets = useTicketsApi()
     const [reason, setReason] = useState<string | null>(null)
     async function resolve() {
+        setReason(null)
         try {
             await tickets.setStatus(id, 'resolved')
         } catch (error) {
-            if (!(error instanceof Refusal)) throw error
-            setReason(error.reason)
+            // A call that never got an answer has no reason of its own.
+            setReason(error instanceof Refusal ? error.reason : 'unknown')
         }
     }
     return (
-        <button type="button" onClick={() => void resolve()} data-reason={reason ?? undefined}>
-            {label}
-        </button>
+        <>
+            <Button onClick={() => void resolve()}>{label}</Button>
+            {reason !== null && <Alert color="red">{refused(reason)}</Alert>}
+        </>
     )
 }
 ```
 
 In the static demo, your composition root (`apps/<app>/src/demo-static/app.tsx`) wraps the screen in
-`TicketsApiProvider` with `memoryTicketsApi`, over its own rows and the actor it already builds for the ability check.
+`TicketsApiProvider` with `memoryTicketsApi`, built on each render from the actor it already makes for the ability
+check and the rows **of the person's tenant** (a team's slug says nothing across tenants). Give `save` your demo's
+whole edit, its audit row and notice included, as `applyDemoTicketChanges` does in the showcase, not a bare setter.
 
 ## 4. The parity test
 
 `apps/<app>/src/demo-static/tickets-api.parity.test.ts` runs one list of cases against both. The HTTP side calls the
-real route over the simulated database, standing in only for the session, so a change to the route's order or its
-`error` strings fails here until the twin follows:
+real route over the simulated database, standing in only for the session, so a route that changes its order, or
+an `error` string these cases expect, fails its half:
 
 ```ts
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'

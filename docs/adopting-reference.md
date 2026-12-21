@@ -810,7 +810,8 @@ remount resumes its step on the new mount, as after a reload, since only one eng
     The entry has to come **before** the preset's own, since its `@` alias answers for every `@/…` specifier: passed as
     `staticDemoConfig`'s `alias` option, which is added after `@`, it does nothing and says nothing. Keep your demo
     config's other options (`tours: false`, say), run it from a script of its own, and add `dist-demo-lite/` to
-    `.gitignore`. `check:demo-size` measures `dist-demo/index.html` alone, so the full demo keeps its budget.
+    `.gitignore`. `check:demo-size` measures `dist-demo/index.html` alone: the full demo keeps its
+    budget, and nothing gates the lite file's size, so look at it when the heavy part changes.
 
 **Why the seam holds for an app SSSB has never seen**: in SSSB's repository, `apps/starter/tsconfig.json` includes
 the whole of `packages/kit/src` (minus tests and stories), so `pnpm typecheck` there compiles the ENTIRE framework
