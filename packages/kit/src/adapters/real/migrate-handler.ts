@@ -32,8 +32,8 @@ const MIGRATOR_RESUME_BUDGET_MS = 120_000
  * SINGLE TENANCY. After the migrations, a deployment whose auth settings are `AUTH_TENANCY=single` and
  * `AUTH_ORG_SOURCE=fixed` (with `AUTH_TENANT_SLUG` and `AUTH_HOME_ORG_SLUG`, which `SssbApp` sets on this function from
  * `params.auth`) gets its tenant and home org rows, where the tenancy is still empty (../../db/single-tenancy.ts,
- * safeinsights/sssb#1134). Those four settings are read first, and no other, so a wrong one fails before anything is
- * migrated.
+ * safeinsights/sssb#1134). Those four settings are read first, and no other, so a malformed one fails before anything
+ * is migrated; a slug that names the wrong row is refused after the migrations have committed.
  *
  * @public
  */

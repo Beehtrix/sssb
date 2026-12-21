@@ -10,11 +10,12 @@ hand. The Migrator now makes them, after its migrations (`packages/kit/src/db/si
 - **A step after the migrations, not a migration.** A migration runs once per database and cannot read the
   deployment's settings, which may change (a renamed slug). The step runs on every Migrator run, reads the auth settings
   the way the server reads them (`authSettings`), and is idempotent: both inserts are `ON CONFLICT DO NOTHING`, in one
-  transaction. The settings are read before the Migrator connects, so a wrong one fails the deploy before anything is
-  migrated.
-- **Not in `migrateToLatest`.** That function is shared by the simulated world, the unit suites and the contract runner.
-  The simulated world seeds its tenants, and its seeder skips a world that already has rows; a tenant row the migrations
-  made first would hide the seed. Only the deployed Migrator provisions.
+  transaction. The settings are read before the Migrator connects, so a malformed one fails the deploy before anything
+  is migrated; a well-formed slug that names the wrong row is refused after the migrations have committed, and the next
+  run, with the setting put right, finds them already applied.
+- **Not in `migrateToLatest`.** That function also builds the simulated world's database, the unit suites' and the
+  contract runner's, whose tenants and orgs come from the seed or the test. A step there would add a tenant beside the
+  seed's, or refuse a seeded world that holds others. Only the deployed Migrator provisions.
 - **Only single with fixed.** Those two settings name both rows. A single tenancy over the provider's organizations
   needs its org rows bound to the provider's organizations by an operator (cutover row `auth-org-binding`), so a tenant
   row alone would not make it ready to sign in to; it keeps the manual step, as the issue scoped it. A multi tenancy
@@ -44,5 +45,5 @@ hand. The Migrator now makes them, after its migrations (`packages/kit/src/db/si
   does. The contract test runs the step as a superuser and as a non-superuser owner, on `pg` and the Data API.
 - **What `SssbApp` tells the Migrator.** Only the four settings the step reads (`AUTH_TENANCY`, `AUTH_TENANT_SLUG`,
   `AUTH_ORG_SOURCE`, `AUTH_HOME_ORG_SLUG`), and only under single with fixed (`migratorAuthEnvironment` in
-  `packages/cdk/src/auth-tenancy.js`). Every other deployment's Migrator environment, and so its published version, is
-  what it was: the deploy does not rerun it for this release.
+  `packages/cdk/src/auth-tenancy.js`). Every other deployment's Migrator environment is what it was, and its step does
+  nothing.

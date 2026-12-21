@@ -17,7 +17,7 @@ in a database holding other tenants, or a home org slug that names no org in a t
 Migrator (and the deploy) naming what exists, instead of putting everyone who signs in into a new, empty tenant or
 team. Under any other auth settings it does nothing. `SssbApp` passes
 the Migrator `AUTH_TENANCY`, `AUTH_TENANT_SLUG`, `AUTH_ORG_SOURCE` and `AUTH_HOME_ORG_SLUG` under that pairing alone, so
-every other deployment's Migrator is unchanged. Its log names both rows and whether each was `created` or `kept`.
+every other deployment's Migrator environment is unchanged. Its log names both rows and whether each was `created` or `kept`.
 
 **To adopt.** Nothing on `SssbApp`. A deployment that runs `@sssb/kit/adapters/real/migrate-handler` from infra of its
 own sets those four variables on its migrator, as on its server. To show another name in the header than the home

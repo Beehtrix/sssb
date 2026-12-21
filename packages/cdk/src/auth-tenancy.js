@@ -296,9 +296,9 @@ export function authEnvironment(auth) {
 
 /**
  * What the Migrator is told of the auth settings (`authEnvironment`'s result): a single tenancy with a fixed org source
- * names its tenant and home org, whose rows the framework's migrator then makes where they do not exist yet
- * (@sssb/kit's `db/single-tenancy.ts`, safeinsights/sssb#1134); any other pairing names no row, and the Migrator is told
- * nothing, so its environment, and with it its version, is what it was before.
+ * names its tenant and home org, whose rows the framework's migrator then makes in an empty tenancy (@sssb/kit's
+ * `db/single-tenancy.ts`, safeinsights/sssb#1134); any other pairing names no row, and the Migrator is told nothing, so
+ * its environment is what it was before.
  *
  * @param {Record<string, string>} authEnv
  * @returns {Record<string, string>}

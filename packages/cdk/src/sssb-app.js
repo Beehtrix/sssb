@@ -775,7 +775,7 @@ export class SssbApp extends Construct {
             // On pg it gets the database's name too: the framework's handler prefers it to the secret's `dbname`,
             // which the synthesized secret does not carry (only the cluster's secret attachment would add it, at deploy).
             // A single tenancy with a fixed org source also names its tenant and home org, whose rows the handler
-            // makes after the migrations where they do not exist yet (safeinsights/sssb#1134); nothing otherwise.
+            // makes after the migrations in an empty tenancy (safeinsights/sssb#1134); nothing otherwise.
             environment: {
                 ...(dataApi
                     ? databaseEnv
