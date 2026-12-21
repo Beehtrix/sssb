@@ -126,15 +126,16 @@ background shows no outcome there; take it from the agent's log. Whether a failu
 ship and whose red it was are judged from the friction logs, each read against the transcript.
 
 Then write `docs/adoption-probes/<YYYY-MM-DD>.md` (a dated record, never edited later): the commit, the feature brief,
-how it was run, and this table. The previous column is the newest earlier record's "This probe" column, copied as it
-stands, so each record holds the comparison it was judged by:
+how it was run, and this table. The previous column is the newest earlier record's column for its own probe (headed
+"This probe", or "This probe (sessions)" in 2026-12-20's), copied as it stands, so each record holds the comparison it
+was judged by:
 
 | Measure                                                                  | This probe | Previous |
 | ------------------------------------------------------------------------ | ---------- | -------- |
 | Untouched workspace's `pnpm verify`                                      |            |          |
 | Bytes an agent loads before starting (`CLAUDE.md` with the guide's core) |            |          |
 | Files read in SSSB's repository                                          |            |          |
-| Kit files read for how to use them                                       |            |          |
+| Kit files read for how to use them, under `node_modules/@sssb`           |            |          |
 | Gate failures whose message named the fix                                |            |          |
 | Gate failures whose message did not                                      |            |          |
 | `would-ship` items                                                       |            |          |

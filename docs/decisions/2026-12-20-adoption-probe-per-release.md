@@ -3,7 +3,7 @@
 2026-12-20 · `feat/adoption-probe-per-release` · safeinsights/sssb#863
 
 `/adoption-probe` (`.claude/commands/adoption-probe.md`) and the release step that runs it (`.changeset/README.md`,
-"Before a release") landed with the first probe on 2026-12-18; #863 stayed open until a probe ran on a release. Decisions:
+"Before a release") landed on 2026-12-18 with the first probe's record (2026-12-17); #863 stayed open until a probe ran on a release. Decisions:
 
 - **The probe runs before every minor release, never a patch** (the maintainer, 2026-12-21, narrowing "at every
   release", chosen over "on demand" when this wave was planned). A run costs up to about two agent-hours of Opus,
