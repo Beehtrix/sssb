@@ -26,6 +26,9 @@ export type ActorSlot = {
     work?: ReactNode
 } & ({ iframeSrc: string } | { node: ReactNode })
 
+/** Whether a slot holds anything to show: `{cond && <X />}` leaves `false`, and React renders nothing for it. */
+const shown = (node: ReactNode): boolean => node !== undefined && node !== null && node !== false
+
 export interface ActorsWorldCounts {
     queued: number
     running: number
@@ -66,7 +69,7 @@ export function ActorsApp({
             <Text size="xs" c="gray.5">
                 {t('actorsHint')}
             </Text>
-            {header === undefined ? null : <Box data-testid="simulator-actors-header">{header}</Box>}
+            {shown(header) ? <Box data-testid="simulator-actors-header">{header}</Box> : null}
             <Group
                 justify="space-between"
                 wrap="nowrap"
@@ -133,7 +136,7 @@ export function ActorsApp({
                                 style={{ width: '100%', height: 320, border: 0, borderRadius: 6, background: '#111' }}
                             />
                         )}
-                        {slot.work === undefined ? null : <Box data-testid={`actor-work-${slot.id}`}>{slot.work}</Box>}
+                        {shown(slot.work) ? <Box data-testid={`actor-work-${slot.id}`}>{slot.work}</Box> : null}
                     </Stack>
                 </Box>
             ))}

@@ -178,3 +178,50 @@ describe("ActorShell, the app's pause", () => {
         expect(asked).toEqual([true])
     })
 })
+
+describe('ActorShell, paused while the world answers', () => {
+    // A server host's `held` is a request: the loop's tick may be waiting on it when the pause comes.
+    const slowHeld = () => sleep(200).then(() => false)
+
+    it('runs no loop tick after the app pauses it, while its held() was still answering', async () => {
+        const told: boolean[] = []
+        const tick = vi.fn(async (_log: unknown, context: { manual: boolean }) => void told.push(context.manual))
+        const { render } = await mountWith({ tick, paused: false, held: slowHeld })
+        // The timer fired at 100 ms; held() answers at about 300.
+        await act(() => sleep(150))
+        await render({ tick, paused: true, held: slowHeld })
+        await act(() => sleep(400))
+        expect(told).toEqual([])
+    })
+
+    it('runs only the Step pressed in that window', async () => {
+        const told: boolean[] = []
+        const tick = vi.fn(async (_log: unknown, context: { manual: boolean }) => void told.push(context.manual))
+        const { render, press } = await mountWith({ tick, paused: false, held: slowHeld })
+        await act(() => sleep(150))
+        await render({ tick, paused: true, held: slowHeld })
+        await press('actor-step')
+        await act(() => sleep(400))
+        expect(told).toEqual([true])
+    })
+})
+
+describe('ActorShell, an app that stops holding the pause', () => {
+    it('runs as it shows, and its Pause pauses', async () => {
+        const tick = vi.fn(async () => undefined)
+        const asked: boolean[] = []
+        const onPausedChange = (next: boolean) => void asked.push(next)
+        const { render, press } = await mountWith({ tick, paused: true, onPausedChange })
+        // The app leaves the prop out: the shell's own pause, unpaused, holds from here.
+        await render({ tick, onPausedChange })
+        await act(() => sleep(350))
+        expect(state()).not.toBe('paused')
+        expect(tick).toHaveBeenCalled()
+        await press('actor-toggle')
+        expect(asked).toEqual([true])
+        expect(state()).toBe('paused')
+        const before = tick.mock.calls.length
+        await act(() => sleep(300))
+        expect(tick.mock.calls.length).toBe(before)
+    })
+})

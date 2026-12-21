@@ -161,7 +161,8 @@ export function ActorShell({
         try {
             // An async wrapper turns a synchronous throw into a rejection, so both count as "not held".
             const isHeld = await (async () => (await heldRef.current?.()) ?? false)().catch(() => false)
-            if (!mountedRef.current) return
+            // Paused while the world answered (a server host's `held` is a request): the loop's tick is not run then.
+            if (!mountedRef.current || pausedRef.current) return
             // A running tour that will show this actor holds it until its card is up, so the card sees the work begin.
             const tourHeld = heldByTour(actor)
             setWorldHeld(isHeld || tourHeld)
@@ -234,13 +235,15 @@ export function ActorShell({
         [arm],
     )
 
-    // The app's pause, as it sets it: applied as it changes, after the mount has armed the loop for the first one.
+    // The pause as it is rendered, the app's or the shell's own: applied as it changes, after the mount has armed the loop
+    // for the first one. One effect for both, so an app that stops holding the pause leaves the loop as the shell shows it.
     useEffect(() => {
-        if (pausedProp !== undefined) applyPause(pausedProp)
-    }, [pausedProp, applyPause])
+        applyPause(paused)
+    }, [paused, applyPause])
 
     function toggle() {
-        const next = !pausedRef.current
+        // What the button says, as rendered: the loop's own state can lag an app's change by an effect.
+        const next = !paused
         if (!controlled) {
             setOwnPaused(next)
             applyPause(next)

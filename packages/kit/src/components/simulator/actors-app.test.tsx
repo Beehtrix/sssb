@@ -72,4 +72,14 @@ describe('ActorsApp', () => {
         const nodes = [...card.querySelectorAll('[data-testid="process"], [data-testid="tug-work"]')]
         expect(nodes.map((node) => node.getAttribute('data-testid'))).toEqual(['process', 'tug-work'])
     })
+
+    it('shows no header and no work for a slot left empty by a condition (false or null)', async () => {
+        const byId = await mount({
+            header: false,
+            slots: [{ ...slot, work: null }],
+            world: { held: false, counts: { queued: 0, running: 0, completed: 0 } },
+        })
+        expect(byId('simulator-actors-header')).toBeNull()
+        expect(byId('actor-work-fixture-tug')).toBeNull()
+    })
 })
