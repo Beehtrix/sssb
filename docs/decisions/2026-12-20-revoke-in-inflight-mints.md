@@ -20,7 +20,9 @@ team, which an app's role does not change. Decided:
   revocation without `orgId` covers every team, so it would have to take a lock per team, in an order, or the mints'
   shared lock plus its own exclusive one, which the family has no call for. One key per person in the tenant replaces
   the per-team key: a person's mints in two teams now take turns too, which costs nothing a person can notice, and the
-  caps, counted per team inside the lock, stay exact.
+  caps, counted per team inside the lock, stay exact. The key's name changed with it, so while servers of the two
+  releases serve side by side their mints do not exclude each other: accepted for a rolling upgrade's minutes, since
+  the old releases leave #1124 open anyway, rather than taking both keys for a release.
 - **The revocation takes the lock with `boundIdle: false`.** `family.lockKey` sets a ten-second
   `idle_in_transaction_session_timeout` with the lock, for SSSB's own short transactions; on the app's transaction that
   would cut off an app that idles between statements. The new option takes the lock alone.

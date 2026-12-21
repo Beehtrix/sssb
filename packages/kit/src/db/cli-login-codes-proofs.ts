@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { sql } from 'kysely'
-import { findCliLoginCode, insertCliLoginCode, spendCliLoginCode, takeCliLoginCodeIn } from './cli-login-codes'
+import { findCliLoginCode, insertCliLoginCode, takeCliLoginCodeIn } from './cli-login-codes'
 import type { RlsProofContext, RlsProofSuite } from './rls-proofs'
 import { runWithTenant } from './with-tenant'
 
@@ -246,7 +246,10 @@ async function proveStore(
         })
         .execute()
     expect((await findCliLoginCode(dbPort, alphaTenantId, expiredHash))?.live).toBe(false)
-    await spendCliLoginCode(dbPort, alphaTenantId, expiredHash)
+    // a trade that waited past the expiry takes it for nothing, and deletes it
+    expect(await dbPort.withTenant(alphaTenantId, (trx) => takeCliLoginCodeIn(trx, alphaTenantId, expiredHash))).toBe(
+        false,
+    )
     const left = await db.selectFrom('cli_login_codes').select('id').where('code_hash', '=', expiredHash).execute()
     expect(left.length).toBe(0)
     // an approval deletes the person's own expired codes

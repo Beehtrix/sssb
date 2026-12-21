@@ -746,8 +746,6 @@ export async function revokePersonalTokensIn(
     // Before the UPDATE reads anything: a mint holding it has committed by the time it is granted, so the UPDATE's
     // snapshot, taken when it starts, sees its token (READ COMMITTED).
     await family.lockKey(trx, personalTokenLockKey(tenantId, personId), { boundIdle: false })
-    await deleteCliLoginCodesOfIn(trx, personId, orgId)
-    await deleteApprovedDeviceLoginsOfIn(trx, personId, orgId)
     const revoked = await trx
         .updateTable('personal_tokens')
         .set({ revoked_at: family.currentTime(), revoked_reason: 'app' })
@@ -758,6 +756,10 @@ export async function revokePersonalTokensIn(
         .where((eb) => eb.or([eb('expires_at', 'is', null), eb('expires_at', '>', family.currentTime())]))
         .returning(['id', 'org_id'])
         .execute()
+    // After the tokens, as the person eraser (`sssb_erase_person`) takes them, so the two never wait on each other's rows
+    // in opposite orders.
+    await deleteCliLoginCodesOfIn(trx, personId, orgId)
+    await deleteApprovedDeviceLoginsOfIn(trx, personId, orgId)
     for (let at = 0; at < revoked.length; at += AUDIT_ROWS_PER_INSERT) {
         await recordAuditEventsIn(
             db,

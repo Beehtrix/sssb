@@ -22,7 +22,7 @@ export type { PersonalTokenRow } from '../db/personal-tokens'
 export { PERSONAL_TOKENS_MAX_DAILY, PERSONAL_TOKENS_MAX_LIVE, revokePersonalTokensIn } from '../db/personal-tokens'
 export type { RevokePersonalTokensIn, RevokedBy } from '../db/personal-tokens'
 export { PERSONAL_TOKEN_MAX_DAYS, PersonalTokenRefusedError, personalTokenLabel } from './personal-token-issue'
-export type { IssuePersonalTokenInput, IssuedPersonalToken, PersonalTokenRefusal } from './personal-token-issue'
+export type { IssuePersonalTokenInput, IssuedPersonalToken } from './personal-token-issue'
 
 /**
  * Personal API tokens (safeinsights/sssb#108, phase 1): a secret a person mints from their own session, which a
@@ -149,6 +149,13 @@ async function secondFactorNowRequired(tenantId: string, userId: string): Promis
     uncoveredAt.set(key, now)
     return false
 }
+
+/**
+ * Why {@link issuePersonalToken} refused: a 400 for the first two, a 409 for `too-many` and `erasing`, and a 503 for
+ * `late` (the mint took more than two minutes by the database's clock, or the server's clock runs ahead of it): ask
+ * again.
+ */
+export type PersonalTokenRefusal = 'invalid-label' | 'invalid-expiry' | 'too-many' | 'erasing' | 'late'
 
 /** The tenant a token names, as a uuid, or null for text that is not a token. */
 function tenantOf(token: string): string | null {

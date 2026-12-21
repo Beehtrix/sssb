@@ -6,6 +6,7 @@ import { declaredPersonalTokenCap } from '../core/personal-token-cap-seam'
 import { currentInstant } from '../db/family'
 import { type PersonalTokenRow, insertPersonalToken } from '../db/personal-tokens'
 import type { DB } from '../db/schema'
+import type { PersonalTokenRefusal } from './personal-tokens'
 
 /**
  * Minting a personal API token (safeinsights/sssb#108), internal: `issuePersonalToken`, which
@@ -25,13 +26,6 @@ const PREFIX = 'sssb_pat_'
 
 /** Control, format, line and paragraph separator characters: none in a label, which is shown in lists. */
 const UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u
-
-/**
- * Why {@link issuePersonalToken} refused: a 400 for the first two, a 409 for `too-many` and `erasing`, and a 503 for
- * `late` (the mint took more than two minutes by the database's clock, or the server's clock runs ahead of it): ask
- * again.
- */
-export type PersonalTokenRefusal = 'invalid-label' | 'invalid-expiry' | 'too-many' | 'erasing' | 'late'
 
 /** {@link issuePersonalToken} refused; `code` says why. Nothing was stored. */
 export class PersonalTokenRefusedError extends Error {

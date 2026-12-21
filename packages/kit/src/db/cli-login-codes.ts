@@ -251,7 +251,8 @@ export async function spendCliLoginCode(db: DbPort, tenantId: string, hash: stri
 
 /**
  * Takes the code whose hash is `hash` in the tenant, ONCE, on `trx` (the transaction that makes its token): deletes it
- * and answers true, or false when it is gone (another trade took it, or `revokePersonalTokensIn` cancelled it). Two
+ * and answers whether it was there and still live (by `family.currentTime()`, as its approval set it): false when another trade took it,
+ * `revokePersonalTokensIn` cancelled it, or it expired while its trade waited. Two
  * trades of one code cannot both have it: the delete is the read.
  */
 export async function takeCliLoginCodeIn(trx: Transaction<DB>, tenantId: string, hash: string): Promise<boolean> {
@@ -259,9 +260,10 @@ export async function takeCliLoginCodeIn(trx: Transaction<DB>, tenantId: string,
         .deleteFrom('cli_login_codes')
         .where('tenant_id', '=', tenantId)
         .where('code_hash', '=', hash)
-        .returning('id')
+        .returning((eb) => [eb('expires_at', '>', family.currentTime()).as('live')])
         .executeTakeFirst()
-    return row !== undefined
+    // An expired code is spent all the same, and trades for nothing: its trade may have waited on the person's lock.
+    return row?.live === true
 }
 
 /**
