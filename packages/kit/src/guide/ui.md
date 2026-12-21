@@ -63,13 +63,14 @@ Read this before writing a screen, a page, copy, the theme, the page frame, time
   read null for a moment while a host remounts the engine, so carry on after a tour from `DemoShell`'s
   `onTourEnd({ tourId, finished })`, which runs after the commit that ends it (`finished` only for Next on the last
   step) and may `startTour` the next one, never from the hook going null. Never read the engine's sessionStorage or
-  watch its bar instead; the bar carries the running tour's id as `data-tour-id` for your specs and styles. On a
+  watch its bar instead; the bar carries the running tour's id as `data-tour-id` for your specs and styles, once the
+  tour runs (while its world is being prepared the bar is up without it, and `useRunningTour()` reads null). On a
   show-only step (a `spotlight`, and no `advance` or `switchTo`), a click in the light is Next, and a link, button or
   other control inside the light gets the click, as the tour's own presses do (a `click` event, not a pointer press,
   so a control that acts on `pointerdown` or checks `isTrusted` does nothing), and so does one in a menu or dialog
   that the click opens within a second; a field asks, since the tour holds the keyboard. A move the control makes
   within the page takes it off the tour's path, and the bar offers the way back; one that leaves the page is asked
-  about first in the static demo, as a reload is there.
+  about first in the static demo, as a reload is there. A control that changes the world without moving (a Delete, a create) changes it under the tour, which carries on and may miss later: light no such control on a show-only step.
 - Screens are router-agnostic: they live in `src/components`, and the files under `src/app` are thin wrappers with no
   logic, so the `file://` static demo still builds.
 - The signed-in page frame (the header, a sidebar, whatever surrounds the page) is one component,
