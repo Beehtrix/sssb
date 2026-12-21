@@ -1,4 +1,7 @@
 import { GetSecretValueCommand, SecretsManagerClient } from '@aws-sdk/client-secrets-manager'
+import { provisionSingleTenancy } from '../../db/single-tenancy'
+import type { DbPort } from '../../ports/db'
+import { authSettings } from '../auth-tenancy'
 import { databaseSsl, databaseTransport } from './database-transport'
 import { createRealDb } from './db'
 
@@ -26,23 +29,41 @@ const MIGRATOR_RESUME_BUDGET_MS = 120_000
  * migration that cannot fit — a long backfill, an index on a large table — needs the `pg` transport, from
  * inside the VPC: a deployment on the `data-api` network shape has no other way in to run it.
  *
+ * SINGLE TENANCY. After the migrations, a deployment whose auth settings are `AUTH_TENANCY=single` and
+ * `AUTH_ORG_SOURCE=fixed` (with `AUTH_TENANT_SLUG` and `AUTH_HOME_ORG_SLUG`, which `SssbApp` sets on this function from
+ * `params.auth`) gets its tenant and home org rows, where they do not exist yet (../../db/single-tenancy.ts,
+ * safeinsights/sssb#1134). The settings are read first, so a wrong one fails before anything is migrated.
+ *
  * @public
  */
 export async function handler(): Promise<{ ok: true }> {
+    const settings = authSettings()
+    const db = await migratorDb()
+    await db.migrateToLatest()
+    const provisioned = await provisionSingleTenancy(db.getDb(), settings)
+    if (provisioned) {
+        console.info(
+            `SSSB migrator: tenant "${provisioned.tenant.slug}" ${provisioned.tenant.row}, home org ` +
+                `"${provisioned.homeOrg.slug}" ${provisioned.homeOrg.row}`,
+        )
+    }
+    return { ok: true }
+}
+
+/** The migrating owner's connection, through the transport the deployment chose. */
+async function migratorDb(): Promise<DbPort> {
     if (databaseTransport() === 'data-api') {
         const { DATABASE_CLUSTER_ARN, DATABASE_SECRET_ARN, DATABASE_NAME } = process.env
         if (!DATABASE_CLUSTER_ARN || !DATABASE_SECRET_ARN || !DATABASE_NAME) {
             throw new Error('DATABASE_CLUSTER_ARN, DATABASE_SECRET_ARN and DATABASE_NAME must be set for the Data API')
         }
         const { createRealDataApiDb } = await import('./db-data-api')
-        const db = createRealDataApiDb({
+        return createRealDataApiDb({
             resourceArn: DATABASE_CLUSTER_ARN,
             secretArn: DATABASE_SECRET_ARN,
             database: DATABASE_NAME,
             resumeBudgetMs: MIGRATOR_RESUME_BUDGET_MS,
         })
-        await db.migrateToLatest()
-        return { ok: true }
     }
 
     const secretArn = process.env['DB_SECRET_ARN']
@@ -67,10 +88,8 @@ export async function handler(): Promise<{ ok: true }> {
     if (!database) throw new Error('neither DATABASE_NAME nor the secret names the database to migrate')
     // Every part a secret or a deployment supplies is encoded: a database name with a `/`, `?`, `#` or `%`
     // would otherwise be read as a path, a query or an escape, and connect to a different database.
-    const db = createRealDb(
+    return createRealDb(
         `postgres://${encodeURIComponent(username)}:${encodeURIComponent(password)}@${host}:${port}/${encodeURIComponent(database)}`,
         ssl,
     )
-    await db.migrateToLatest()
-    return { ok: true }
 }

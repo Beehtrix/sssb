@@ -12,7 +12,7 @@ import { failClosedEnvironmentProblems, migratorBundleProblems } from '@sssb/too
 import { kitDirOf, kitVersionOf, resolveAppsKit } from '@sssb/tools/kit'
 import { databaseNameFor, SLUG } from './database-name.js'
 import { forwardedHostSource } from './forwarded-host.js'
-import { authEnvironment } from './auth-tenancy.js'
+import { authEnvironment, migratorAuthEnvironment } from './auth-tenancy.js'
 import { auditEnvironment } from './audit-retention.js'
 import { uiEnvironment } from './display-time-zone.js'
 import { serverSettings } from './server-timeout.js'
@@ -774,14 +774,19 @@ export class SssbApp extends Construct {
             // variables as the server (the handler follows DATABASE_TRANSPORT too).
             // On pg it gets the database's name too: the framework's handler prefers it to the secret's `dbname`,
             // which the synthesized secret does not carry (only the cluster's secret attachment would add it, at deploy).
-            environment: dataApi
-                ? databaseEnv
-                : {
-                      DATABASE_TRANSPORT: 'pg',
-                      ...pgTlsEnv,
-                      DB_SECRET_ARN: secret.secretArn,
-                      DATABASE_NAME: databaseName,
-                  },
+            // A single tenancy with a fixed org source also names its tenant and home org, whose rows the handler
+            // makes after the migrations where they do not exist yet (safeinsights/sssb#1134); nothing otherwise.
+            environment: {
+                ...(dataApi
+                    ? databaseEnv
+                    : {
+                          DATABASE_TRANSPORT: 'pg',
+                          ...pgTlsEnv,
+                          DB_SECRET_ARN: secret.secretArn,
+                          DATABASE_NAME: databaseName,
+                      }),
+                ...migratorAuthEnvironment(authEnv),
+            },
             bundling: {
                 format: aws_lambda_nodejs.OutputFormat.ESM,
                 // An ESM bundle has no `require`, and esbuild's stand-in for the CommonJS packages it inlines (`pg`,
