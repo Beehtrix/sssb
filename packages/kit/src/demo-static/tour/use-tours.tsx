@@ -1297,6 +1297,9 @@ export function useTours(
     // advance miss would otherwise vanish from the report (and from the CI gate that asserts on it).
     const missesRef = useRef<StepMiss[]>([])
     const addMiss = useCallback((miss: TourMiss, step: number) => {
+        // An engine that has unmounted records nothing: its state is gone, and the engine that mounts next (if any) runs the
+        // step again from the resume marker, which a late miss of this one's must not change.
+        if (!engineMountedRef.current) return
         // On a page that may be on its way out, a miss is the outgoing document's, not the tour's.
         if (unloadingRef.current) return
         // The same target missing again on the same step (a Back, a re-run) is the one miss.

@@ -344,3 +344,25 @@ describe('a welcome function', () => {
         expect(byId('welcome')?.dataset['said']).toBe('hello')
     })
 })
+
+describe("the world's notice once the demo has gone (safeinsights/sssb#1147)", () => {
+    it("clears a notice's timer when the world unmounts, so it never fires on a torn-down page", async () => {
+        const { world } = await mount()
+        const set = vi.spyOn(globalThis, 'setTimeout')
+        const clear = vi.spyOn(globalThis, 'clearTimeout')
+        try {
+            // A reset says so in a notice, which a timer takes down 6 s later.
+            await run(() => world.current.resetWorld())
+            const timers = set.mock.calls
+                .map((call, index) => [call[1], set.mock.results[index]?.value] as const)
+                .filter(([delay]) => delay === 6_000)
+                .map(([, timer]) => timer)
+            expect(timers).toHaveLength(1)
+            for (const unmount of unmounts.splice(0)) act(unmount)
+            expect(clear).toHaveBeenCalledWith(timers[0])
+        } finally {
+            set.mockRestore()
+            clear.mockRestore()
+        }
+    })
+})

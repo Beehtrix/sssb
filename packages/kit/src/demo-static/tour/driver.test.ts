@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TourAction, TourMiss } from './contracts'
 import {
+    cancelScript,
     CARD_EXIT_CAP_MS,
     CURSOR_ID,
     CURSOR_RING_ID,
@@ -717,5 +718,40 @@ describe("a replay's step edges wait for the app's motion (safeinsights/sssb#768
         await pageAtRest(150)
         expect(Date.now() - from).toBeGreaterThanOrEqual(140)
         expect(Date.now() - from).toBeLessThan(400)
+    })
+})
+
+describe('a script cancelled under it (an engine unmounted, a test torn down)', () => {
+    it('reports nothing once cancelled, even when the page throws under it', async () => {
+        setUp()
+        const misses: TourMiss[] = []
+        // An expect polls for a target that never comes: 2.5 s to a miss, so it is polling when the cancel lands.
+        const run = runScript([['expect', '#never']], (miss) => misses.push(miss))
+        await sleep(60)
+        cancelScript()
+        // The document as a torn-down environment leaves it: every read throws, as `window` and `document` do then.
+        const gone = vi.spyOn(document, 'querySelector').mockImplementation(() => {
+            throw new ReferenceError('window is not defined')
+        })
+        try {
+            await run
+        } finally {
+            gone.mockRestore()
+        }
+        expect(misses).toEqual([])
+    })
+
+    it('still reports an action that throws while it runs', async () => {
+        setUp()
+        const misses: TourMiss[] = []
+        const gone = vi.spyOn(document, 'querySelector').mockImplementation(() => {
+            throw new Error('broken page')
+        })
+        try {
+            await runScript([['expect', '#never']], (miss) => misses.push(miss))
+        } finally {
+            gone.mockRestore()
+        }
+        expect(misses).toEqual([{ action: 'expect', target: '#never (broken page)' }])
     })
 })

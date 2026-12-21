@@ -589,10 +589,25 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [person, activeOrgSlug, pendingSecondFactor])
 
+    // The timers that take each notice down, cleared when the world unmounts: one that fired on a page torn down (the end
+    // of a test file) would set the state of a world that is gone (safeinsights/sssb#1147).
+    const noticeTimers = useRef(new Set<ReturnType<typeof setTimeout>>())
+    useEffect(() => {
+        const timers = noticeTimers.current
+        return () => {
+            for (const timer of timers) clearTimeout(timer)
+            timers.clear()
+        }
+    }, [])
+
     function pushNotice(text: string) {
         const id = (noticeSeq.current += 1)
         setNotices((prev) => [...prev, { id, text }])
-        setTimeout(() => setNotices((prev) => prev.filter((notice) => notice.id !== id)), NOTICE_MS)
+        const timer = setTimeout(() => {
+            noticeTimers.current.delete(timer)
+            setNotices((prev) => prev.filter((notice) => notice.id !== id))
+        }, NOTICE_MS)
+        noticeTimers.current.add(timer)
     }
 
     function logEvent(event: string, properties?: Record<string, unknown>) {

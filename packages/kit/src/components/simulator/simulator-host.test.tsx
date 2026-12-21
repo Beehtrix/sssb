@@ -288,6 +288,29 @@ describe('SimulatorHost: Snapshots', () => {
     })
 })
 
+describe('SimulatorHost: a notice once the host has gone (safeinsights/sssb#1147)', () => {
+    it("clears a notice's timer when the host unmounts, so it never fires on a torn-down page", async () => {
+        const set = vi.spyOn(globalThis, 'setTimeout')
+        const clear = vi.spyOn(globalThis, 'clearTimeout')
+        try {
+            // A reload's marker becomes a notice as the host mounts: its timer takes it down 6 s later.
+            window.sessionStorage.setItem('app-simulator-post-notice', JSON.stringify({ kind: 'reset' }))
+            const container = await renderHost()
+            expect(notices(container)).toHaveLength(1)
+            const timers = set.mock.calls
+                .map((call, index) => [call[1], set.mock.results[index]?.value] as const)
+                .filter(([delay]) => delay === 6_000)
+                .map(([, timer]) => timer)
+            expect(timers).toHaveLength(1)
+            for (const unmount of unmounts.splice(0)) act(unmount)
+            expect(clear).toHaveBeenCalledWith(timers[0])
+        } finally {
+            set.mockRestore()
+            clear.mockRestore()
+        }
+    })
+})
+
 describe('SimulatorHost: Tours', () => {
     it.each([
         ['from-reset', 'reset', {}],

@@ -326,10 +326,24 @@ export function SimulatorHost({
         shownMailQuery.current = mailQuery
     }, [mailQuery])
 
+    // The timers that take each notice down, cleared when the host unmounts: one that fired on a page torn down (the end of
+    // a test file) would set the state of a host that is gone (safeinsights/sssb#1147).
+    const noticeTimers = useRef(new Set<ReturnType<typeof setTimeout>>())
+    useEffect(() => {
+        const timers = noticeTimers.current
+        return () => {
+            for (const timer of timers) clearTimeout(timer)
+            timers.clear()
+        }
+    }, [])
     const pushNotice = useCallback((text: string) => {
         const id = (noticeSeq.current += 1)
         setNotices((prev) => [...prev, { id, text }])
-        setTimeout(() => setNotices((prev) => prev.filter((notice) => notice.id !== id)), NOTICE_MS)
+        const timer = setTimeout(() => {
+            noticeTimers.current.delete(timer)
+            setNotices((prev) => prev.filter((notice) => notice.id !== id))
+        }, NOTICE_MS)
+        noticeTimers.current.add(timer)
     }, [])
 
     const refresh = useCallback(async () => {

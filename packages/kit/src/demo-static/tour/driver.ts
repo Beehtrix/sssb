@@ -350,9 +350,11 @@ interface ScriptContext {
 async function waitFor(ctx: ScriptContext, selector: string, timeoutMs: number): Promise<HTMLElement | null> {
     let deadline = Date.now() + timeoutMs
     for (;;) {
+        // A cancelled script reads the page no more: it may be gone (an engine unmounted, an environment torn down).
+        if (!ctx.alive()) return null
         const el = query(selector)
         if (el) return el
-        if (!ctx.alive() || Date.now() > deadline) return null
+        if (Date.now() > deadline) return null
         await nextLook()
         deadline += await holdWhilePaused()
     }
@@ -712,13 +714,13 @@ async function expectAction(ctx: ScriptContext, selector: string) {
 async function expectTextAction(ctx: ScriptContext, selector: string, needle: string) {
     let deadline = Date.now() + EXPECT_TIMEOUT_MS
     for (;;) {
+        if (!ctx.alive()) return
         const el = query(selector)
         if (el?.textContent?.includes(needle)) {
             if (!(await revealFor(ctx, 'expectText', `${selector} — ${needle}`, el))) return
             await sleep(tourPace().expectMs)
             return
         }
-        if (!ctx.alive()) return
         if (Date.now() > deadline) {
             ctx.miss('expectText', `${selector} — ${needle}`)
             return
@@ -832,7 +834,14 @@ export async function runScript(
             try {
                 await runAction(ctx, action)
             } catch (error) {
-                ctx.miss(action[0], `${String(action[1] ?? '')} (${error instanceof Error ? error.message : 'failed'})`)
+                // A cancelled script's throw is no miss: its engine has unmounted (or its environment torn down, where every
+                // read of the page throws), and reporting it would set the state of an engine that is gone.
+                if (ctx.alive()) {
+                    ctx.miss(
+                        action[0],
+                        `${String(action[1] ?? '')} (${error instanceof Error ? error.message : 'failed'})`,
+                    )
+                }
             }
             // Not after a press that loaded another document: its record is what the page it opens resumes from.
             if (ctx.alive() && !ctx.halted) options.onProgress?.(index + 1)
