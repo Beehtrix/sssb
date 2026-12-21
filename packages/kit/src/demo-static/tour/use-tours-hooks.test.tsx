@@ -343,7 +343,6 @@ describe('useTours, a click on a show-only light (safeinsights/sssb#1133)', () =
     it('lets the viewer use a dropdown a forwarded click opened outside the light, and asks about its blank space', async () => {
         const { handle, itemClicks } = await mount()
         await startAndSettle(handle, 'shown')
-        // Before any forwarded click, a dropdown already on the page is no part of the light.
         await viewerClickOn(byTestId('app-menu')!)
         await viewerClickOn(byTestId('app-menu-item')!)
         expect(itemClicks).toHaveBeenCalledTimes(1)
@@ -371,20 +370,60 @@ describe('useTours, a click on a show-only light (safeinsights/sssb#1133)', () =
         await viewerClickOn(byTestId('app-button')!)
         expect(buttonClicks).toHaveBeenCalledTimes(1)
         await act(() => sleep(1_200))
-        // Something else opens it now (an actor, a timer): it is not the viewer's click's doing.
-        act(() => {
+        // Something else opens it now (an actor, a timer): it is not the viewer's click's doing. The wait lets a watcher
+        // still observing hear of it before the viewer's click.
+        await act(async () => {
             byTestId('app-menu')!.click()
+            await sleep(0)
         })
         await viewerClickOn(byTestId('app-menu-item')!)
         expect(itemClicks).not.toHaveBeenCalled()
         expect(byTestId('tour-guard')).not.toBeNull()
     })
 
+    it('never takes a shared portal node a forwarded click created for a layer: only what it held then', async () => {
+        const { handle } = await mount()
+        await startAndSettle(handle, 'shown')
+        const itemClicks = vi.fn()
+        const laterClicks = vi.fn()
+        // The first overlay of a library the page has not used yet: the library creates its shared node with it.
+        const node = document.createElement('div')
+        const open = () => {
+            node.setAttribute('data-mantine-shared-portal-node', 'true')
+            const item = document.createElement('button')
+            item.setAttribute('data-testid', 'app-shared-item')
+            item.addEventListener('click', itemClicks)
+            node.append(item)
+            document.body.append(node)
+            dropdowns.push(node)
+        }
+        byTestId('app-button')!.addEventListener('click', open, { once: true })
+        await viewerClickOn(byTestId('app-button')!)
+        await act(() => sleep(0))
+        await viewerClickOn(byTestId('app-shared-item')!)
+        expect(itemClicks).toHaveBeenCalledTimes(1)
+        await act(() => sleep(1_200))
+        // A later layer in the same node (a toast, a dialog the app raises itself) is not the click's.
+        await act(async () => {
+            const later = document.createElement('button')
+            later.setAttribute('data-testid', 'app-shared-later')
+            later.addEventListener('click', laterClicks)
+            node.append(later)
+            await sleep(0)
+        })
+        await viewerClickOn(byTestId('app-shared-later')!)
+        expect(laterClicks).not.toHaveBeenCalled()
+        expect(byTestId('tour-guard')).not.toBeNull()
+    })
+
     it('counts no layer the page gained before a click was forwarded on the step', async () => {
         const { handle, itemClicks } = await mount()
         await startAndSettle(handle, 'shown')
-        act(() => {
+        // Before any forwarded click, a dropdown the page gains is no part of the light. The wait lets a watcher, were
+        // one observing, hear of it before the viewer's click.
+        await act(async () => {
             byTestId('app-menu')!.click()
+            await sleep(0)
         })
         await viewerClickOn(byTestId('app-menu-item')!)
         expect(itemClicks).not.toHaveBeenCalled()
@@ -521,6 +560,23 @@ describe('useTours, the running tour and its end (safeinsights/sssb#1133)', () =
         await until(() => onTourEnd.mock.calls.length === 1)
         expect(onTourEnd).toHaveBeenCalledWith({ tourId: 'shown', finished: false })
         expect(byTestId('tour-reload-notice')).not.toBeNull()
+    })
+
+    it('tells no end twice when the browser brings back a page whose tour a later page load ended', async () => {
+        const onTourEnd = vi.fn()
+        const { handle } = await mount({ onTourEnd, worldSurvivesReload: false })
+        await startAndSettle(handle, 'shown')
+        // Another page load took over: it ended this tour (and told it), then started its own.
+        window.sessionStorage.setItem(
+            'app-simulator-tour',
+            JSON.stringify({ tourId: 'advancing', idx: 0, pageLoad: 'a-later-load' }),
+        )
+        await act(async () => {
+            window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+        })
+        await until(() => byTestId('tour-reload-notice') !== null)
+        await act(() => sleep(50))
+        expect(onTourEnd).not.toHaveBeenCalled()
     })
 
     it('reads no tour once the engine unmounts', async () => {

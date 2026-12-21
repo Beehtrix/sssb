@@ -18,12 +18,13 @@ show-only step's light to count as Next. What was decided, where the issue left 
 - **`onTourEnd({ tourId, finished })` is told after the commit that ends the tour,** so an app may `startTour` the
   next one from it and the engine takes it as a start from rest. `finished` is true only for Next (Finish) on the last
   step. False: Exit, Leave from the guard's prompt, a reload that took a static demo's world with it, and a tour that
-  another start takes over (the issue's "end" includes being replaced, so an app that waits for one hears it). Not
-  told: a start cancelled while its world was built (no tour ran), an engine idled by another mount (the tour goes on
-  there), and a page back from the back-forward cache whose tour ended on a later page (that page was told, and this one
-  cannot say how it ended).
-- **It is `DemoShell`'s only.** The server's `SimulatorHost` is rendered from the locale layout, a server component,
-  which cannot hand it a function; an app there reads `useRunningTour`. Nothing asked for it yet.
+  another start takes over (read as an end: the issue says only "when the tour ends", and an app that waits for one
+  should hear that it was replaced). Not told: a start cancelled while its world was built (no tour ran), an engine
+  idled by another mount (the tour goes on there), and a page back from the back-forward cache whose tour ended on a
+  later page load, or whose static demo world a later page load replaced (that page load ended it and was told).
+- **It is `DemoShell`'s only.** Nothing asked for it on the server's `SimulatorHost`, and it could only be passed where
+  an app renders the host from a client glue (the starter renders it from its locale layout, a server component,
+  which cannot hand it a function); an app there reads `useRunningTour`.
 - **A show-only step is one with a `spotlight` and nothing for Next to do** (no `advance`, or an empty one, and no
   `switchTo`), as the issue defined it. A step whose Next does something keeps today's rule: only a click on its
   advance target is Next.
@@ -43,7 +44,9 @@ show-only step's light to count as Next. What was decided, where the issue left 
   and Mantine puts every portal into one node the page already has. So the engine watches what the page gains for a
   second after each forwarded click (a `MutationObserver` on the body), and a control or field in that is judged as in
   the light; anything else there asks. What the page gains later in the step (an actor's toast, a timer's dialog) is
-  not the click's doing, and is not counted. The keyboard guard still holds Escape, so a menu opened this way is closed
+  not the click's doing, and is not counted, nor is a shared portal node itself, only what it held when it came:
+  Mantine creates its node with the page's first overlay, and every later overlay lands in it. A rerender elsewhere on
+  the page within that second counts too; it is the click's doing as much as a menu is. The keyboard guard still holds Escape, so a menu opened this way is closed
   by its own trigger or one of its items, and the shield still takes a click outside it, so it does not close on that.
 - **A move the forwarded click makes is the viewer's.** The derail guard takes a move within one poll (400 ms) of the
   tour's own last move for the tour's own late move (safeinsights/sssb#527), and a viewer who clicks a link as soon as

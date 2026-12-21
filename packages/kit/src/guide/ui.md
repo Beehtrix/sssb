@@ -58,10 +58,12 @@ Read this before writing a screen, a page, copy, the theme, the page frame, time
   `onTourEnd({ tourId, finished })`, which runs after the commit that ends it (`finished` only for Next on the last
   step) and may `startTour` the next one, never from the hook going null. Never read the engine's sessionStorage or
   watch its bar instead; the bar carries the running tour's id as `data-tour-id` for your specs and styles. On a
-  show-only step (a `spotlight` and no `advance`), a click in the light is Next, and a link, button or other control
-  inside the light gets the click itself, as if no tour ran, and so does one in a menu or dialog that click opens; a
-  field asks, since the tour holds the keyboard. The page may then move off the tour's path, and the bar offers the way
-  back.
+  show-only step (a `spotlight`, and no `advance` or `switchTo`), a click in the light is Next, and a link, button or
+  other control inside the light gets the click, as the tour's own presses do (a `click` event, not a pointer press,
+  so a control that acts on `pointerdown` or checks `isTrusted` does nothing), and so does one in a menu or dialog
+  that the click opens within a second; a field asks, since the tour holds the keyboard. A move the control makes
+  within the page takes it off the tour's path, and the bar offers the way back; one to another document is a reload,
+  which ends a static demo's tour.
 - Screens are router-agnostic: they live in `src/components`, and the files under `src/app` are thin wrappers with no
   logic, so the `file://` static demo still builds.
 - The signed-in page frame (the header, a sidebar, whatever surrounds the page) is one component,

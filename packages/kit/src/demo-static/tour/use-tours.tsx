@@ -124,6 +124,8 @@ const PRESS_STAYED_MS = 45_000
  * an actor's toast or a timer's dialog later in the step is not taken for it (safeinsights/sssb#1133).
  */
 const OPENED_WINDOW_MS = 1_000
+/** A portal node every layer of a component library renders into, which outlives each of them (Mantine's). */
+const SHARED_PORTAL = '[data-mantine-shared-portal-node]'
 
 /** A step's own move to another document, as its `navigate` event flagged it (#714): the step, when, how far its script got. */
 interface OwnMove {
@@ -630,14 +632,15 @@ const FIELD =
     'input, select, textarea, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], [role="searchbox"], [role="spinbutton"], [role="slider"]'
 
 /**
- * Where a click lands in `root` (the light, or a layer a click forwarded into it opened): on a control inside it (the
+ * Where a click lands in `root` (the light, or a layer a click forwarded from it opened): on a control in it (the
  * control, which gets the click), on a label (its control's: forwarded where that is a click control, a field where it
- * is one, `rest` where it is neither or has none), on a field (`'field'`), or elsewhere in it (`rest`). `root` itself
- * counts as `rest` even where it is a control: the tour points at it whole.
+ * is one, `rest` where it is neither or has none), on a field (`'field'`), or elsewhere in it (`rest`). The light
+ * (`rest` `'light'`) counts as `rest` even where it is a control itself, since the tour points at it whole; an opened
+ * layer that is a control itself is that control.
  */
 function judgeIn<Rest extends 'light' | null>(root: Element, top: Element, rest: Rest): HTMLElement | 'field' | Rest {
     const inside = (element: Element | null): element is Element =>
-        element !== null && element !== root && root.contains(element)
+        element !== null && (element !== root || rest === null) && root.contains(element)
     const control = top.closest(CLICK_CONTROL)
     if (inside(control) && control instanceof HTMLElement) return control
     const label = top.closest('label')
@@ -1256,8 +1259,13 @@ export function useTours(
         if (!opened.observer) {
             opened.observer = new MutationObserver((records) => {
                 for (const record of records)
-                    for (const node of record.addedNodes)
-                        if (node instanceof Element && !isTourLayer(node)) opened.roots.add(node)
+                    for (const node of record.addedNodes) {
+                        if (!(node instanceof Element) || isTourLayer(node)) continue
+                        // A portal node the page's layers share (Mantine's): what it holds now is the click's, and what
+                        // it gains after the window is not, so it is never a root itself.
+                        if (node.matches(SHARED_PORTAL)) for (const child of node.children) opened.roots.add(child)
+                        else opened.roots.add(node)
+                    }
             })
             opened.observer.observe(document.body, { childList: true, subtree: true })
         }
@@ -2607,6 +2615,9 @@ export function useTours(
         // Another page load's marker, on a host whose world lives in the page: this page's world is not the one that
         // marker's steps were built on, as after a reload (safeinsights/sssb#619).
         if (!worldSurvivesReload && stored.pageLoad !== PAGE_LOAD_ID) {
+            // The page load that wrote it ended this page's tour already, and told its `onTourEnd` (the mount's reload
+            // branch): not told twice.
+            runningIdRef.current = null
             end(0, false)
             writeResumeMarker(null)
             setReloadNotice(true)

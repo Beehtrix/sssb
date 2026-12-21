@@ -116,8 +116,8 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
 
     While a tour runs, a shield keeps the viewer's clicks and keys off the app and the Simulator panel: a click on the
     element the step's Next would click counts as Next, and so does a click in the light of a show-only step (a
-    `spotlight` and no `advance`), but on a link, button or other control inside that light, which gets the click
-    itself; any other click (on a card or its backdrop too, or a field in the light) asks whether to leave, Enter is
+    `spotlight`, and no `advance` or `switchTo`), but on a link, button or other control inside that light, which gets
+    the click as the tour's own presses do (a `click` event, not a pointer press); any other click (on a card or its backdrop too, or a field in the light) asks whether to leave, Enter is
     Next and Esc offers to leave. While a card is up the focus is on the bar's Next. A test of your own that clicks the app while a tour runs must leave the tour first (`tour-exit`).
 
     **Start a tour from your own page** (a "Take the tour" button): `startTour(id)` and `useCanStartTour(id)` from
