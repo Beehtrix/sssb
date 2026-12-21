@@ -23,98 +23,245 @@ import { readFileSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const KIT_FILE =
-    /(?:^|\/)node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?@sssb\/[^/]+\/|(?:^|\/)node_modules\/\.pnpm\/@sssb\+/
+const KIT_FILE = /(?:^|\/)node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?@sssb\/[^/]+\//
 const API_INDEX = /@sssb\/kit\/dist\/api-index\.md$/
 
-/**
- * The gates an adopter's workspace runs, each matched at the head of a simple command (after `time`, `timeout <n>`,
- * variable assignments, and `pnpm exec`, `pnpm` or `npx` before a tool), so `cat vitest.config.ts` or a `grep` for
- * `knip` in a log is no run. The first that matches names it.
- */
-const GATES = [
-    ['verify', /^pnpm\s+(?:run\s+)?verify\b/],
-    ['test:contract', /^pnpm\s+(?:run\s+)?test:contract\b/],
-    ['test:e2e', /^pnpm\s+(?:run\s+)?test:e2e\b|^playwright\s+test\b/],
-    ['test:unit', /^pnpm\s+(?:run\s+)?test(?::unit|:coverage)?(?:\s|$)|^vitest(?:\s|$)/],
-    ['typecheck', /^pnpm\s+(?:run\s+)?typecheck\b|^tsc(?:\s|$)/],
-    ['lint', /^pnpm\s+(?:run\s+)?lint(?::fix)?(?:\s|$)|^eslint(?:\s|$)/],
-    ['knip', /^pnpm\s+(?:run\s+)?knip\b|^knip(?:\s|$)/],
-    ['sssb', /^sssb\s+(?:doctor|check-[\w-]+|ci)\b/],
-]
+/** A package script that is a gate, by the name `pnpm <script>`, `pnpm run <script>` or `npm run <script>` gives it. */
+const GATE_SCRIPTS = {
+    verify: 'verify',
+    'test:contract': 'test:contract',
+    'test:e2e': 'test:e2e',
+    test: 'test:unit',
+    'test:unit': 'test:unit',
+    'test:coverage': 'test:unit',
+    typecheck: 'typecheck',
+    lint: 'lint',
+    'lint:fix': 'lint',
+    knip: 'knip',
+}
 
-/** What a gate prints when it fails, for a run whose exit code a pipe hid (`pnpm verify | tail`). */
+/** What a gate prints when it fails or never ran, for a run whose exit code a pipe hid (`pnpm verify | tail`). */
 const FAILED_OUTPUT =
-    /\b\d+ failed\b|\berror TS\d+|✖ \d+ problems?|\bELIFECYCLE\b|exited with code [1-9]|\bTimed out \d+ms\b|^Unused (?:files|exports|exported types|dependencies)\b/m
+    /\b\d+ failed\b|\berror TS\d+|✖ \d+ problems?|\bELIFECYCLE\b|exited with code [1-9]|\bTimed out \d+ms\b|^Unused (?:files|exports|exported types|dependencies)\b|: command not found$/m
+
+/** What the Bash tool answers for a command it sent to the background. */
+const BACKGROUND_ANSWER = /^Command running in background with ID:/m
 
 /**
- * The gate a shell command runs, if any: the first simple command whose head is one.
- * @param {string} run the command, its heredocs taken out
- * @returns {[string, RegExp] | undefined} the gate's name and pattern
- */
-export function gateOf(run) {
-    for (const segment of run.split(/&&|\|\||[;|\n()]/)) {
-        const head = segment
-            .trim()
-            .replace(/^(?:[A-Za-z_][\w]*=\S*\s+)+/, '')
-            .replace(/^time\s+/, '')
-            .replace(/^timeout\s+\d+\s+/, '')
-            .replace(/^(?:[A-Za-z_][\w]*=\S*\s+)+/, '')
-            .replace(/^(?:pnpm\s+exec|npx)\s+/, '')
-        const found = GATES.find(([, pattern]) => pattern.test(head))
-        if (found) return found
-    }
-    return undefined
-}
-
-/**
- * A shell command with its heredocs' bodies taken out: text an agent writes to a file (its friction log) names
- * commands and paths it neither runs nor reads.
+ * A shell command read the way the shell splits it, for counting rather than running: its simple commands, each a
+ * list of words with quotes removed, in order, with `{ open: true }` and `{ close: true }` marking a subshell's
+ * bounds. A heredoc's body and a comment are dropped (text an agent writes to a file names commands it does not run),
+ * a here-string's word too, and an output redirection's target (a write, not a read). Quotes are honoured, so a
+ * separator, a parenthesis or a `<<` inside them is text.
  * @param {string} command
+ * @returns {({ words: string[] } | { open: true } | { close: true })[]}
  */
-export function withoutHeredocs(command) {
-    const lines = command.split('\n')
-    const kept = []
-    let terminator = null
-    for (const line of lines) {
-        if (terminator !== null) {
-            if (line.trim() === terminator) terminator = null
-            continue
+export function shellCommands(command) {
+    /** @type {({ words: string[] } | { open: true } | { close: true })[]} */
+    const out = []
+    let words = []
+    /** @type {string | null} */
+    let word = null
+    let skipNext = false
+    /** @type {string[]} */
+    const heredocs = []
+    const endWord = () => {
+        if (word !== null) {
+            if (skipNext) skipNext = false
+            else words.push(word)
         }
-        kept.push(line)
-        const opened = /<<-?\s*(['"]?)([A-Za-z_][\w]*)\1/.exec(line)
-        if (opened) terminator = opened[2]
+        word = null
     }
-    return kept.join('\n')
+    const endCommand = () => {
+        endWord()
+        if (words.length) out.push({ words })
+        words = []
+    }
+    const s = command
+    let i = 0
+    while (i < s.length) {
+        const c = s[i]
+        if (c === '\n') {
+            endCommand()
+            i += 1
+            for (const terminator of heredocs.splice(0)) {
+                // skip the body: every line up to the one that is the terminator alone
+                while (i < s.length) {
+                    const end = s.indexOf('\n', i)
+                    const line = s.slice(i, end === -1 ? s.length : end)
+                    i = end === -1 ? s.length : end + 1
+                    if (line.trim() === terminator) break
+                }
+            }
+        } else if (c === ' ' || c === '\t') {
+            endWord()
+            i += 1
+        } else if (c === '\\') {
+            if (s[i + 1] !== '\n') word = (word ?? '') + (s[i + 1] ?? '')
+            i += 2
+        } else if (c === "'") {
+            const end = s.indexOf("'", i + 1)
+            word = (word ?? '') + s.slice(i + 1, end === -1 ? s.length : end)
+            i = end === -1 ? s.length : end + 1
+        } else if (c === '"') {
+            let j = i + 1
+            let text = ''
+            while (j < s.length && s[j] !== '"') {
+                if (s[j] === '\\' && j + 1 < s.length) {
+                    text += s[j + 1]
+                    j += 2
+                } else {
+                    text += s[j]
+                    j += 1
+                }
+            }
+            word = (word ?? '') + text
+            i = j + 1
+        } else if (c === '#' && word === null) {
+            const end = s.indexOf('\n', i)
+            i = end === -1 ? s.length : end
+        } else if (c === '<' && s.startsWith('<<<', i)) {
+            endWord()
+            skipNext = true
+            i += 3
+        } else if (c === '<' && s[i + 1] === '<') {
+            endWord()
+            i += s[i + 2] === '-' ? 3 : 2
+            while (s[i] === ' ' || s[i] === '\t') i += 1
+            const delimiter = /^(['"]?)([^\s'"<>;&|()]+)\1/.exec(s.slice(i))
+            if (delimiter) {
+                heredocs.push(delimiter[2])
+                i += delimiter[0].length
+            }
+        } else if (c === '>' || (c === '<' && s[i + 1] !== '(')) {
+            if (word !== null && /^\d+$/.test(word)) word = null // a file descriptor (`2>&1`), not a word
+            endWord()
+            const output = c === '>'
+            i += 1
+            while (s[i] === '>' || s[i] === '|') i += 1
+            if (s[i] === '&' && /\d|-/.test(s[i + 1] ?? '')) i += 2
+            else if (output) skipNext = true
+        } else if (c === '$' && s[i + 1] === '(') {
+            endCommand()
+            out.push({ open: true })
+            i += 2
+        } else if (c === '(') {
+            endCommand()
+            out.push({ open: true })
+            i += 1
+        } else if (c === ')') {
+            endCommand()
+            out.push({ close: true })
+            i += 1
+        } else if (c === ';' || c === '|' || c === '&' || c === '`') {
+            endCommand()
+            i += s[i + 1] === c ? 2 : 1
+        } else {
+            word = (word ?? '') + c
+            i += 1
+        }
+    }
+    endCommand()
+    return out
 }
 
 /**
- * The paths a shell command names that look like files (a dot in their last segment), absolute or relative to the
- * directory the command is in at that point: `cwd`, then wherever each `cd` in it moved. A heuristic: it reads
- * `cat a.ts`, `sed -n 1,20p a.ts` and `grep x a.ts` alike, and a path in a string that is no file read (an `echo`)
- * counts too; a heredoc's body never does.
+ * The gate a simple command runs, if any, read from its head: past variable assignments, `env`, `time`, `nice`,
+ * `timeout <duration>`, and pnpm's own options (`--filter <x>`, `-C <dir>`, `-r`), so `cat vitest.config.ts` or a
+ * `grep` for `knip` in a log is no run.
+ * @param {string[]} words
+ * @returns {string | null}
+ */
+export function gateOfWords(words) {
+    let w = words.slice()
+    const assignment = /^[A-Za-z_]\w*=/
+    for (;;) {
+        if (w.length && assignment.test(w[0])) w = w.slice(1)
+        else if (w[0] === 'env' || w[0] === 'time' || w[0] === 'nice') w = w.slice(1)
+        else if (w[0] === 'timeout') w = w.slice(2)
+        else break
+    }
+    let script = false
+    if (w[0] === 'pnpm' || w[0] === 'npm' || w[0] === 'yarn') {
+        script = true
+        w = w.slice(1)
+        while (w.length && w[0].startsWith('-')) {
+            w = w.slice(['--filter', '-F', '-C', '--dir'].includes(w[0]) ? 2 : 1)
+        }
+        if (w[0] === 'run' || w[0] === 'run-script') w = w.slice(1)
+        else if (w[0] === 'exec' || w[0] === 'dlx') {
+            script = false
+            w = w.slice(1)
+        }
+    } else if (w[0] === 'npx') {
+        w = w.slice(1)
+    }
+    const head = w[0] ?? ''
+    if (script && Object.hasOwn(GATE_SCRIPTS, head)) return GATE_SCRIPTS[head]
+    // a bin, run directly, by `pnpm exec`, `npx`, or by pnpm itself, which runs a bin no script names
+    if (head === 'vitest') return 'test:unit'
+    if (head === 'playwright' && w[1] === 'test') return 'test:e2e'
+    if (head === 'tsc') return 'typecheck'
+    if (head === 'eslint') return 'lint'
+    if (head === 'knip') return 'knip'
+    if (head === 'sssb' && /^(?:doctor|check-[\w-]+|ci)$/.test(w[1] ?? '')) return 'sssb'
+    return null
+}
+
+/**
+ * What one shell command does that the tally counts: the gates it runs (in order), the paths it names that look like
+ * files (a dot in their last segment), each resolved against the directory the command is in at that point, and the
+ * directory it ends in. A `cd` moves the directory, a subshell keeps its own, and the directory at the end carries to
+ * the next command, as an agent's shell does. A heuristic: it reads `cat a.ts`, `sed -n 1,20p a.ts` and `grep x a.ts`
+ * alike, and a word that only looks like a file (an `echo`'s) counts too; a heredoc's body never does.
  * @param {string} command
  * @param {string} cwd
- * @returns {string[]}
  */
-export function pathsInCommand(command, cwd) {
-    const found = new Set()
-    let dir = cwd
-    for (const segment of withoutHeredocs(command).split(/&&|\|\||;|\n/)) {
-        const cd = /^\s*cd\s+(['"]?)([^'"\s]+)\1\s*$/.exec(segment)
-        if (cd) {
-            dir = path.resolve(dir, cd[2])
-            continue
-        }
-        for (const raw of segment.split(/[\s|()<>]+/)) {
-            const token = raw.replace(/^['"=]+|['",:]+$/g, '').replace(/^[a-zA-Z_]+=/, '')
-            if (!token || token.startsWith('-') || token.includes('://')) continue
-            const last = token.split('/').pop() ?? ''
-            if (/[*?]/.test(token) || !/^[^.].*\.[A-Za-z0-9]+$/.test(last)) continue
-            found.add(path.resolve(dir, token))
+export function readCommand(command, cwd) {
+    const gates = []
+    const paths = new Set()
+    const dirs = [cwd]
+    for (const item of shellCommands(command)) {
+        if ('open' in item) dirs.push(dirs[dirs.length - 1])
+        else if ('close' in item) {
+            if (dirs.length > 1) dirs.pop()
+        } else {
+            const { words } = item
+            const dir = dirs[dirs.length - 1]
+            if (words[0] === 'cd') {
+                if (words[1] && words[1] !== '-') dirs[dirs.length - 1] = path.resolve(dir, words[1])
+                continue
+            }
+            const gate = gateOfWords(words)
+            if (gate) gates.push({ gate, command: words.join(' ') })
+            for (const token of words.slice(1)) {
+                if (token.startsWith('-') || token.includes('://') || /[*?$]/.test(token)) continue
+                const last = token.split('/').pop() ?? ''
+                if (!/^[^.].*\.[A-Za-z0-9]+$/.test(last)) continue
+                paths.add(path.resolve(dir, token))
+            }
         }
     }
-    return [...found]
+    return { gates, paths: [...paths], cwd: dirs[0] }
+}
+
+/**
+ * A root and the other spellings of it a transcript may use: its real path, and on macOS `/tmp/...` for
+ * `/private/tmp/...` and the reverse.
+ * @param {string} root
+ */
+function spellings(root) {
+    const forms = new Set([root])
+    try {
+        forms.add(realpathSync(root))
+    } catch {
+        // a root that is not on this machine is matched as given
+    }
+    for (const form of [...forms]) {
+        if (form.startsWith('/private/')) forms.add(form.slice('/private'.length))
+        else if (/^\/(?:tmp|var|etc)\//.test(form)) forms.add('/private' + form)
+    }
+    return [...forms]
 }
 
 /**
@@ -124,7 +271,10 @@ export function pathsInCommand(command, cwd) {
 export function tallyTranscript(text, roots) {
     const workspace = path.resolve(roots.workspace)
     const sssb = path.resolve(roots.sssb)
+    const sssbForms = spellings(sssb)
     const inside = (file, root) => file === root || file.startsWith(root + path.sep)
+    // the directory an agent's shell is in, which carries from one command to the next
+    let shellDir = workspace
     /** @type {Map<string, { gate: string, startedAt: number | null, command: string, background: boolean }>} */
     const pending = new Map()
     const sssbFiles = new Set()
@@ -136,12 +286,10 @@ export function tallyTranscript(text, roots) {
     let run = null
 
     const noteFile = (file) => {
-        if (inside(file, sssb)) sssbFiles.add(path.relative(sssb, file))
+        const root = sssbForms.find((form) => inside(file, form))
+        if (root) sssbFiles.add(path.relative(root, file))
         else if (API_INDEX.test(file)) apiIndexReads += 1
-        else if (KIT_FILE.test(file))
-            kitFiles.add(
-                file.slice(file.lastIndexOf('@sssb')).replace(/^@sssb\+([^@]+)@[^/]+\/node_modules\/@sssb\//, '@sssb/'),
-            )
+        else if (KIT_FILE.test(file)) kitFiles.add(file.slice(file.lastIndexOf('/@sssb/') + 1))
     }
 
     for (const line of text.split('\n')) {
@@ -170,17 +318,17 @@ export function tallyTranscript(text, roots) {
             if (event.type === 'assistant' && part?.type === 'tool_use') {
                 const input = part.input ?? {}
                 if (part.name === 'Read' && typeof input.file_path === 'string') {
-                    noteFile(path.resolve(workspace, input.file_path))
+                    noteFile(path.resolve(shellDir, input.file_path))
                 } else if (part.name === 'Bash' && typeof input.command === 'string') {
-                    for (const file of pathsInCommand(input.command, workspace)) noteFile(file)
-                    const run = withoutHeredocs(input.command)
-                    const match = gateOf(run)
-                    if (match) {
-                        const [gate] = match
+                    const read = readCommand(input.command, shellDir)
+                    shellDir = read.cwd
+                    for (const file of read.paths) noteFile(file)
+                    if (read.gates.length) {
+                        // one tool call is one run: its gates share its time and its verdict
                         pending.set(part.id, {
-                            gate,
+                            gate: read.gates.map((g) => g.gate).join('+'),
                             startedAt: at,
-                            command: run.split('\n').find((line) => gateOf(line)) ?? run,
+                            command: read.gates.map((g) => g.command).join(' && '),
                             background: input.run_in_background === true,
                         })
                     }
@@ -198,7 +346,7 @@ export function tallyTranscript(text, roots) {
                     ? part.content.map((c) => (typeof c?.text === 'string' ? c.text : '')).join('\n')
                     : String(part.content ?? '')
                 // a run sent to the background answers at once: its time and outcome are in its own output, not here
-                const background = started.background || /running in background/i.test(body)
+                const background = started.background || BACKGROUND_ANSWER.test(body)
                 gateRuns.push({
                     gate: started.gate,
                     command: started.command.slice(0, 160),
