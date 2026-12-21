@@ -1,5 +1,5 @@
 import { tours as appTours } from '@sssb/app-config/tours'
-import type { ToursHandle, useTours as engine } from './use-tours'
+import type { reloadEndedATour as engineReloadEndedATour, ToursHandle, useTours as engine } from './use-tours'
 
 /**
  * THE TOUR ENGINE'S STAND-IN, for a static demo built with `staticDemoConfig({ tours: false })` (`@sssb/tools/vite`,
@@ -28,3 +28,9 @@ export const useTours: typeof engine = () => {
     }
     return NO_TOURS
 }
+
+/**
+ * The engine's `reloadEndedATour`, which the shell asks as it first renders: with no tours, no tour was under way for a
+ * reload to end. Every value the shell imports from the engine has its stand-in here, or the demo does not build.
+ */
+export const reloadEndedATour: typeof engineReloadEndedATour = () => false

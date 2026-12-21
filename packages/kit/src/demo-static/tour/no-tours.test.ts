@@ -11,7 +11,8 @@ vi.mock('@sssb/app-config/tours', () => ({
     },
 }))
 
-const { useTours } = await import('./no-tours')
+const standIn = await import('./no-tours')
+const { useTours, reloadEndedATour } = standIn
 
 afterEach(() => {
     registered.tours = []
@@ -35,5 +36,22 @@ describe('no-tours', () => {
         registered.tours = [{ id: 'first' }]
         expect(() => useTours()).toThrow('staticDemoConfig({ tours: false })')
         expect(() => useTours()).toThrow('1 tour')
+    })
+
+    it('answers that no reload ended a tour, a tour-less demo having none', () => {
+        expect(reloadEndedATour()).toBe(false)
+    })
+
+    it('stands in for every value the shell imports from the engine', async () => {
+        const { readFileSync } = await import('node:fs')
+        const path = await import('node:path')
+        const shell = readFileSync(path.join(import.meta.dirname, '..', 'shell.tsx'), 'utf8')
+        const named = /import \{([^}]*)\} from '\.\/tour\/use-tours'/.exec(shell)?.[1] ?? ''
+        const values = named
+            .split(',')
+            .map((name) => name.trim())
+            .filter((name) => name !== '' && !name.startsWith('type '))
+        expect(values.length).toBeGreaterThan(0)
+        for (const name of values) expect(standIn, name).toHaveProperty(name)
     })
 })
