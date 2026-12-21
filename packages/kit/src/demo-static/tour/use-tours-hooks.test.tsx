@@ -78,7 +78,9 @@ async function until(done: () => boolean) {
  * The engine over an app with a card the tours light: a link, a button and a field inside it, and text that is none of
  * those. `readings` is what an app component reads through `useRunningTour`, render by render.
  */
-async function mount(options: { onTourEnd?: (end: TourEnd) => void; app?: ReactNode } = {}) {
+async function mount(
+    options: { onTourEnd?: (end: TourEnd) => void; app?: ReactNode; worldSurvivesReload?: boolean } = {},
+) {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     window.localStorage.setItem('app-simulator-tour-fast', 'true')
     const buttonClicks = vi.fn()
@@ -90,7 +92,10 @@ async function mount(options: { onTourEnd?: (end: TourEnd) => void; app?: ReactN
         return null
     }
     function Probe() {
-        handle.current = useTours({ onTourEnd: options.onTourEnd })
+        handle.current = useTours({
+            onTourEnd: options.onTourEnd,
+            ...(options.worldSurvivesReload === undefined ? {} : { worldSurvivesReload: options.worldSurvivesReload }),
+        })
         return (
             <>
                 <section data-testid="app-card">
@@ -181,21 +186,51 @@ describe('lightHit', () => {
         document.elementsFromPoint = () => stack
     }
 
-    it('finds the control inside the light, the field, the light, or nothing', () => {
+    it('finds the control inside the light, the field, the light, or nothing, under the shield', () => {
         const get = page(
-            '<div id="cover"></div><section id="lit"><p id="text">t</p><button id="b"><span id="in">x</span></button>' +
-                '<div role="tab" id="tab">t</div><textarea id="area"></textarea></section><p id="out">o</p>',
+            '<div data-testid="tour-shield" id="shield"></div><section id="lit"><p id="text">t</p>' +
+                '<button id="b"><span id="in">x</span></button><div role="tab" id="tab">t</div>' +
+                '<textarea id="area"></textarea></section><p id="out">o</p>',
         )
-        under(get('cover'), get('in'), get('b'), get('lit'), document.body)
+        under(get('shield'), get('in'), get('b'), get('lit'), document.body)
         expect(lightHit(0, 0, '#lit')).toBe(get('b'))
-        under(get('tab'), get('lit'))
+        under(get('shield'), get('tab'), get('lit'))
         expect(lightHit(0, 0, '#lit')).toBe(get('tab'))
-        under(get('area'), get('lit'))
+        under(get('shield'), get('area'), get('lit'))
         expect(lightHit(0, 0, '#lit')).toBe('field')
-        under(get('text'), get('lit'))
+        under(get('shield'), get('text'), get('lit'))
         expect(lightHit(0, 0, '#lit')).toBe('light')
-        under(get('out'), document.body)
+        under(get('shield'), get('out'), document.body)
         expect(lightHit(0, 0, '#lit')).toBeNull()
+    })
+
+    it("answers nothing for a click on an app layer over the light, though the light's control lies under it", () => {
+        const get = page(
+            '<div id="panel"><button id="panel-button">p</button></div><section id="lit"><button id="b">x</button></section>',
+        )
+        under(get('panel-button'), get('panel'), get('b'), get('lit'), document.body)
+        expect(lightHit(0, 0, '#lit')).toBeNull()
+    })
+
+    it('judges only the first match, which is the one the spotlight lights', () => {
+        const get = page('<p class="row" id="first">a</p><p class="row" id="second"><a href="#" id="link">b</a></p>')
+        under(get('link'), get('second'))
+        expect(lightHit(0, 0, '.row')).toBeNull()
+        under(get('first'))
+        expect(lightHit(0, 0, '.row')).toBe('light')
+    })
+
+    it("hands a label's click on where its control is a click control, and asks for a field's", () => {
+        const get = page(
+            '<section id="lit"><label id="switch"><span id="track"></span><input type="checkbox" id="box"></label>' +
+                '<label id="name-label" for="name">n</label><input id="name"><label id="bare">b</label></section>',
+        )
+        under(get('track'), get('switch'), get('lit'))
+        expect(lightHit(0, 0, '#lit')).toBe(get('switch'))
+        under(get('name-label'), get('lit'))
+        expect(lightHit(0, 0, '#lit')).toBe('field')
+        under(get('bare'), get('lit'))
+        expect(lightHit(0, 0, '#lit')).toBe('light')
     })
 
     it('takes the light itself, a control or not, and a control around the light, for the light', () => {
@@ -354,6 +389,18 @@ describe('useTours, the running tour and its end (safeinsights/sssb#1133)', () =
             { tourId: 'opening', finished: true },
         ])
         expect(bar()!.getAttribute('data-tour-id')).toBe('advancing')
+    })
+
+    it('tells a tour a reload ended with its world as unfinished, on the page that loads', async () => {
+        window.sessionStorage.setItem(
+            'app-simulator-tour',
+            JSON.stringify({ tourId: 'shown', idx: 1, pageLoad: 'an-earlier-load' }),
+        )
+        const onTourEnd = vi.fn()
+        await mount({ onTourEnd, worldSurvivesReload: false })
+        await until(() => onTourEnd.mock.calls.length === 1)
+        expect(onTourEnd).toHaveBeenCalledWith({ tourId: 'shown', finished: false })
+        expect(byTestId('tour-reload-notice')).not.toBeNull()
     })
 
     it('reads no tour once the engine unmounts', async () => {

@@ -61,6 +61,7 @@ import {
 import { publishRunningTour } from './running-registry'
 import type { RunningTour, TourEnd } from './running-tour'
 import { registerTourStarter, type TourStarter } from './start-registry'
+import { isTourLayer } from './reveal'
 import { judgeLooks, lightSettleCapMs, lightSettled, useSpotlight } from './spotlight'
 import { barClearance } from './tokens'
 import { TourOverlay } from './tour-overlay'
@@ -623,24 +624,32 @@ const FIELD =
     'input, select, textarea, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], [role="searchbox"], [role="spinbutton"], [role="slider"]'
 
 /**
- * Where a click at a point lands in the light `selector` matches, through the shield above it: on a control inside the
- * light (the control, which gets the click), on a field inside it (`'field'`), elsewhere in it (`'light'`, Next), or
- * off it (null). The light itself counts as light even where it is a control: the tour points at it whole.
+ * Where a click at a point lands in the light: the element `selector` matches first, which is the one the spotlight
+ * lights. Judged on the app's topmost element at the point, under the tour's own layers (the shield the click landed
+ * on): one that is not inside the light, an app layer over it included (the Simulator panel, a menu, a toast), is off it
+ * (null). Inside it: a control (which gets the click), a label (its control's: forwarded where that is a control, a
+ * field where it is one, the light where it has none), a field (`'field'`), or anything else (`'light'`, Next). The
+ * light itself counts as light even where it is a control: the tour points at it whole.
  */
 export function lightHit(x: number, y: number, selector: string): HTMLElement | 'field' | 'light' | null {
     if (typeof document.elementsFromPoint !== 'function') return null
+    const lit = queryNow(selector)
+    if (!lit) return null
     try {
-        // The topmost element at the point inside the light: the tour's layers above it are no part of the app.
-        for (const element of document.elementsFromPoint(x, y)) {
-            const lit = element.closest(selector)
-            if (!lit) continue
-            const control = element.closest(CLICK_CONTROL)
-            if (control instanceof HTMLElement && control !== lit && lit.contains(control)) return control
-            const field = element.closest(FIELD)
-            if (field && field !== lit && lit.contains(field)) return 'field'
-            return 'light'
+        const top = document.elementsFromPoint(x, y).find((element) => !isTourLayer(element))
+        if (!top || !lit.contains(top)) return null
+        const inside = (element: Element | null): element is Element =>
+            element !== null && element !== lit && lit.contains(element)
+        const control = top.closest(CLICK_CONTROL)
+        if (inside(control) && control instanceof HTMLElement) return control
+        const label = top.closest('label')
+        if (inside(label) && label instanceof HTMLLabelElement) {
+            const target = label.control
+            if (!target) return 'light'
+            return target.matches(CLICK_CONTROL) ? label : 'field'
         }
-        return null
+        if (inside(top.closest(FIELD))) return 'field'
+        return 'light'
     } catch {
         return null // a selector the browser refuses is a miss the light reports, never a crash here
     }
@@ -2620,6 +2629,8 @@ export function useTours(
             // targets are gone with it. The tour ends here, and the viewer is told why, rather than resumed into nothing.
             writeResumeMarker(null)
             setReloadNotice(true)
+            // The tour has ended with the world it ran in, unfinished: the app hears it as it hears any other end.
+            endsRef.current.push({ tourId: marker.tourId, finished: false })
         } else if (marker && resumable && starting) {
             // A start was in flight when this engine mounted: resume once its world is built, with its miss. Meanwhile the
             // page is guarded and says "Preparing…", and the tour's actors stay held, as under the engine that began it.
