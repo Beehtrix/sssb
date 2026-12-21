@@ -25,7 +25,10 @@ declare module 'vitest' {
  * The directory is a scratch directory with the marker `makeTestTmpDir` writes beside its own
  * (`packages/tools/src/testing/tmp-dir-marker.js`), so `sssb check-tmpdir-leak` reports it if the teardown below did not run.
  */
-export default async function setup(project: TestProject): Promise<() => void> {
+export default async function setup(project: TestProject): Promise<(() => void) | undefined> {
+    // `vitest list` (which `sssb doctor` runs for every app) runs a project's global setup too, and opens no pglite:
+    // no template for it, and no scratch directory a killed listing could leave behind.
+    if (process.argv.slice(2).includes('list')) return undefined
     const dir = mkdtempSync(path.join(tmpdir(), 'sssb-pglite-template-'))
     writeFileSync(dir + TMP_DIR_MARKER_SUFFIX, '')
     const remove = () => {

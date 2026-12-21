@@ -148,7 +148,10 @@ export default defineConfig(async (): Promise<ViteUserConfig> => ({
         projects: [
             ...(await workspaceAppProjects({ root: at('.'), options: appOptions })).map((project) => ({
                 ...project,
-                test: { ...project.test, globalSetup: [PGLITE_TEMPLATE.globalSetup] },
+                test: {
+                    ...project.test,
+                    globalSetup: [...[project.test.globalSetup ?? []].flat(), PGLITE_TEMPLATE.globalSetup],
+                },
             })),
             kitProject,
             kitPglite05Project,

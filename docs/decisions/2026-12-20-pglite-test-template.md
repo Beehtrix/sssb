@@ -1,6 +1,6 @@
 # Test pglites load a template made once per run, rebuilt every run
 
-2026-12-21 · `perf/pglite-template-copy` · safeinsights/sssb#1111
+2026-12-20 · `perf/pglite-template-copy` · safeinsights/sssb#1111
 
 Every unit test file that opens the simulated database ran pglite's `initdb`: about 0.6 s alone, 4 s under coverage on
 a loaded laptop, paid by the file's first test (`docs/build-notes/2026-12-20-slow-tests-under-coverage.md`). A pglite
