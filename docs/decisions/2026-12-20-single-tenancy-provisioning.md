@@ -26,6 +26,11 @@ hand. The Migrator now makes them, after its migrations (`packages/kit/src/db/si
   database with no tenant, and the home org only in a tenant with no org; a slug that names no row where others exist
   throws, naming what exists, and the deploy fails until the setting or the rows are put right. A deliberate move to a
   new slug inserts its row by hand first.
+- **Runs take turns.** The rule above reads before it writes, so two Migrator runs at once (two deploys) could each read
+  the other's half-made state: one could refuse its own slug, or two different slugs could both find an empty
+  database. The step's transaction opens with a transaction-scoped advisory lock (`family.lockKey`), so the second run
+  waits and decides from what the first committed. It runs in `transactionKeepingWorkError`, so a refusal is the error
+  the deploy shows even when the rollback after it fails on the Data API.
 - **The Migrator reads only the four settings.** `authSettings` is given `AUTH_TENANCY`, `AUTH_TENANT_SLUG`,
   `AUTH_ORG_SOURCE` and `AUTH_HOME_ORG_SLUG` and nothing else of the environment, so a migrator whose own infra also
   hands it a setting of the server's alone (a second factor's scope) is never refused over it.

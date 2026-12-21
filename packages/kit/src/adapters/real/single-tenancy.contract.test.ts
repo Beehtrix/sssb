@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { type Kysely, sql } from 'kysely'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import { appRoles } from '../../db/app-roles'
+import { family } from '../../db/family'
 import { orgIdForSlug } from '../../db/org-lookup'
 import { dropPassRole, grantAppRoles, type Login } from '../../db/owner-pass'
 import type { DB } from '../../db/schema'
@@ -292,6 +293,42 @@ describe('the single-tenancy step on pg, under failure and contention', () => {
             const after = await rows(port.getDb())
             expect(after.tenants.map((t) => t.slug)).toEqual(['harbor'])
             expect(after.orgs.map((o) => o.slug)).toEqual(['depot'])
+        } finally {
+            await close()
+            await fresh.teardown()
+        }
+    })
+
+    test('a run waits for one already deciding, and decides from what it committed', async () => {
+        const fresh = await freshDatabase('owner')
+        const { port, close } = TRANSPORTS.pg(fresh.login)
+        try {
+            await port.migrateToLatest()
+            // A run with another tenant slug, halfway through: it holds the step's lock and has made its tenant.
+            let release!: () => void
+            const released = new Promise<void>((resolve) => (release = resolve))
+            let holding!: () => void
+            const held = new Promise<void>((resolve) => (holding = resolve))
+            const first = port
+                .getDb()
+                .transaction()
+                .execute(async (trx) => {
+                    await family.lockKey(trx, 'sssb:single-tenancy-provisioning')
+                    await trx.insertInto('tenants').values({ slug: 'lakeside', name: 'lakeside' }).execute()
+                    holding()
+                    await released
+                })
+            await held
+            const second = provisionSingleTenancy(port.getDb(), SETTINGS)
+            // Left running while the first holds the lock: without it, it would read an empty database and make
+            // "harbor" beside "lakeside".
+            await new Promise((resolve) => setTimeout(resolve, 300))
+            release()
+            await first
+            await expect(second).rejects.toThrow(
+                /AUTH_TENANT_SLUG is "harbor", but the database's tenants are "lakeside"/,
+            )
+            expect((await rows(port.getDb())).tenants.map((t) => t.slug)).toEqual(['lakeside'])
         } finally {
             await close()
             await fresh.teardown()

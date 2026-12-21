@@ -1,6 +1,8 @@
 import type { Kysely, Transaction } from 'kysely'
 import type { AuthSettings } from '../adapters/auth-tenancy'
+import { family } from './family'
 import type { DB } from './schema'
+import { transactionKeepingWorkError } from './with-tenant'
 
 /** What {@link provisionSingleTenancy} found for each row: `created` by this run, or `kept` as it already was. */
 export type ProvisionedRow = 'created' | 'kept'
@@ -32,8 +34,10 @@ export interface ProvisionedRows {
  *   `app_user`, who holds only SELECT on `tenants` and may insert a team only in the tenant its transaction names.
  *   `organizations` enables row-level security without forcing it (migration 0018), so its owner writes past the
  *   policies, as the seed does.
- * - Both rows in one transaction, so a run that fails leaves neither. Two runs at once (two deploys) both insert with
- *   `ON CONFLICT DO NOTHING`: the one that loses waits for the other to commit, gets no row back, and reads the winner's.
+ * - Both rows in one transaction, so a run that fails leaves neither, and a refusal is the error the deploy shows even
+ *   when the rollback after it fails too (`transactionKeepingWorkError`). The transaction opens with a lock of its own,
+ *   held to its end, so two runs at once (two deploys) take turns: the second reads what the first committed, and
+ *   neither decides from a database the other is halfway through changing.
  */
 export async function provisionSingleTenancy(
     db: Kysely<DB>,
@@ -43,12 +47,16 @@ export async function provisionSingleTenancy(
     if (tenancy.kind !== 'single' || orgSource.kind !== 'fixed') return null
     const { tenantSlug } = tenancy
     const { homeOrgSlug } = orgSource
-    return db.transaction().execute(async (trx) => {
+    return transactionKeepingWorkError(db, async (trx) => {
+        await family.lockKey(trx, PROVISIONING_LOCK)
         const tenant = await ensureTenant(trx, tenantSlug)
         const homeOrg = await ensureHomeOrg(trx, tenant.id, tenantSlug, homeOrgSlug)
         return { tenant: { slug: tenantSlug, row: tenant.row }, homeOrg: { slug: homeOrgSlug, row: homeOrg } }
     })
 }
+
+/** The key of the lock each run holds for its transaction (`family.lockKey`, a transaction-scoped advisory lock). */
+const PROVISIONING_LOCK = 'sssb:single-tenancy-provisioning'
 
 /** At most this many existing slugs are named in a refusal. */
 const NAMED = 5
@@ -82,7 +90,7 @@ async function ensureTenant(trx: Transaction<DB>, slug: string): Promise<{ id: s
         .returning('id')
         .executeTakeFirst()
     if (created) return { id: created.id, row: 'created' }
-    // Another run made it first, and has committed: this statement waited on its insert, and the next one sees it.
+    // Made since the reads above by a writer that took no lock (an operator's insert): it is there now.
     const made = await trx.selectFrom('tenants').select('id').where('slug', '=', slug).executeTakeFirstOrThrow()
     return { id: made.id, row: 'kept' }
 }
