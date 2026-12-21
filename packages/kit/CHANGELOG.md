@@ -1,5 +1,17 @@
 # @sssb/kit
 
+## 0.38.0
+
+### Minor Changes
+
+- A deployment cap on a person's live personal API tokens, and revoking them on your own transaction
+
+### Patch Changes
+
+- Framework migration 0046 lets a personal token be revoked for the cap or by the app
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.38.0/docs/releases/v0.38.0.md
+
 ## 0.37.0
 
 ### Minor Changes
