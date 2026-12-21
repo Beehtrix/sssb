@@ -550,7 +550,20 @@
         "simulatorNextRetry": "Próximo reintento {when}",
         "simulatorSignature": "Firma",
         "simulatorBody": "Cuerpo",
-        "simulatorRunDue": "Entregar pendientes ahora"
+        "simulatorRunDue": "Entregar pendientes ahora",
+        "deliveriesTitle": "Entregas",
+        "deliveriesEmpty": "Aún no hay entregas. Un evento al que se suscribe un endpoint del equipo se entrega en la siguiente ejecución programada.",
+        "deliveriesRefresh": "Actualizar",
+        "deliveriesMore": "Ver anteriores",
+        "deliveryAttempts": "{count, plural, one {# intento} other {# intentos}}",
+        "deliveryQueued": "En cola {when}",
+        "deliveryLastError": "Último intento: {error}",
+        "deliveryStatus": {
+            "pending": "Pendiente",
+            "delivered": "Entregada",
+            "failed": "Reintentando",
+            "dead": "Abandonada"
+        }
     },
     "messages": {
         "empty": "Aún no se han enviado mensajes.",

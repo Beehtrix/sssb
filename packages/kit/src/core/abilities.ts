@@ -407,7 +407,8 @@ function inActiveOrg(subject: AbilitySubject, activeOrgId: string): boolean {
  *               `nonSessionAdministration` widening does either.
  * - AgreementAcceptance: create|read = self only (subject.ownerId === actor.userId) — accept for myself.
  * - Notification / NotificationPref: self only (subject.ownerId === actor.userId).
- * - WebhookEndpoint: read = sameOrg; create|update|delete = canManageOrg && sameOrg (org-admin only).
+ * - WebhookEndpoint: read|create|update|delete = canManageOrg && sameOrg (its managers only; read covers the
+ *               endpoints' deliveries, and an endpoint's URL may carry a credential).
  * - JobSchedule / WebhookDelivery / InboundEmail: system-managed, no rules (denied).
  * App-registered subjects are delegated to appAbilityRules via `default:`.
  *
@@ -603,9 +604,10 @@ export function defineAbilitiesFor(actor: Actor): Ability {
                 if (action === 'read') return canManageOrg(person.role) && personSameOrg(subject)
                 return false
             case 'WebhookEndpoint':
-                // Registering/managing an egress endpoint is an administrative act, gated like Org.
-                if (action === 'read') return personSameOrg(subject)
-                if (action === 'create' || action === 'update' || action === 'delete') {
+                // Registering/managing an egress endpoint is an administrative act, gated like Org. Reading the team's
+                // endpoints and their deliveries is its managers' too (safeinsights/sssb#1115): an endpoint's URL may
+                // carry its receiver's credential in its query, so it is not every member's to read.
+                if (action === 'read' || action === 'create' || action === 'update' || action === 'delete') {
                     return canManageOrg(person.role) && personSameOrg(subject)
                 }
                 return false
