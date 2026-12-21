@@ -2458,6 +2458,9 @@ export function useTours(
                 return
             }
             if (hit instanceof HTMLElement) {
+                // A move the control makes is the viewer's, however soon after the tour last moved the page: the derail
+                // guard must not take it for the tour's own late move, and write it into the step's place.
+                quietSinceRef.current = 0
                 hit.click()
                 return
             }

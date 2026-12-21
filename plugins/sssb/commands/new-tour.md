@@ -115,12 +115,20 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
     bar's Simulator button opens the panel, and a `panel` action still works through it.
 
     While a tour runs, a shield keeps the viewer's clicks and keys off the app and the Simulator panel: a click on the
-    element the step's Next would click counts as Next, any other click (on a card or its backdrop too) asks whether to
-    leave, Enter is Next and Esc offers to leave. While a card is up the focus is on the bar's Next. A test of your own that clicks the app while a tour runs must leave the tour first (`tour-exit`).
+    element the step's Next would click counts as Next, and so does a click in the light of a show-only step (a
+    `spotlight` and no `advance`), but on a link, button or other control inside that light, which gets the click
+    itself; any other click (on a card or its backdrop too, or a field in the light) asks whether to leave, Enter is
+    Next and Esc offers to leave. While a card is up the focus is on the bar's Next. A test of your own that clicks the app while a tour runs must leave the tour first (`tour-exit`).
 
     **Start a tour from your own page** (a "Take the tour" button): `startTour(id)` and `useCanStartTour(id)` from
     `@sssb/kit/demo-static/tour/start-tour`. Show the button only while `useCanStartTour` answers true: that is only on
     a page with a simulated host's Simulator, never in a real deployment, where `startTour` does nothing.
+
+    **React to a tour from your own code**: `useRunningTour()` from `@sssb/kit/demo-static/tour/running-tour` reads the
+    running tour (`{ id, step, total }`, `step` 0 on its opening page, or null), and `DemoShell`'s
+    `onTourEnd({ tourId, finished })` hears its end, after the commit that ends it, so it may `startTour` the next one.
+    The tour bar carries the running tour's id as `data-tour-id`. Never read the engine's sessionStorage marker or watch
+    its bar for these: they change between releases.
 
     **Back** returns one step. It builds the tour's start world again (its `snapshot`) and replays the tour to that
     step, every script and every `advance`, at full speed under a "Going back…" veil, so the step's targets are there
