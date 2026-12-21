@@ -28,6 +28,7 @@ By task. The list under Doctrine is by document.
 | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | Adding a vendor adapter                      | `docs/development-approach.md`, "What SSSB ships", then [recipes/app-owned-adapter.md](recipes/app-owned-adapter.md) |
 | Adding a generic UI component                | the same section's component test, then [recipes/list-kit.md](recipes/list-kit.md) as the worked case                |
+| One API client for the server and the demo   | [recipes/one-typed-client.md](recipes/one-typed-client.md): one interface, one hook, one parity test                 |
 | Changing your app's page layout              | [recipes/app-layout.md](recipes/app-layout.md): one frame for the server and the static demo                         |
 | Adopting SSSB, or upgrading to a new release | [adopting.md](adopting.md), then [adopting-reference.md](adopting-reference.md) for the detail                       |
 | Weighing how adoption could be simpler       | [adoption-review-2026-11.md](adoption-review-2026-11.md), a dated assessment with ranked follow-ups                  |

@@ -161,3 +161,6 @@ open with "Upgrading to this release", which gives steps 2 to 6 below as command
 
 The reference, "Upgrading, step by step", says why each step is there. A release that turns your app red with no entry
 saying why is a bug in its notes: report it in SSSB's repository.
+
+Keep a "requests to SSSB" table in your own docs, one row per request with its issue link. When you upgrade to a
+release that delivers one, delete its row in the same change, so the table holds only what you still wait for.
