@@ -25,6 +25,11 @@ export { theme as themeTokens } from '../../config/theme'
  */
 export { ports } from '../../config/ports'
 /**
+ * The cap on a person's live personal API tokens in a team (`params.auth.personalTokens`), which SSSB's mints apply,
+ * on the server and in the static demo alike.
+ */
+export { personalTokens } from '../../config/personal-tokens'
+/**
  * The languages the app serves, in the order a person is offered them, and the one a request with none is given. Each
  * needs the app's catalog (`messages/<locale>.json`) and is one SSSB ships its own copy in (`SUPPORTED_LOCALES`). With
  * one locale the language field and the Simulator's language switch are not shown.

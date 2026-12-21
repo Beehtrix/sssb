@@ -25,6 +25,8 @@ import { databaseNameFor, SssbApp } from './index.js'
 import {
     AUTH_ACCOUNT_ERASURE_CHOICES,
     AUTH_PEOPLE_DIRECTORY_CHOICES,
+    PERSONAL_TOKEN_CAP_POLICIES,
+    PERSONAL_TOKENS_MAX_LIVE,
     AUTH_ORG_SOURCE_CHOICES,
     AUTH_SECOND_FACTOR_CHOICES,
     AUTH_TENANCY_CHOICES,
@@ -471,6 +473,9 @@ describe.each(APPS)('the %s app, synthesized through SssbApp', (name) => {
         expect(kit.AUTH_SECOND_FACTOR_CHOICES).toEqual(AUTH_SECOND_FACTOR_CHOICES)
         const kitRoles = await import(pathToFileURL(path.join(kitDirOf(appDir), 'src/core/roles.ts')).href)
         expect(kitRoles.ROLES).toEqual(ROLES)
+        const kitCap = await import(pathToFileURL(path.join(kitDirOf(appDir), 'src/core/personal-token-cap.ts')).href)
+        expect(kitCap.PERSONAL_TOKEN_CAP_POLICIES).toEqual(PERSONAL_TOKEN_CAP_POLICIES)
+        expect(kitCap.PERSONAL_TOKENS_MAX_LIVE).toBe(PERSONAL_TOKENS_MAX_LIVE)
         const auth = /** @type {const} */ ({
             tenancy: 'single',
             tenantSlug: 'harbor',
@@ -1137,6 +1142,19 @@ describe('the synth assertions fail', () => {
         expect(withAuth({ accountErasure: 'delete' })).not.toThrow()
         expect(withAuth({ peopleDirectory: 'never' })).toThrow(/params\.auth\.peopleDirectory must be sign-in or off/)
         expect(withAuth({ peopleDirectory: 'off' })).not.toThrow()
+        expect(withAuth({ personalTokens: 5 })).toThrow(/params\.auth\.personalTokens must be an object/)
+        expect(withAuth({ personalTokens: { max: 5 } })).toThrow(/params\.auth\.personalTokens has no max/)
+        for (const max of [0, 26, 2.5, '5', null]) {
+            expect(withAuth({ personalTokens: { maxLivePerPerson: max } })).toThrow(
+                /params\.auth\.personalTokens\.maxLivePerPerson must be a whole number from 1 to 25/,
+            )
+        }
+        expect(withAuth({ personalTokens: { onCap: null } })).toThrow(/personalTokens\.onCap must be refuse or/)
+        expect(withAuth({ personalTokens: { onCap: 'revoke-oldest' } })).toThrow(
+            /params\.auth\.personalTokens\.onCap must be refuse or revoke-least-recently-used/,
+        )
+        expect(withAuth({ personalTokens: { maxLivePerPerson: 5, onCap: 'revoke-least-recently-used' } })).not.toThrow()
+        expect(withAuth({ personalTokens: { maxLivePerPerson: undefined, onCap: undefined } })).not.toThrow()
         expect(withAuth({ tenancy: 'single', tenantSlug: 'harbor' })).not.toThrow()
         expect(withAuth({ ...single, orgSource: 'fixed', homeOrgSlug: 'depot' })).not.toThrow()
     })

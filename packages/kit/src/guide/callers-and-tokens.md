@@ -24,6 +24,28 @@ Read this before accepting a personal API token, a service key, a machine upload
   the bucket it used, or migration 0044 rolled back and run again) reads as restored too, and the next tick revokes
   every token then live in each tenant where a revocation had been counted: when you reset a database on purpose and
   keep its bucket, delete `personal-data-log/personal-tokens/` from the bucket with it.
+- A person holds at most 25 live tokens in a team, SSSB's own cap, and mints at most 50 there a day. A deployment may
+  lower the first in `params.auth.personalTokens` (`{ maxLivePerPerson, onCap }`, kept in `config/personal-tokens.ts`
+  and exported from the identity seam as `personalTokens`, which the conformance suite's `personal-tokens` check holds
+  equal and `SssbApp` checks at synth), never raise it. Every mint applies it in its own transaction, the profile's and
+  both command-line logins' alike, so a route of yours needs nothing for it. `onCap: 'refuse'` (the default) answers a
+  mint at the cap 409 `too-many`; `'revoke-least-recently-used'` makes the token and revokes the person's live tokens in
+  the team past the cap, the least recently used first (by its last use, or when it was made for one never used), each
+  shown in their list as revoked to make room and audited as `personal-token.revoked` with reason `cap`; a cap lowered
+  below what someone holds leaves them exactly the cap at their next mint. The day's 50 still refuse under either.
+  Mints of one person in one team take turns, so two at the same instant never pass the cap. Under `'refuse'`, a
+  command-line or device login a person approves at the cap is refused at its trade or poll, its code spent: they
+  revoke a token and approve again.
+- To revoke a person's tokens as part of a change of your own (taking away a role of your app's that their tokens rely
+  on), call `revokePersonalTokensIn(db, trx, { personId, code, by })` from `@sssb/kit/server-lib/personal-tokens` on the
+  `trx` of the `withTenant` that makes the change, after the route authorizes it, as `recordAuditEventIn` records on
+  it: the revocations and their audit rows commit with your change, or roll back with it. It revokes every live token of
+  the person in the transaction's tenant, or one team's with `orgId`, and answers how many; outside a tenant's
+  transaction it throws. Each is revoked with reason
+  `app`, which the person's list shows as revoked by the app, and audited under `by` (`{ actorUserId, credential }`,
+  the person acting, or a system actor of yours) with your `code`, a lower-case slug of up to 32 characters
+  (`role-removed`): a code, never a name. Never write `personal_tokens` yourself: it is SSSB's store, and its shape
+  is not part of SSSB's surface.
 - SSSB ships a command-line login a CLI on the person's own machine runs (OAuth's for a native app, with PKCE): the
   CLI listens on `127.0.0.1` or `[::1]`, opens your approval page with its loopback `redirect_uri` (path `/callback`), an `S256`
   `code_challenge`, a `state` and a `label`, the person approves from their session, and the CLI trades the one-time
