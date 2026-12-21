@@ -41,9 +41,13 @@ Read this before accepting a personal API token, a service key, a machine upload
   `trx` of the `withTenant` that makes the change, after the route authorizes it, as `recordAuditEventIn` records on
   it: the revocations and their audit rows commit with your change, or roll back with it. It revokes every live token of
   the person in the transaction's tenant, or one team's with `orgId`, and answers how many; outside a tenant's
-  transaction it throws. It revokes the tokens that exist when it runs: a mint not yet committed, or a command-line or
-  device login already approved and not yet traded, still makes a live token after it, so a
-  route a token may call checks your role when the token is used, too. Each is revoked with reason
+  transaction it throws. Nothing made for the person before your change outlives it: it waits for a mint of theirs
+  already under way and revokes its token, and cancels their command-line and device logins approved and not yet
+  traded in its scope (the CLI's trade or next poll gets `invalid_grant`). A mint or an approval of theirs that starts
+  while your transaction is open waits for it to end, so keep the rest of that transaction short; one that comes after
+  it is a new token the person asked for, with your change in place. A transaction that has locked the team's or the
+  tenant's row first (`FOR UPDATE`, or deleting it) can deadlock with such a mint, and Postgres then aborts one of the
+  two. Each is revoked with reason
   `app`, which the person's list shows as revoked by the app, and audited under `by` (`{ actorUserId, credential }`,
   the person acting, or a system actor of yours) with your `code`, a lower-case slug of up to 32 characters
   (`role-removed`): a code, never a name. Never write `personal_tokens` yourself: it is SSSB's store, and its shape

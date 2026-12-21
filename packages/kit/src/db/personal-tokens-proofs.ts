@@ -967,10 +967,15 @@ function gate(): { opened: Promise<void>; open: () => void } {
 }
 
 /**
- * Waits until `work` has settled, or until a transaction waits for `key`'s lock (it is blocked behind the one this
- * proof holds), for at most ten seconds. Answers whether `work` settled first.
+ * Waits until `work` has settled, or until `waiting` transactions wait for `key`'s lock (blocked behind the one this
+ * proof holds, `work`'s among them), for at most ten seconds. Answers whether `work` settled first.
  */
-async function settledOrWaiting({ db }: RlsProofContext, work: Promise<unknown>, key: string): Promise<boolean> {
+async function settledOrWaiting(
+    { db }: RlsProofContext,
+    work: Promise<unknown>,
+    key: string,
+    waiting = 1,
+): Promise<boolean> {
     let settled = false
     work.then(
         () => (settled = true),
@@ -984,7 +989,7 @@ async function settledOrWaiting({ db }: RlsProofContext, work: Promise<unknown>,
             WHERE locktype = 'advisory' AND NOT granted AND objsubid = 1
               AND ((classid::bigint << 32) | objid::bigint) = pg_catalog.hashtextextended(${key}, 0)
         `.execute(db)
-        if (Number(rows[0]?.n) > 0) return settled
+        if (Number(rows[0]?.n) >= waiting) return settled
         await new Promise((resolve) => setTimeout(resolve, 25))
     }
     return settled
@@ -1053,6 +1058,20 @@ async function proveRevokeInRaces(context: RlsProofContext, orgId: string, stamp
     // approvals that reach the person's lock while the app's transaction is open wait for it to end, so they come
     // after the app's change and stand, as an approval made later would; neither is stored while it runs
     const approver = `tok-in-race-approve-${stamp}`
+    const nonce = randomUUID()
+    const deviceHash = hashOf(`race-device-d-${nonce}`)
+    const userHash = hashOf(`race-device-u-${nonce}`)
+    expect(
+        await insertDeviceLogin(dbPort, {
+            tenantId: alphaTenantId,
+            deviceHash,
+            userHash,
+            label: 'race',
+            networkKey: null,
+            intervalSeconds: 5,
+            lifetimeMs: 10 * MINUTE_MS,
+        }),
+    ).toBe('stored')
     const revokedIn = gate()
     const end = gate()
     const appChange = dbPort.withTenant(alphaTenantId, async (trx) => {
@@ -1065,10 +1084,23 @@ async function proveRevokeInRaces(context: RlsProofContext, orgId: string, stamp
         await end.opened
     })
     await revokedIn.opened
-    const approving = approvedCliCode(context, orgId, approver, 'cli-during')
-    const approvedEarly = await settledOrWaiting(context, approving, personalTokenLockKey(alphaTenantId, approver))
+    const key = personalTokenLockKey(alphaTenantId, approver)
+    const approvingCli = approvedCliCode(context, orgId, approver, 'cli-during')
+    const cliEarly = await settledOrWaiting(context, approvingCli, key)
+    const approvingDevice = decideDeviceLogin(dbPort, alphaTenantId, userHash, {
+        approve: true,
+        orgId,
+        userId: approver,
+        tokenLabel: 'race',
+        expiresInDays: null,
+        secondFactor: false,
+    })
+    // the command-line approval waits too: the device's is the second
+    const deviceEarly = await settledOrWaiting(context, approvingDevice, key, 2)
     end.open()
     await appChange
-    expect(approvedEarly).toBe(false)
-    expect((await findCliLoginCode(dbPort, alphaTenantId, await approving))?.live).toBe(true)
+    expect(JSON.stringify([cliEarly, deviceEarly])).toBe(JSON.stringify([false, false]))
+    expect((await findCliLoginCode(dbPort, alphaTenantId, await approvingCli))?.live).toBe(true)
+    expect(await approvingDevice).toBe(true)
+    expect((await pollDeviceLoginRow(dbPort, alphaTenantId, deviceHash)).state).toBe('approved')
 }
