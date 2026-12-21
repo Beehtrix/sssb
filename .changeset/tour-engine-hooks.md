@@ -19,8 +19,8 @@
   ends a tour: `finished` is true for Next on its last step, and false for Exit, Leave, a reload that took the world
   with it, and another tour started over it.
 - On a show-only step (one with a `spotlight` and no `advance`), a viewer's click in the light is Next, where it used
-  to ask whether to leave. A link, button or other control inside the light gets the click itself, as if no tour ran;
-  a field inside it still asks. A page the control moves is off the tour's path, and the bar offers the way back.
+  to ask whether to leave. A link, button or other control inside the light gets the click itself, as if no tour ran,
+  and so does one in a menu or dialog that click opens; a field inside it still asks. A page the control moves is off the tour's path, and the bar offers the way back.
   SSSB's `/sssb:new-tour` command (`@sssb/create` pins the plugin) says so.
 
 **To adopt.** Replace code that reads the engine's sessionStorage marker or watches the tour bar with
