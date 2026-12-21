@@ -26,7 +26,7 @@ Read this before writing tests, running the app in development, or ticking sched
   (`data-step-settled`): the count is 0 when a step arrives and stays 0 until a miss lands, seconds later. Its three
   watchers stay on; turn one off only with a reason.
 - On CI, run the static demo's tour specs with at most 2 workers, or tours starve and miss their targets: set
-  `workers: process.env['CI'] ? 2 : undefined` in `playwright.demo.config.ts` (unset, Playwright picks by the
+  `...(process.env['CI'] ? { workers: 2 } : {})` in `playwright.demo.config.ts` (unset, Playwright picks by the
   machine's cores). Budget a tour test 45 s a step, `test.setTimeout(tour.steps.length * 45_000)`, since Playwright's
   default is 30 s for the whole test.
 - Keep a smoke test that opens a page rendering every component of yours, once in each locale, and fails on any page

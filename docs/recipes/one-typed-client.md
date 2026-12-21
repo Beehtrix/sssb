@@ -27,12 +27,14 @@ export interface Ticket {
 
 /** A call that was refused: the HTTP status, and the body's `error`, which a screen turns into words. */
 export class Refusal extends Error {
-    constructor(
-        readonly status: number,
-        readonly reason: string,
-    ) {
+    readonly status: number
+    readonly reason: string
+
+    constructor(status: number, reason: string) {
         super(`${status} ${reason}`)
         this.name = 'Refusal'
+        this.status = status
+        this.reason = reason
     }
 }
 
