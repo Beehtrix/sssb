@@ -255,9 +255,12 @@ describe('a reload that ended a tour', () => {
             JSON.stringify({ tourId: 'fixture-walk', idx: 2, pageLoad: 'gone' }),
         )
         window.location.hash = '#/dashboard'
+        const entries = window.history.length
         const { byId } = await mount()
         expect(window.location.hash).toBe('#/')
         expect(byId('welcome')).not.toBeNull()
+        // In place of the tour's address, not after it: Back does not return to the page the tour had reached.
+        expect(window.history.length).toBe(entries)
     })
 
     it('keeps the route under a marker of a tour the app no longer registers', async () => {
