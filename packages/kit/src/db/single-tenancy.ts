@@ -1,4 +1,4 @@
-import type { Kysely } from 'kysely'
+import type { Kysely, Transaction } from 'kysely'
 import type { AuthSettings } from '../adapters/auth-tenancy'
 import type { DB } from './schema'
 
@@ -20,14 +20,20 @@ export interface ProvisionedRows {
  *   does nothing and answers null. (A single tenancy over the provider's organizations needs its org rows bound to the
  *   provider's organizations by an operator, cutover row `auth-org-binding`, so a tenant row alone would not make it
  *   ready to sign in to.)
- * - Idempotent, and it never changes a row that exists: each insert is `ON CONFLICT DO NOTHING`, so a tenant or org an
- *   operator made by hand, or renamed since, keeps its id and name. A new row's name is its slug; rename it as the
- *   table's owner if the header should show another.
+ * - It fills an EMPTY tenancy only. It makes the tenant only where the database holds no tenant at all, and the home
+ *   org only where that tenant holds no org at all. A slug that names no row where others exist is a changed or
+ *   mistyped setting, and making a new, empty tenant or team for it would quietly move everyone who signs in away from
+ *   their data: it throws instead, naming what exists, and makes nothing, so the deploy fails until the setting or the
+ *   rows are put right (a deliberate move to a new slug inserts its row by hand first).
+ * - Idempotent, and it never changes a row that exists: a tenant or org an operator made by hand, or renamed since,
+ *   keeps its id and name. A new row's name is its slug; rename it as the table's owner if the header should show
+ *   another.
  * - Written by the connection it is handed, which is the migrating owner's: never inside `withTenant`, never as
  *   `app_user`, who holds only SELECT on `tenants` and may insert a team only in the tenant its transaction names.
  *   `organizations` enables row-level security without forcing it (migration 0018), so its owner writes past the
  *   policies, as the seed does.
- * - Both rows in one transaction, so a run that fails leaves neither.
+ * - Both rows in one transaction, so a run that fails leaves neither. Two runs at once (two deploys) both insert with
+ *   `ON CONFLICT DO NOTHING`: the one that loses waits for the other to commit, gets no row back, and reads the winner's.
  */
 export async function provisionSingleTenancy(
     db: Kysely<DB>,
@@ -38,24 +44,74 @@ export async function provisionSingleTenancy(
     const { tenantSlug } = tenancy
     const { homeOrgSlug } = orgSource
     return db.transaction().execute(async (trx) => {
-        const createdTenant = await trx
-            .insertInto('tenants')
-            .values({ slug: tenantSlug, name: tenantSlug })
-            .onConflict((oc) => oc.column('slug').doNothing())
-            .returning('id')
-            .executeTakeFirst()
-        const tenantId =
-            createdTenant?.id ??
-            (await trx.selectFrom('tenants').select('id').where('slug', '=', tenantSlug).executeTakeFirstOrThrow()).id
-        const createdOrg = await trx
-            .insertInto('organizations')
-            .values({ tenant_id: tenantId, slug: homeOrgSlug, name: homeOrgSlug })
-            .onConflict((oc) => oc.columns(['tenant_id', 'slug']).doNothing())
-            .returning('id')
-            .executeTakeFirst()
-        return {
-            tenant: { slug: tenantSlug, row: createdTenant ? 'created' : 'kept' },
-            homeOrg: { slug: homeOrgSlug, row: createdOrg ? 'created' : 'kept' },
-        }
+        const tenant = await ensureTenant(trx, tenantSlug)
+        const homeOrg = await ensureHomeOrg(trx, tenant.id, tenantSlug, homeOrgSlug)
+        return { tenant: { slug: tenantSlug, row: tenant.row }, homeOrg: { slug: homeOrgSlug, row: homeOrg } }
     })
+}
+
+/** At most this many existing slugs are named in a refusal. */
+const NAMED = 5
+
+const named = (slugs: string[]) =>
+    slugs
+        .slice(0, NAMED)
+        .map((slug) => `"${slug}"`)
+        .join(', ') + (slugs.length > NAMED ? ', …' : '')
+
+async function ensureTenant(trx: Transaction<DB>, slug: string): Promise<{ id: string; row: ProvisionedRow }> {
+    const existing = await trx.selectFrom('tenants').select('id').where('slug', '=', slug).executeTakeFirst()
+    if (existing) return { id: existing.id, row: 'kept' }
+    const others = await trx
+        .selectFrom('tenants')
+        .select('slug')
+        .orderBy('slug')
+        .limit(NAMED + 1)
+        .execute()
+    if (others.length > 0) {
+        throw new Error(
+            `single tenancy: AUTH_TENANT_SLUG is "${slug}", but the database's tenants are ${named(others.map((t) => t.slug))}. ` +
+                'The Migrator makes the tenant only in a database that has none: set the slug of the tenant you mean, ' +
+                'or insert the new tenant row as the tables’ owner first',
+        )
+    }
+    const created = await trx
+        .insertInto('tenants')
+        .values({ slug, name: slug })
+        .onConflict((oc) => oc.column('slug').doNothing())
+        .returning('id')
+        .executeTakeFirst()
+    if (created) return { id: created.id, row: 'created' }
+    // Another run made it first, and has committed: this statement waited on its insert, and the next one sees it.
+    const made = await trx.selectFrom('tenants').select('id').where('slug', '=', slug).executeTakeFirstOrThrow()
+    return { id: made.id, row: 'kept' }
+}
+
+async function ensureHomeOrg(
+    trx: Transaction<DB>,
+    tenantId: string,
+    tenantSlug: string,
+    slug: string,
+): Promise<ProvisionedRow> {
+    const orgs = await trx
+        .selectFrom('organizations')
+        .select('slug')
+        .where('tenant_id', '=', tenantId)
+        .orderBy('slug')
+        .execute()
+    if (orgs.some((org) => org.slug === slug)) return 'kept'
+    if (orgs.length > 0) {
+        throw new Error(
+            `single tenancy: AUTH_HOME_ORG_SLUG is "${slug}", but tenant "${tenantSlug}" holds the orgs ` +
+                `${named(orgs.map((org) => org.slug))}. The Migrator makes the home org only in a tenant ` +
+                'that has none: set the slug of the org you mean, or insert the new org row as the tables’ owner first',
+        )
+    }
+    const created = await trx
+        .insertInto('organizations')
+        .values({ tenant_id: tenantId, slug, name: slug })
+        .onConflict((oc) => oc.columns(['tenant_id', 'slug']).doNothing())
+        .returning('id')
+        .executeTakeFirst()
+    return created ? 'created' : 'kept'
 }

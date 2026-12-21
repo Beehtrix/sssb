@@ -1500,7 +1500,8 @@ they are in, and which orgs and roles they have. `SssbApp` sets `AUTH_TENANCY`, 
 from it, and validates them at synth; the framework validates them again at boot. A deployment that does not use
 `SssbApp` sets them itself. Left out, both are the defaults, as every deployment was before the settings existed. Real
 mode seeds nothing: under `tenancy: 'single'` with `orgSource: 'fixed'` the Migrator makes the tenant and home org
-rows the two slugs name and keeps any that exist (a migrator of your own infra needs `AUTH_TENANCY`,
+rows the two slugs name in an empty tenancy, keeps any that exist, and fails on a slug that names no row where others
+exist, a changed or mistyped setting (a migrator of your own infra needs `AUTH_TENANCY`,
 `AUTH_TENANT_SLUG`, `AUTH_ORG_SOURCE` and `AUTH_HOME_ORG_SLUG`); otherwise create the rows the slugs below name
 (cutover row `auth-tenancy`).
 

@@ -31,13 +31,14 @@ const MIGRATOR_RESUME_BUDGET_MS = 120_000
  *
  * SINGLE TENANCY. After the migrations, a deployment whose auth settings are `AUTH_TENANCY=single` and
  * `AUTH_ORG_SOURCE=fixed` (with `AUTH_TENANT_SLUG` and `AUTH_HOME_ORG_SLUG`, which `SssbApp` sets on this function from
- * `params.auth`) gets its tenant and home org rows, where they do not exist yet (../../db/single-tenancy.ts,
- * safeinsights/sssb#1134). The settings are read first, so a wrong one fails before anything is migrated.
+ * `params.auth`) gets its tenant and home org rows, where the tenancy is still empty (../../db/single-tenancy.ts,
+ * safeinsights/sssb#1134). Those four settings are read first, and no other, so a wrong one fails before anything is
+ * migrated.
  *
  * @public
  */
 export async function handler(): Promise<{ ok: true }> {
-    const settings = authSettings()
+    const settings = authSettings(provisioningEnv(process.env))
     const db = await migratorDb()
     await db.migrateToLatest()
     const provisioned = await provisionSingleTenancy(db.getDb(), settings)
@@ -48,6 +49,16 @@ export async function handler(): Promise<{ ok: true }> {
         )
     }
     return { ok: true }
+}
+
+/**
+ * The four auth settings the single-tenancy step reads, and no other: the Migrator uses nothing else of `params.auth`,
+ * so a setting of the server's alone (a second factor's scope, the people directory) never fails a migration.
+ */
+const PROVISIONING_ENV = ['AUTH_TENANCY', 'AUTH_TENANT_SLUG', 'AUTH_ORG_SOURCE', 'AUTH_HOME_ORG_SLUG'] as const
+
+function provisioningEnv(env: Readonly<Record<string, string | undefined>>): Record<string, string | undefined> {
+    return Object.fromEntries(PROVISIONING_ENV.map((name) => [name, env[name]]))
 }
 
 /** The migrating owner's connection, through the transport the deployment chose. */

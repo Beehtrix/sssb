@@ -66,47 +66,48 @@ const TRANSPORTS: Record<'pg' | 'data-api', (login: Login) => Opened> = {
 /**
  * A fresh, empty database, and the login that migrates it: the superuser, or a non-superuser owner made for it as the
  * owner pass makes one (LOGIN CREATEROLE CREATEDB, the creator's ADMIN on `app_user` and the app's named roles where
- * they exist), who creates the database and so owns what its migrations make. `teardown` drops both.
+ * they exist), who creates the database and so owns what its migrations make. `teardown` drops both; a setup that fails
+ * part way runs it too, so a reused server keeps no role that may log in.
  */
 async function freshDatabase(as: 'superuser' | 'owner'): Promise<{ login: Login; teardown(): Promise<void> }> {
     const stamp = `${Date.now()}_${randomUUID().slice(0, 8)}`
     const database = `sssb_single_tenancy_${as}_${stamp}`
+    const owner = `sssb_tenancy_owner_${stamp}`
     const admin = server.connectAsSuperuser(server.maintenanceDatabase)
-    if (as === 'superuser') {
-        await server.recreateDatabase(database)
-        return {
-            login: { ...server.superuser, database },
-            teardown: async () => {
-                await sql`DROP DATABASE IF EXISTS ${sql.id(database)} WITH (FORCE)`.execute(admin)
-                await admin.destroy()
-            },
+    const teardown = async () => {
+        try {
+            await sql`DROP DATABASE IF EXISTS ${sql.id(database)} WITH (FORCE)`.execute(admin)
+            if (as === 'owner') await dropPassRole(admin, owner)
+        } finally {
+            await admin.destroy()
         }
     }
-    const owner = `sssb_tenancy_owner_${stamp}`
-    const login = { user: owner, password: randomUUID(), database }
-    await sql`CREATE ROLE ${sql.id(owner)} LOGIN CREATEROLE CREATEDB NOSUPERUSER PASSWORD ${sql.lit(login.password)}`.execute(
-        admin,
-    )
-    await grantAppRoles(admin, owner, await appRoles())
-    const appUser = await sql<{
-        n: number
-    }>`SELECT count(*)::int AS n FROM pg_roles WHERE rolname = 'app_user'`.execute(admin)
-    if (appUser.rows[0]!.n > 0) {
-        await sql`GRANT app_user TO ${sql.id(owner)} WITH ADMIN TRUE, INHERIT FALSE, SET FALSE`.execute(admin)
-    }
-    const bootstrap = server.connect({ ...login, database: server.maintenanceDatabase })
     try {
-        await sql`CREATE DATABASE ${sql.id(database)}`.execute(bootstrap)
-    } finally {
-        await bootstrap.destroy()
-    }
-    return {
-        login,
-        teardown: async () => {
-            await sql`DROP DATABASE IF EXISTS ${sql.id(database)} WITH (FORCE)`.execute(admin)
-            await dropPassRole(admin, owner)
-            await admin.destroy()
-        },
+        if (as === 'superuser') {
+            await server.recreateDatabase(database)
+            return { login: { ...server.superuser, database }, teardown }
+        }
+        const login = { user: owner, password: randomUUID(), database }
+        await sql`CREATE ROLE ${sql.id(owner)} LOGIN CREATEROLE CREATEDB NOSUPERUSER PASSWORD ${sql.lit(login.password)}`.execute(
+            admin,
+        )
+        await grantAppRoles(admin, owner, await appRoles())
+        const appUser = await sql<{
+            n: number
+        }>`SELECT count(*)::int AS n FROM pg_roles WHERE rolname = 'app_user'`.execute(admin)
+        if (appUser.rows[0]!.n > 0) {
+            await sql`GRANT app_user TO ${sql.id(owner)} WITH ADMIN TRUE, INHERIT FALSE, SET FALSE`.execute(admin)
+        }
+        const bootstrap = server.connect({ ...login, database: server.maintenanceDatabase })
+        try {
+            await sql`CREATE DATABASE ${sql.id(database)}`.execute(bootstrap)
+        } finally {
+            await bootstrap.destroy()
+        }
+        return { login, teardown }
+    } catch (error) {
+        await teardown().catch(() => undefined)
+        throw error
     }
 }
 
@@ -194,6 +195,35 @@ describe.each(['pg', 'data-api'] as const)('the single-tenancy step through the 
         },
     )
 
+    test('refuses a slug that names no row where others exist, and makes nothing', async () => {
+        const fresh = await freshDatabase('owner')
+        const { port, close } = TRANSPORTS[transport](fresh.login)
+        try {
+            await migratorRun(port)
+            const before = await rows(port.getDb())
+            // A changed or mistyped home org slug: the tenant holds an org, so a new, empty one would take everyone in.
+            const movedOrg = { ...SETTINGS, orgSource: { ...SETTINGS.orgSource, homeOrgSlug: 'annex' } }
+            await expect(migratorRun(port, movedOrg)).rejects.toThrow(
+                /AUTH_HOME_ORG_SLUG is "annex", but tenant "harbor" holds the orgs "depot"/,
+            )
+            // A changed tenant slug: the database holds a tenant, so a new, empty one would take everyone in.
+            const movedTenant = { ...SETTINGS, tenancy: { kind: 'single' as const, tenantSlug: 'lakeside' } }
+            await expect(migratorRun(port, movedTenant)).rejects.toThrow(
+                /AUTH_TENANT_SLUG is "lakeside", but the database's tenants are "harbor"/,
+            )
+            expect(await rows(port.getDb())).toEqual(before)
+            // A tenant an operator inserted by hand, with no org yet, gets its home org.
+            await port.getDb().insertInto('tenants').values({ slug: 'lakeside', name: 'Lakeside' }).execute()
+            expect(await migratorRun(port, movedTenant)).toEqual({
+                tenant: { slug: 'lakeside', row: 'kept' },
+                homeOrg: { slug: 'depot', row: 'created' },
+            })
+        } finally {
+            await close()
+            await fresh.teardown()
+        }
+    })
+
     test('makes nothing under any other auth settings', async () => {
         const fresh = await freshDatabase('superuser')
         const { port, close } = TRANSPORTS[transport](fresh.login)
@@ -226,4 +256,45 @@ test("is the migrating owner's to run: app_user, inside a tenant's transaction, 
         await close()
         await fresh.teardown()
     }
+})
+
+describe('the single-tenancy step on pg, under failure and contention', () => {
+    test('makes neither row when the second insert fails', async () => {
+        const fresh = await freshDatabase('superuser')
+        const { port, close } = TRANSPORTS.pg(fresh.login)
+        try {
+            await port.migrateToLatest()
+            await sql`
+                CREATE FUNCTION refuse_org() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN RAISE EXCEPTION 'no org today'; END $$`.execute(port.getDb())
+            await sql`CREATE TRIGGER refuse_org BEFORE INSERT ON organizations FOR EACH ROW EXECUTE FUNCTION refuse_org()`.execute(
+                port.getDb(),
+            )
+            await expect(provisionSingleTenancy(port.getDb(), SETTINGS)).rejects.toThrow(/no org today/)
+            expect(await rows(port.getDb())).toEqual({ tenants: [], orgs: [] })
+        } finally {
+            await close()
+            await fresh.teardown()
+        }
+    })
+
+    test('two runs at once make each row once', async () => {
+        const fresh = await freshDatabase('owner')
+        const { port, close } = TRANSPORTS.pg(fresh.login)
+        try {
+            await port.migrateToLatest()
+            const results = await Promise.all([
+                provisionSingleTenancy(port.getDb(), SETTINGS),
+                provisionSingleTenancy(port.getDb(), SETTINGS),
+            ])
+            expect(results.map((result) => result?.tenant.row).sort()).toEqual(['created', 'kept'])
+            expect(results.map((result) => result?.homeOrg.row).sort()).toEqual(['created', 'kept'])
+            const after = await rows(port.getDb())
+            expect(after.tenants.map((t) => t.slug)).toEqual(['harbor'])
+            expect(after.orgs.map((o) => o.slug)).toEqual(['depot'])
+        } finally {
+            await close()
+            await fresh.teardown()
+        }
+    })
 })

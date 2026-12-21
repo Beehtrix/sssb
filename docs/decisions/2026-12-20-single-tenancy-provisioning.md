@@ -19,6 +19,16 @@ hand. The Migrator now makes them, after its migrations (`packages/kit/src/db/si
   needs its org rows bound to the provider's organizations by an operator (cutover row `auth-org-binding`), so a tenant
   row alone would not make it ready to sign in to; it keeps the manual step, as the issue scoped it. A multi tenancy
   names no row.
+- **It fills an empty tenancy, and fails on a changed slug.** A review found that "make the row if it is missing" turns
+  a changed or mistyped `homeOrgSlug` on a running deployment into a new, empty team that everyone then signs in to,
+  away from their data, with no error anywhere: the rule `auth-tenancy.ts` keeps, that a half-configured deployment
+  fails rather than quietly changing who sees what, would be broken by the Migrator. So the tenant is made only in a
+  database with no tenant, and the home org only in a tenant with no org; a slug that names no row where others exist
+  throws, naming what exists, and the deploy fails until the setting or the rows are put right. A deliberate move to a
+  new slug inserts its row by hand first.
+- **The Migrator reads only the four settings.** `authSettings` is given `AUTH_TENANCY`, `AUTH_TENANT_SLUG`,
+  `AUTH_ORG_SOURCE` and `AUTH_HOME_ORG_SLUG` and nothing else of the environment, so a migrator whose own infra also
+  hands it a setting of the server's alone (a second factor's scope) is never refused over it.
 - **A new row is named by its slug, and an existing row is never changed.** No setting carries a display name, and
   adding one (`params.auth.tenantName`, `homeOrgName`) would grow `params.auth`, `SssbApp`'s validation and the boot
   check for a value an operator sets once. The header names the home org by its row's name, so the cutover row says to

@@ -155,4 +155,13 @@ describe('the migrator handler and a single tenancy (safeinsights/sssb#1134)', (
         expect(h.urls).toEqual([])
         expect(h.steps).toEqual([])
     })
+
+    test("reads none of the server's other auth settings, so a stray one never fails a migration", async () => {
+        pg()
+        vi.stubEnv('AUTH_SECOND_FACTOR_ORGS', 'ops')
+        vi.stubEnv('AUTH_PEOPLE_DIRECTORY', 'nobody')
+        vi.stubEnv('AUTH_TENANT_METADATA_KEY', 'not.a.key')
+        expect(await handler()).toEqual({ ok: true })
+        expect(h.steps).toEqual(['migrate', 'provision'])
+    })
 })
