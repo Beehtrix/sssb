@@ -431,7 +431,9 @@ async function waitUntil(done: () => boolean, ms: number): Promise<void> {
  */
 export function reloadEndedATour(): boolean {
     const marker = readResumeMarker()
-    return marker !== null && marker.pageLoad !== PAGE_LOAD_ID
+    // As the engine reads it: a marker of a tour the app no longer registers is no tour to end.
+    if (marker === null || !appTours.some((candidate) => candidate.id === marker.tourId)) return false
+    return marker.pageLoad !== PAGE_LOAD_ID
 }
 
 function readResumeMarker(): ResumeMarker | null {

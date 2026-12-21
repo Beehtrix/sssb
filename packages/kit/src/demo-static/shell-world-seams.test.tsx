@@ -3,7 +3,7 @@ import { loadAppMessages } from '@sssb/app-config/messages'
 import { NextIntlClientProvider } from 'next-intl'
 import { act, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { totpCode } from '../core/totp'
 import type { DemoWorldOptions } from './contracts'
 import enFramework from '../i18n/messages/en.json'
@@ -18,6 +18,17 @@ import { useDemoWorld } from './world'
  */
 
 type World = ReturnType<typeof useDemoWorld>
+
+// The fixture registers no tours: a reload's tour is one the app registers, so a test registers one here.
+const registered: { tours: unknown[] } = { tours: [] }
+vi.mock('@sssb/app-config/tours', () => ({
+    get tours() {
+        return registered.tours
+    },
+}))
+const WALK = { id: 'fixture-walk', titleKey: 'fixture.walk', summaryKey: 'fixture.walkSummary', steps: [] }
+
+const DAY_MS = 86_400_000
 type Welcome = DemoShellProps['welcome']
 
 const LIMITED = 'fixture-limited'
@@ -27,6 +38,8 @@ afterEach(() => {
     for (const unmount of unmounts.splice(0)) act(unmount)
     window.location.hash = ''
     window.sessionStorage.clear()
+    window.localStorage.clear()
+    registered.tours = []
 })
 
 async function mount({
@@ -162,6 +175,22 @@ describe('who just signed out', () => {
     })
 })
 
+describe('who just signed out, once they are gone', () => {
+    it('is nobody once erased', async () => {
+        const { world } = await mount({ welcome: backAs })
+        await run(() => world.current.signIn('fixture-steward'))
+        await run(() => world.current.personalData.requestEraseFor('fixture-crew'))
+        await run(() => world.current.signOut())
+        await run(() => world.current.signIn('fixture-crew'))
+        await run(() => world.current.signOut())
+        expect(world.current.signedOutPerson?.id).toBe('fixture-crew')
+        // The erasure runs on the world clock, while nobody is signed in.
+        await run(() => world.current.clock.advance(60 * DAY_MS))
+        expect(world.current.allPeople.map((p) => p.id)).not.toContain('fixture-crew')
+        expect(world.current.signedOutPerson).toBeNull()
+    })
+})
+
 describe("a reset that waits for the app's own world", () => {
     it("answers once the app's onReset has settled, and answers nothing for a synchronous one", async () => {
         let release: () => void = () => undefined
@@ -184,6 +213,31 @@ describe("a reset that waits for the app's own world", () => {
         expect(answer).toBeUndefined()
     })
 
+    it("leaves the Snapshots tab usable when the app's reset throws", async () => {
+        let fail = true
+        window.localStorage.setItem('app-simulator-collapsed', 'false')
+        window.localStorage.setItem('app-simulator-tab', 'snapshots')
+        const { byId } = await mount({
+            options: {
+                onReset: () => {
+                    if (fail) throw new Error('the app failed')
+                },
+            },
+        })
+        expect(byId('snapshots-reset')?.hasAttribute('disabled')).toBe(false)
+        await run(() => byId('snapshots-reset')!.click())
+        await run(() => {
+            try {
+                byId('snapshots-reset-confirm')!.click()
+            } catch {
+                // the app's throw, which is the app's to see
+            }
+        })
+        fail = false
+        await settle()
+        expect(byId('snapshots-reset')?.hasAttribute('disabled')).toBe(false)
+    })
+
     it("settles when the app's reset rejects", async () => {
         const { world } = await mount({ options: { onReset: () => Promise.reject(new Error('the app failed')) } })
         let settled = false
@@ -194,12 +248,27 @@ describe("a reset that waits for the app's own world", () => {
 
 describe('a reload that ended a tour', () => {
     it("lands on the welcome page, not the tour's address", async () => {
+        registered.tours = [WALK]
         // A tour another page load left mid-way, at a page that asks a signed-out visitor to sign in.
-        window.sessionStorage.setItem('app-simulator-tour', JSON.stringify({ tourId: 'any', idx: 2, pageLoad: 'gone' }))
+        window.sessionStorage.setItem(
+            'app-simulator-tour',
+            JSON.stringify({ tourId: 'fixture-walk', idx: 2, pageLoad: 'gone' }),
+        )
         window.location.hash = '#/dashboard'
         const { byId } = await mount()
         expect(window.location.hash).toBe('#/')
         expect(byId('welcome')).not.toBeNull()
+    })
+
+    it('keeps the route under a marker of a tour the app no longer registers', async () => {
+        // The engine leaves such a marker where it is: it must not send every later visit to the welcome page.
+        window.sessionStorage.setItem(
+            'app-simulator-tour',
+            JSON.stringify({ tourId: 'gone', idx: 0, pageLoad: 'gone' }),
+        )
+        window.location.hash = '#/somewhere?x=1'
+        await mount()
+        expect(window.location.hash).toBe('#/somewhere?x=1')
     })
 
     it('keeps the route of a page load no tour ended', async () => {
@@ -243,6 +312,22 @@ describe("a welcome function's signIn", () => {
         })
         await run(() => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
         expect(world.current.person?.id).toBe(LIMITED)
+    })
+
+    it('drops the code step when the world is reset under it', async () => {
+        const { world, byId } = await mount({ welcome: backAs })
+        await run(() => world.current.signIn(LIMITED))
+        await run(async () => {
+            const started = await world.current.secondFactorClient.startAuthenticator()
+            if (started.status !== 'done') throw new Error('could not start')
+            await world.current.secondFactorClient.confirmAuthenticator(totpCode(started.value.secret, Date.now()))
+        })
+        await run(() => world.current.signOut())
+        await run(() => byId('back-as')!.click())
+        expect(byId('second-factor-step')).not.toBeNull()
+        await run(() => world.current.resetWorld())
+        expect(byId('second-factor-step')).toBeNull()
+        expect(byId('welcome')).not.toBeNull()
     })
 })
 

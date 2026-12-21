@@ -373,8 +373,9 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     const tRoot = useTranslations()
 
     const [person, setPerson] = useState<SeedPerson | null>(null)
-    // Who signed out last: read only while nobody is signed in (`signedOutPerson` below), so a sign-in needs no clearing.
-    const [lastSignedOut, setLastSignedOut] = useState<SeedPerson | null>(null)
+    // Who signed out last, by id: read only while nobody is signed in (`signedOutPerson` below), so a sign-in needs no
+    // clearing, and looked up each render, so a person erased or removed since is nobody to offer back.
+    const [lastSignedOut, setLastSignedOut] = useState<string | null>(null)
     // Each person's second factor, in memory (the twin of the simulated provider's store): a change re-renders the world.
     const [secondFactors] = useState(() => createDemoSecondFactors())
     const [, secondFactorsChanged] = useReducer((version: number) => version + 1, 0)
@@ -2209,7 +2210,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
 
     function signOut() {
         if (person) secondFactors.endSession(person.id)
-        if (person) setLastSignedOut(person)
+        if (person) setLastSignedOut(person.id)
         setPerson(null)
         setInvitedViewpoint(null)
         go('')
@@ -2613,7 +2614,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         authenticatorCode,
         demoFillSources,
         signOut,
-        signedOutPerson: person === null ? lastSignedOut : null,
+        signedOutPerson: person === null ? (allPeople.find((p) => p.id === lastSignedOut) ?? null) : null,
+        awaitsCode: (personId: string) => secondFactors.signInChallenge(personId) !== null,
         saveProfile,
 
         blockingAgreement,

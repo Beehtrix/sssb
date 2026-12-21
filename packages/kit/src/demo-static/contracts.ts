@@ -337,6 +337,11 @@ export interface DemoWorld {
      * anybody has signed out. `DemoShell` hands it to the app's `welcome` and `signedOut` screens, for a "back as …".
      */
     signedOutPerson: SeedPerson | null
+    /**
+     * Whether signing this person in asks for a code (they have an authenticator app). `DemoShell` drops a code step it
+     * shows once this is false: after a reset, say, which takes every authenticator away.
+     */
+    awaitsCode: (personId: string) => boolean
     saveProfile: (values: { name: string }) => void
 
     // Access gates (the twin of the protected layout's gate evaluation).

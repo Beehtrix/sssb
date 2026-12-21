@@ -423,12 +423,23 @@ export function DemoShell({
     // A reset whose app rows are still coming back (`onReset` answered a promise): the Snapshots tab shows the world busy,
     // as for a preset's load, and a later load or reset takes the busy state over, as one load does another's.
     const [resetting, setResetting] = useState(false)
-    function reset(): Promise<void> {
+    /** Resets the world, the app's rows too: answers whether this reset is still the latest once they are back. */
+    function reset(): Promise<boolean> {
         const mine = (loadSeq.current += 1)
         setBusyPreset(null)
         setResetting(true)
-        return Promise.resolve(world.resetWorld()).finally(() => {
-            if (loadSeq.current === mine) setResetting(false)
+        const latest = () => loadSeq.current === mine
+        let answered: void | Promise<void>
+        try {
+            answered = world.resetWorld()
+        } catch (error) {
+            // An app's `onReset` that throws: the tab is not left busy for good, and the throw is the app's to see.
+            if (latest()) setResetting(false)
+            throw error
+        }
+        return Promise.resolve(answered).then(() => {
+            if (latest()) setResetting(false)
+            return latest()
         })
     }
     // A reload that ended a tour (this world lives in the page, so the engine ends it rather than resume it into a world
@@ -445,10 +456,7 @@ export function DemoShell({
         onSnapshot: async (snapshot) => {
             const start = resolveWorldStart(snapshot, presets)
             // The tour starts once the app's own rows are back too, as from a preset.
-            if (start.kind === 'reset') {
-                await reset()
-                return true
-            }
+            if (start.kind === 'reset') return reset()
             if (start.kind === 'preset') return loadPreset(start.preset.id)
             return false
         },
@@ -571,10 +579,21 @@ export function DemoShell({
         factors: readonly [SecondFactor, ...SecondFactor[]]
         /** Too many wrong codes: the world refuses every code now, which the step's own error would not say. */
         lockedOut?: boolean
+        /** The Simulator's viewpoint when it began: a switch of the People tab's (to an invited person, say) drops it. */
+        viewpoint: string | null
     } | null>(null)
     // It belongs to the route it was asked at, and to nobody being signed in: anything else drops it, so it is not shown
     // again by a later visit to the route (a state change while rendering, which React re-renders at once).
-    if (codeStep !== null && (person !== null || codeStep.route !== route)) setCodeStep(null)
+    // Nor once the world asks no code of that person (a reset took their authenticator away), nor across a switch.
+    if (
+        codeStep !== null &&
+        (person !== null ||
+            codeStep.route !== route ||
+            codeStep.viewpoint !== world.viewpoint ||
+            !world.awaitsCode(codeStep.personId))
+    ) {
+        setCodeStep(null)
+    }
 
     const signInScreen = (
         <SignInScreen
@@ -600,7 +619,7 @@ export function DemoShell({
         signIn: (pickedId) => {
             const challenge = world.signIn(pickedId, returnTo(pickedId))
             const [first, ...rest] = challenge ? challenge.secondFactor : []
-            if (first) setCodeStep({ personId: pickedId, route, factors: [first, ...rest] })
+            if (first) setCodeStep({ personId: pickedId, route, factors: [first, ...rest], viewpoint: world.viewpoint })
         },
         signedOutPerson: world.signedOutPerson,
     }
