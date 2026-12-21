@@ -64,7 +64,7 @@ team, which an app's role does not change. Decided:
   own logins can pass a `spend` without publishing one. An app's own login keeps the 0.38.0 shape: its approvals are
   its own rows, which a revocation of SSSB's cannot find.
 - **The 0.38.0 release notes are not edited.** They are the published record of that release, and no release's notes
-  have been edited after it. The new changeset says the 0.38.0 limit is lifted, and the guide's topic drops the caveat.
+  have been edited after it. The new changeset says the 0.38.0 limit is lifted, and the guide's topic narrows the caveat to what the app decides itself.
 - **What is proved where.** The contract proofs (`personal-tokens-proofs.ts`, every driver and the owner pass) hold a
   mint open before and after its insert, and an app's transaction open after its revocation, and were seen to fail
   with each part taken out (the revocation's lock; the cancellations; the command-line and the device approvals'
