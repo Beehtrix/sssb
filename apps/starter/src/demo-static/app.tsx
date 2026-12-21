@@ -61,6 +61,8 @@ export function StaticDemoApp({ locale, onLocaleChange }: { locale: Locale; onLo
                     onAdd={async (title) => {
                         const id = crypto.randomUUID()
                         setItems((prev) => [{ id, title, tenantSlug: tenant.slug, orgSlug: activeOrgSlug }, ...prev])
+                        // The audit row the server's route writes, on the demo's activity page.
+                        world.logAudit('item.created', 'Item', id)
                     }}
                 />
             </DashboardScreen>

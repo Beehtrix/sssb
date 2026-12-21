@@ -654,6 +654,10 @@ Then:
   rest of the seam (the plugin's commands list all of them).
 - \`/sssb:upgrade\`: move to a new release; \`/sssb:verify\` and \`/sssb:pre-pr\`: before you push.
 
+Where the plugin is not installed (a headless or cloud agent, say), each command is a file of plain instructions in
+SSSB's repository: \`https://github.com/<repo>/blob/<ref>/plugins/sssb/commands/<name>.md\`, with \`<repo>\` and
+\`<ref>\` as \`.claude/settings.json\` declares them for the \`sssb\` marketplace.
+
 ## This workspace
 
 Your own rules go here: what the app is for, its domain's vocabulary, and the conventions your team keeps.
@@ -793,6 +797,7 @@ ${
 }- Add a \`LICENSE\` of your choice.
 - The workflow runs on pushes to \`main\`, and its secret scan fails a pull request unless the default branch is one
   it names: if yours differs, name it in \`on.push.branches\` and in the \`secret-scan\` job's \`PUSH_BRANCHES\`.
+  \`sssb doctor\` reports the two differing.
 
 ## Upgrading SSSB
 

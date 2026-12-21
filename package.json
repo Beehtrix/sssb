@@ -145,7 +145,7 @@
                 "docs/releases/",
                 ".claude/future-tasks/resolved/",
                 ".claude/worktrees/",
-                "docs/adoption-probes/"
+                "docs/agent-trials/"
             ],
             "referenceApps": [
                 "showcase",
@@ -160,6 +160,7 @@
                 "packages/kit/src/guide/notifications.md": "apps/starter",
                 "packages/kit/src/guide/personal-data.md": "apps/starter",
                 "packages/kit/src/guide/second-factor.md": "apps/starter",
+                "packages/kit/src/guide/simulator.md": "apps/starter",
                 "packages/kit/src/guide/teams-and-audit.md": "apps/starter",
                 "packages/kit/src/guide/tests-and-dev-loop.md": "apps/starter",
                 "packages/kit/src/guide/ui.md": "apps/starter",

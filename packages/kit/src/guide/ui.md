@@ -51,6 +51,26 @@ Read this before writing a screen, a page, copy, the theme, the page frame, time
   node rendered inside its theme provider on every screen. Layers by z-index: Mantine's own at 100 to 400 (app, modal,
   popover, overlay); the Simulator (pill, panel, coachmark) and the demo badge at 1000; a running tour at 1100 to 1300.
   Keep yours below 1000, so the Simulator and a tour stay on top.
+- The static demo's world has seams for a demo of your own, so it needs no copy of its own state. `DemoShell`'s
+  `welcome` may be a function, rendered as a component, told who just signed out (`signedOutPerson`) and given a
+  `signIn`, as `signedOut` is, for a "back as …"; a reload that ended a tour lands on it. `useDemoWorld({ onReset })`
+  may answer a promise, for a world of yours that takes a while to rebuild: `resetWorld()` then answers one, and a
+  preset's load, a tour that starts from a reset and the Snapshots tab wait for it. `markNotificationsRead(ids)` reads
+  the notices it names, and every one without ids.
+- A component of yours that reacts to a guided tour reads it with `useRunningTour()`
+  (`@sssb/kit/demo-static/tour/running-tour`): `{ id, step, total }` as the tour bar shows it (`step` is 0 on the
+  tour's opening page), or null, on both simulated hosts, and null in a real build, which the import is safe in. It may
+  read null for a moment while a host remounts the engine, so carry on after a tour from `DemoShell`'s
+  `onTourEnd({ tourId, finished })`, which runs after the commit that ends it (`finished` only for Next on the last
+  step) and may `startTour` the next one, never from the hook going null. Never read the engine's sessionStorage or
+  watch its bar instead; the bar carries the running tour's id as `data-tour-id` for your specs and styles, once the
+  tour runs (while its world is being prepared the bar is up without it, and `useRunningTour()` reads null). On a
+  show-only step (a `spotlight`, and no `advance` or `switchTo`), a click in the light is Next, and a link, button or
+  other control inside the light gets the click, as the tour's own presses do (a `click` event, not a pointer press,
+  so a control that acts on `pointerdown` or checks `isTrusted` does nothing), and so does one in a menu or dialog
+  that the click opens within a second; a field asks, since the tour holds the keyboard. A move the control makes
+  within the page takes it off the tour's path, and the bar offers the way back; one that leaves the page is asked
+  about first in the static demo, as a reload is there. A control that changes the world without moving (a Delete, a create) changes it under the tour, which carries on and may miss later: light no such control on a show-only step.
 - Screens are router-agnostic: they live in `src/components`, and the files under `src/app` are thin wrappers with no
   logic, so the `file://` static demo still builds.
 - The signed-in page frame (the header, a sidebar, whatever surrounds the page) is one component,

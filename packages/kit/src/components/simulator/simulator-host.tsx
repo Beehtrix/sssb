@@ -326,10 +326,24 @@ export function SimulatorHost({
         shownMailQuery.current = mailQuery
     }, [mailQuery])
 
+    // Whether the host is mounted: a notice pushed after it unmounts (an action's answer arriving late), and the timer that
+    // takes a notice down when it fires after (on a page torn down at the end of a test file), set no state of a host that
+    // is gone (safeinsights/sssb#1147). A flag, not cleared timers: React's rehearsal of an unmount in development
+    // (StrictMode) mounts the host again, and a notice whose timer it cleared would stay up for good.
+    const noticesLive = useRef(true)
+    useEffect(() => {
+        noticesLive.current = true
+        return () => {
+            noticesLive.current = false
+        }
+    }, [])
     const pushNotice = useCallback((text: string) => {
+        if (!noticesLive.current) return
         const id = (noticeSeq.current += 1)
         setNotices((prev) => [...prev, { id, text }])
-        setTimeout(() => setNotices((prev) => prev.filter((notice) => notice.id !== id)), NOTICE_MS)
+        setTimeout(() => {
+            if (noticesLive.current) setNotices((prev) => prev.filter((notice) => notice.id !== id))
+        }, NOTICE_MS)
     }, [])
 
     const refresh = useCallback(async () => {

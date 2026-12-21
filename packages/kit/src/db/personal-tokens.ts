@@ -3,7 +3,10 @@ import type { Credential } from '../core/abilities'
 import { DEFAULT_PERSONAL_TOKEN_CAP, PERSONAL_TOKENS_MAX_LIVE, type PersonalTokenCap } from '../core/personal-token-cap'
 import type { DbPort } from '../ports/db'
 import { recordAuditEventIn, recordAuditEventsIn } from './audit'
+import { deleteCliLoginCodesOfIn } from './cli-login-codes'
+import { deleteApprovedDeviceLoginsOfIn } from './device-logins'
 import { currentInstant, family } from './family'
+import { personalTokenLockKey } from './personal-token-lock'
 import type { DB } from './schema'
 
 /**
@@ -123,6 +126,14 @@ export interface NewPersonalToken {
      * `personalTokens`, ../core/personal-token-cap-seam.ts). Absent: SSSB's own, {@link PERSONAL_TOKENS_MAX_LIVE}, refused.
      */
     cap?: PersonalTokenCap
+    /**
+     * For a token a login issues: spends the approval it is issued from (a command-line code, a device login), on the
+     * mint's own transaction, once the person's lock is held and before anything is stored, and answers whether the
+     * approval was still there to spend. False stores nothing (`'spent'`). So an approval is spent and its token made
+     * in one transaction, which {@link revokePersonalTokensIn} cannot fall between: it takes the same lock, and cancels
+     * the approvals it finds.
+     */
+    spend?: (trx: Transaction<DB>) => Promise<boolean>
 }
 
 export { PERSONAL_TOKENS_MAX_LIVE }
@@ -151,26 +162,31 @@ const DAY_MS = 86_400_000
  * `last_used_at`, or `created_at` for a token never used. Each revocation has its `personal-token.revoked` audit row,
  * under the minting actor, with reason `cap`. A cap lowered since the person minted leaves them that many fewer.
  *
- * Mints of one person in one team take turns: the first statement after the tenant scope's own waits for a transaction-scoped
- * advisory lock keyed on the tenant, the team and the person, so two mints at the same instant cannot both pass a cap
- * that only one fits under, and two revocations cannot each keep a token the other revoked to make room for. The same
+ * Mints of one person take turns: the first statement after the tenant scope's own waits for a transaction-scoped
+ * advisory lock keyed on the tenant and the person ({@link personalTokenLockKey}), so two mints at the same instant
+ * cannot both pass a cap that only one fits under, and two revocations cannot each keep a token the other revoked to
+ * make room for; and {@link revokePersonalTokensIn}, which takes the same lock, revokes every token a mint before it
+ * stored, while a mint after it starts once it has committed. The same
  * statement sets `idle_in_transaction_session_timeout`, as the people directory's sightings do
  * (./people-directory.ts), so a server frozen before its commit is cut off within seconds, releasing the lock, long
  * before an erasure's settle pass runs the eraser again; nothing another request waits on is held before then. The
- * insert that follows checks the erasure, the caps and the deadline in its own source.
+ * insert that follows checks the erasure, the caps and the deadline in its own source. A login's `spend` runs between
+ * the two, and `'spent'` answers one whose approval was gone: spent by another trade, or cancelled by a revocation.
  *
  * A team of another tenant is refused by the foreign key (0039's pair), so `orgId` must be the tenant's.
  */
 export async function insertPersonalToken(
     db: DbPort,
     token: NewPersonalToken,
-): Promise<PersonalTokenRow | 'erasing' | 'too-many' | 'late'> {
+): Promise<PersonalTokenRow | 'erasing' | 'too-many' | 'late' | 'spent'> {
     const { tenantId, orgId, userId } = token
     const cap = token.cap ?? DEFAULT_PERSONAL_TOKEN_CAP
     const deadline = new Date(Date.now() + MINT_DEADLINE_MS)
     const since = new Date(Date.now() - DAY_MS)
     return db.withTenant(tenantId, async (trx) => {
-        await family.lockKey(trx, `sssb.personal-token-mint ${tenantId} ${orgId} ${userId}`)
+        await family.lockKey(trx, personalTokenLockKey(tenantId, userId))
+        // Committed with what follows, whatever it stores: an approval a refusal answers is spent, as before.
+        if (token.spend && !(await token.spend(trx))) return 'spent'
         const source = trx
             .selectNoFrom((eb) => [
                 eb.cast<string>(eb.val(tenantId), 'uuid').as('tenant_id'),
@@ -677,9 +693,29 @@ const CODE = /^[a-z][a-z0-9-]{0,31}$/
  * (reason `app`, with the app's `code`) commit with the app's own change, or roll back with it. Returns how many it
  * revoked. An expired token is left as it is: it acts as nobody.
  *
- * It revokes the tokens that exist when it runs. A mint another transaction has not yet committed, and a command-line
- * or device login the person approved and has not yet traded, still make a live token afterwards
- * (safeinsights/sssb#1124), so a route that a token may call checks the app's role when it is used, too.
+ * Nothing made for the person before it outlives it (safeinsights/sssb#1124). It first takes the person's lock, which
+ * each of their mints and login approvals holds until it commits ({@link personalTokenLockKey}): a mint in flight
+ * commits first and its token is revoked here, and one that has not reached the lock yet waits for the app's
+ * transaction to end, and so mints after the app's change, as a mint the person starts later would. In the same scope
+ * it cancels the person's logins approved and not yet traded, deleting their command-line codes and their approved
+ * device logins (the command-line trade then answers `invalid-grant`, and the device poll `invalid_grant`). A login's
+ * trade spends its approval and makes the token in one transaction under the same lock, so none falls between. It
+ * writes no audit row for a cancelled login. Its UPDATE sees a token a mint committed while it waited because each
+ * statement reads anew under READ COMMITTED, Postgres's default, which the app's transaction must keep.
+ *
+ * It cannot reach what the app decided itself: a mint the app let through on its own role, already past that check
+ * and waiting on the lock, still mints after the change, and a login the app approves itself is the app's to cancel
+ * in the same transaction. So a route a token may call still checks the app's role when the token is used.
+ *
+ * Its lock comes after whatever the app's transaction has already locked, so the app's transaction can wait on a
+ * mint of the person; that mint waits on nothing the app holds unless the app has locked a row the mint touches (the
+ * team's or the tenant's row, `FOR UPDATE` or by deleting it, which the mint's foreign keys read), and then Postgres
+ * finds the cycle and aborts one of the two with a deadlock error (40P01) within its `deadlock_timeout`: no hang
+ * between database transactions. Two app transactions that revoke the same two people in opposite orders are such a
+ * cycle too. The person's mints and approvals wait, with nothing to bound the wait, while the app's transaction runs
+ * after it: call it last, and never mint for the person inside the same transaction (`issuePersonalToken` opens a
+ * transaction of its own, which would wait on this one, a wait Postgres cannot see). It leaves the transaction's idle
+ * timeout as the app set it.
  *
  * Call it inside `db.withTenant(tenantId, async (trx) => …)`, after the route has authorized the change it belongs to;
  * it takes no tenant, since the tenant is the transaction's, and authorizes nothing. Outside a tenant's transaction it
@@ -710,9 +746,14 @@ export async function revokePersonalTokensIn(
     }
     // Refused outside a tenant's transaction, as `recordAuditEventIn`'s row is: a change committed there must not be told
     // that its person had no tokens to revoke.
-    if ((await family.tenantInScope(trx)) === null) {
+    const tenantId = await family.tenantInScope(trx)
+    if (tenantId === null) {
         throw new Error("SSSB: revokePersonalTokensIn runs inside a tenant's transaction (db.withTenant)")
     }
+    // Before the UPDATE reads anything: a mint holding it has committed by the time it is granted, so the UPDATE's
+    // snapshot, taken when it starts, sees its token (READ COMMITTED). The scope is read back as its canonical uuid text,
+    // as the mints' lookups give it, so a transaction scoped by another spelling of the same uuid takes the same lock.
+    await family.lockKey(trx, personalTokenLockKey(tenantId, personId), { boundIdle: false })
     const revoked = await trx
         .updateTable('personal_tokens')
         .set({ revoked_at: family.currentTime(), revoked_reason: 'app' })
@@ -723,6 +764,10 @@ export async function revokePersonalTokensIn(
         .where((eb) => eb.or([eb('expires_at', 'is', null), eb('expires_at', '>', family.currentTime())]))
         .returning(['id', 'org_id'])
         .execute()
+    // After the tokens, as the person eraser (`sssb_erase_person`) takes them, so the two never wait on each other's rows
+    // in opposite orders.
+    await deleteCliLoginCodesOfIn(trx, personId, orgId)
+    await deleteApprovedDeviceLoginsOfIn(trx, personId, orgId)
     for (let at = 0; at < revoked.length; at += AUDIT_ROWS_PER_INSERT) {
         await recordAuditEventsIn(
             db,

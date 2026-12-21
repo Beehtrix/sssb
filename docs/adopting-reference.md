@@ -156,7 +156,8 @@ ends as the signal asked.
   retargeted later was already read in full), and over a push to `main`'s whole history, never every branch
   (`.github/scripts/secret-scan-range.sh` picks the range; a pull request's scan fails unless your default branch is
   one the workflow's `on.push.branches` names, which the step's `PUSH_BRANCHES` repeats. If your default branch is not
-  `main`, name it in both: named in `PUSH_BRANCHES` alone, pull requests pass while its pushes go unscanned), then
+  `main`, name it in both: named in `PUSH_BRANCHES` alone, pull requests pass while its pushes go unscanned;
+  `sssb doctor` reports the two lists differing), then
   `sssb check-gitleaks`
   (fetched from the registry at the version range your root `package.json` gives `@sssb/tools`, so no pnpm command runs
   after the scan), which fails a `.gitleaks.toml` holding anything but `[extend]` and entries scoped to
@@ -327,12 +328,12 @@ These are the parts that take judgement:
 A rename changes what the app is called, not what it shows. In the app the generator writes, four pieces
 of the starter are still reachable by anyone who opens your app or your static demo:
 
-| What survives                                                | Where it lives                                                                                                                                                                                                                                                                                                                                                                                   | Where it shows                                                                                 |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
-| The seed world: two tenants, two teams, 3 people             | `apps/<app>/src/seed/index.ts`                                                                                                                                                                                                                                                                                                                                                                   | every sign-in picker (the app's, the static demo's, the Simulator's People tab); tenant themes |
-| The welcome subtitle                                         | `welcome.subtitle` in `apps/<app>/messages/en.json` + `es.json`                                                                                                                                                                                                                                                                                                                                  | the app's root page AND the static demo's first screen — they share one component              |
-| The Items slice (`pnpm exec sssb remove-items` takes it out) | `apps/<app>/src/components/items-card.tsx`, `apps/<app>/src/app/api/items/route.ts`, `apps/<app>/src/domain/db/items.ts`, the dashboard route's `page.tsx` and `dashboard-glue.tsx` under `apps/<app>/src/app/`, the `Item` case in `apps/<app>/src/app-config/abilities.ts`, the table, migrations and RLS proofs under `apps/<app>/src/app-config/db/`, the `items` namespace in both catalogs | every signed-in person's dashboard                                                             |
-| The static demo's composition root                           | `apps/<app>/src/demo-static/app.tsx`                                                                                                                                                                                                                                                                                                                                                             | the whole `file://` demo: it passes `nav={null}`, the starter's welcome screen and Items card  |
+| What survives                                                | Where it lives                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | Where it shows                                                                                 |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| The seed world: two tenants, three teams, 4 people           | `apps/<app>/src/seed/index.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | every sign-in picker (the app's, the static demo's, the Simulator's People tab); tenant themes |
+| The welcome subtitle                                         | `welcome.subtitle` in `apps/<app>/messages/en.json` + `es.json`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | the app's root page AND the static demo's first screen — they share one component              |
+| The Items slice (`pnpm exec sssb remove-items` takes it out) | `apps/<app>/src/components/items-card.tsx`, `apps/<app>/src/app/api/items/route.ts`, `apps/<app>/src/domain/db/items.ts`, the dashboard route's `page.tsx` and `dashboard-glue.tsx` under `apps/<app>/src/app/`, the `Item` case in `apps/<app>/src/app-config/abilities.ts`, the `item.created` audit verb in `apps/<app>/src/app-config/audit.ts`, the table, migrations and RLS proofs under `apps/<app>/src/app-config/db/`, the `items` and `auditActions` namespaces in both catalogs and in `APP_NAMESPACES` (`apps/<app>/src/app-config/messages.ts`) | every signed-in person's dashboard                                                             |
+| The static demo's composition root                           | `apps/<app>/src/demo-static/app.tsx`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | the whole `file://` demo: it passes `nav={null}`, the starter's welcome screen and Items card  |
 
 None of it fails a gate, which is why it is listed here: a real adopter shipped a product demo that
 opened on the starter's tenants and its Items card, four days after adopting. The team had been
@@ -525,8 +526,8 @@ analyser — and importing one fails
 `pnpm lint` with the rule `sssb/public-surface`, which reads that map directly. Your Playwright specs may import
 less: Node loads a spec without your seam and without compiling anything under `node_modules`, so a spec reaches
 SSSB only through `@sssb/kit/testing/e2e`, which ships compiled and seam-free (today, the webhook signature
-verifier, the TOTP code a second-factor spec types, and the tour walk, `walkTour` and its parts, which `/sssb:new-tour`
-sets up). A spec that needs one of your app's constants reads it from a module that imports nothing from SSSB
+verifier, the TOTP code a second-factor spec types, the tour walk, `walkTour` and its parts, which `/sssb:new-tour`
+sets up, and `registerWebhookEndpoint`, which registers an endpoint through the team page's card). A spec that needs one of your app's constants reads it from a module that imports nothing from SSSB
 but types, as the showcase's pagination spec reads `apps/showcase/src/domain/ticket-page-size.ts`. If you find yourself
 reaching for an internal, that is a signal the capability needs a seam, not a wider fence; if a module
 really is part of the contract and merely has no importer yet, that is an SSSB change, which reaches you in a release
@@ -667,10 +668,14 @@ arrives, or that the engine cannot tell apart (a Next that reset the world), is 
 `select`, `mail` and `jobs`, the Simulator's own data and paths), so there is nothing to wire but one prop:
 `mailFrom="Your Product <support@your.domain>"` on `DemoShell` and on `SimulatorHost` gives the email card its From
 line (with none, it has none). Your own page starts a tour with `startTour(id)` and `useCanStartTour(id)` from
-`@sssb/kit/demo-static/tour/start-tour` (show its button only while `useCanStartTour(id)` is true). `hideSimulator: true`
+`@sssb/kit/demo-static/tour/start-tour` (show its button only while `useCanStartTour(id)` is true); it reads the running
+tour with `useRunningTour()` from `@sssb/kit/demo-static/tour/running-tour`, and `DemoShell`'s `onTourEnd` hears a
+tour's end and whether the viewer finished it. `hideSimulator: true`
 hides the Simulator's pill while the tour runs (the tour bar's Simulator button opens the panel). While a tour runs, a
 shield keeps the viewer's clicks and keys off the app and the panel: a click on what the step's Next would click is
-Next, any other (on a card or its backdrop too) asks whether to leave, Enter is Next and Esc offers to leave; a test of
+Next, and so is a click in a show-only step's light (a `spotlight`, and no `advance` or `switchTo`), but on a control
+inside it, which gets the click as the tour's own presses do (a `click` event, not a pointer press); any other (on a card or its backdrop too, or a field in the light) asks whether to leave, Enter is Next and Esc offers to leave (a show-only step must light no control that changes the
+world, such as a Delete, which the viewer's click would press); a test of
 your own that clicks the app mid-tour must leave the tour first (`tour-exit`). No stage card has a button (the guard's prompt keeps its two): the tour bar's Next
 (`tour-next`) alone moves a tour, holds the focus while a card is up, and says what comes next: Start on the intro page
 (or the intro's `nextKey`), a step's own `nextKey`, Finish on the last step, else Next (and Next while the tour is off
@@ -737,7 +742,7 @@ reference (`apps/<app>/src/app-config/db/migrations/1001_items.ts`, the starter'
 an SSSB change ("Changing SSSB itself" below).
 
 **To remove the Items slice**: `pnpm exec sssb remove-items` from the app's directory (or `--app apps/<app>`), after
-`--dry-run` has told you what it will do. It takes out the card, the route, the query, the ability, the catalog namespace, the
+`--dry-run` has told you what it will do. It takes out the card, the route, the query, the ability, the `item.created` audit verb, the catalog namespaces, the
 dashboard's and the static demo's card and the specs that name Items (the Simulator's e2e spec stays); the
 app typechecks, lints and passes its conformance suite afterwards, which `pack-and-consume` proves on every change. The
 migrations are the one decision it leaves to you: `--drop-migrations` also removes `1001_items`, `1002_items_keyset_index`, the
@@ -780,6 +785,38 @@ the server's page does where your own header is above it). Mount `DemoShell` onc
 would remount it, and with it every screen's state and the Simulator's tour engine. A tour running through such a
 remount resumes its step on the new mount, as after a reload, since only one engine drives the cursor on a page
 (safeinsights/sssb#516); the state the step's script had built on screen is gone.
+
+**A demo that has outgrown one file.** Find what grew first. Two cuts help when the weight is something you want:
+
+- **Ship only the icons you use.** SSSB depends on no icon set. One you add and look up by name (`icons[name]`, a JSON
+  collection) goes into the single file whole. Have a script write a module of just the icons your app names, commit
+  what it writes, and import that.
+- **Build a second, "lite" file** that leaves out one heavy part, for where size matters (a mail attachment, say). Put
+  the part behind a module of its own, import it everywhere by one `@/…` specifier, and swap that for a stand-in in a
+  second config, `apps/<app>/vite.demo-lite.config.ts`:
+
+    ```ts
+    import path from 'node:path'
+    import { staticDemoConfig } from '@sssb/tools/vite'
+
+    export default staticDemoConfig({ appDir: __dirname }).then((config) => ({
+        ...config,
+        resolve: {
+            ...config.resolve,
+            alias: {
+                '@/components/report-chart': path.join(__dirname, 'src/demo-static/report-chart-lite.tsx'),
+                ...config.resolve?.alias,
+            },
+        },
+        build: { ...config.build, outDir: path.join(__dirname, 'dist-demo-lite') },
+    }))
+    ```
+
+    The entry has to come **before** the preset's own, since its `@` alias answers for every `@/…` specifier: passed as
+    `staticDemoConfig`'s `alias` option, which is added after `@`, it does nothing and says nothing. Keep your demo
+    config's other options (`tours: false`, say), run it from a script of its own, and add `dist-demo-lite/` to
+    `.gitignore`. `check:demo-size` measures `dist-demo/index.html` alone: the full demo keeps its
+    budget, and nothing gates the lite file's size, so look at it when the heavy part changes.
 
 **Why the seam holds for an app SSSB has never seen**: in SSSB's repository, `apps/starter/tsconfig.json` includes
 the whole of `packages/kit/src` (minus tests and stories), so `pnpm typecheck` there compiles the ENTIRE framework
@@ -1499,7 +1536,11 @@ older server that migration cannot run. Everything SSSB targets already meets it
 they are in, and which orgs and roles they have. `SssbApp` sets `AUTH_TENANCY`, `AUTH_ORG_SOURCE` and their settings
 from it, and validates them at synth; the framework validates them again at boot. A deployment that does not use
 `SssbApp` sets them itself. Left out, both are the defaults, as every deployment was before the settings existed. Real
-mode seeds nothing: create the tenant and org rows the slugs below name (cutover row `auth-tenancy`).
+mode seeds nothing: under `tenancy: 'single'` with `orgSource: 'fixed'` the Migrator makes the tenant and home org
+rows the two slugs name in an empty tenancy, keeps any that exist, and fails on a slug that names no row where others
+exist, a changed or mistyped setting (a migrator of your own infra needs `AUTH_TENANCY`,
+`AUTH_TENANT_SLUG`, `AUTH_ORG_SOURCE` and `AUTH_HOME_ORG_SLUG`); otherwise create the rows the slugs below name
+(cutover row `auth-tenancy`).
 
 **Where the tenant comes from: `tenancy`.**
 
@@ -1547,8 +1588,8 @@ mode seeds nothing: create the tenant and org rows the slugs below name (cutover
   raises anyone. `defaultRole` is `'none'` when left out, or `'restricted'`; no role that writes is offered.
     - `'none'` grants nothing a membership would in SSSB's ability rules: no org-scoped read or write, and never the staff
       org's manage-all. Your own rules see it as active in no org (`sameOrg` is false, and its active org matches none).
-    - `'restricted'` reads what a restricted member reads (in SSSB's rules, the org's record, its jobs, its webhook
-      endpoints and its members list, which is empty here) and writes nothing org-scoped through SSSB's rules. It has standing, so a home org that is your staff org (`staffOrgSlug`) with `'restricted'`
+    - `'restricted'` reads what a restricted member reads (in SSSB's rules, the org's record, its jobs and its
+      members list, which is empty here; a team's webhook endpoints are its managers' alone) and writes nothing org-scoped through SSSB's rules. It has standing, so a home org that is your staff org (`staffOrgSlug`) with `'restricted'`
       is refused at boot: everyone would wield manage-all.
 
     What a signed-in person may do beyond that is your rules' to grant, for the people your app knows. Both roles are
@@ -1678,6 +1719,12 @@ the home org whatever it names).
   that name in every tenant), `roles` (their role in a team, never the restricted flag alone) or `people: true`
   (the app's `secondFactorRequiredFor`, on its abilities seam). Standing in the operator org always covers. Under a
   fixed org source only `people` means anything.
+
+Before go-live, `pnpm exec sssb check-real-env --network`, run from the app with the server's environment, asks the
+Clerk instance itself after the environment's checks pass (safeinsights/sssb#1141). Where a second factor is required
+(`AUTH_SECOND_FACTOR`, or `params.auth.secondFactor` in `apps/<app>/config/params.ts`) it fails when the instance has no
+authenticator-app strategy, since nobody covered could set one up, or when it cannot read the instance; it reports
+`reverification: false` either way. Without `--network` the command reaches no network.
 
 Turning it on needs the Clerk instance's authenticator-app and backup-code strategies, and, in an app generated before
 this setting, the security page out of `(protected)`, the sign-in redirect, the `respond.ts` mapping and the screens'

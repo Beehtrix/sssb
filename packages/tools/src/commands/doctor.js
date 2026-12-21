@@ -42,7 +42,9 @@
 // copy of a person's data) is unavailable; an app, or an app's seam package, that the root's knip JSON config (`knip.json`, `knip.jsonc`, `.knip.json` or
 // `.knip.jsonc`) gives no workspace, and a root `@sssb/create` that knip would call unused; and the commits the workspace pins SSSB's reusable workflow and the plugin's
 // marketplace at (`.github/workflows/*.yml`, `.claude/settings.json`), against the release commit the installed
-// @sssb/kit stamps into its package (`dist/release.json`), naming both commits where they differ; and the adopter's own
+// @sssb/kit stamps into its package (`dist/release.json`), naming both commits where they differ; a secret scan whose
+// `PUSH_BRANCHES` does not repeat the workflow's `on.push.branches`, so a branch could go unscanned with every pull
+// request green (doctor-secret-scan.js, safeinsights/sssb#1128); and the adopter's own
 // settings (doctor-settings.js): on the workspace's GitHub repository, read-only through `gh`, whether `sssb /
 // all-checks` is a required check on the default branch, private vulnerability reporting is on, and, for a private
 // repository in an organization, its Actions policy lets it call SSSB's reusable workflow, and whether the plugin
@@ -77,6 +79,7 @@ import {
     versionProblems,
     vitestInvocations,
 } from './doctor-checks.js'
+import { secretScanBranchReport } from './doctor-secret-scan.js'
 import { settingsReports } from './doctor-settings.js'
 import {
     projectsRunning,
@@ -219,6 +222,7 @@ export async function doctorFor(chosen) {
         ...commandLines(root, appDir, apps, plans),
         ...(await guides(root, apps, inRepo)),
         pins(root, kitDir, version, inRepo),
+        ...secretScanBranchReport(workflowFiles(root)),
         dedupeAdvice(root, inRepo),
         cutover(root, appDir),
         ...apps.flatMap((app) => exportAvailability(root, app)),

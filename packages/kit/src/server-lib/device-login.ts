@@ -5,6 +5,7 @@ import { currentInstant } from '../db/family'
 import { authSettings } from '../adapters/auth-tenancy'
 import {
     claimDeviceLogin,
+    claimDeviceLoginIn,
     decideDeviceLogin as decideRow,
     findWaitingDeviceLogin,
     hitDeviceLoginRate,
@@ -17,9 +18,9 @@ import { tenantIdForSlug } from '../db/tenant-lookup'
 import {
     type IssuedPersonalToken,
     PERSONAL_TOKEN_MAX_DAYS,
-    issuePersonalToken,
+    issueToken,
     personalTokenLabel,
-} from './personal-tokens'
+} from './personal-token-issue'
 
 /**
  * The device login (safeinsights/sssb#108, phase 3; OAuth's device authorization grant, RFC 8628): a CLI on a machine
@@ -380,10 +381,10 @@ export type DevicePollAnswer =
 
 /**
  * One poll by a CLI that is nobody yet, with its device code (RFC 8628 3.4, 3.5): the token once the person has
- * approved (`issuePersonalToken` with the approval's person, team, label and life, `via: 'device-login'`, while the
+ * approved (`issuePersonalToken`'s rules, with the approval's person, team, label and life, `via: 'device-login'`, claimed in the token's own transaction, while the
  * person is still a member of that team), else `authorization_pending`, `slow_down` (polled within its interval, or, for a code
  * that names no request, the network's misses past 120 a minute), `expired_token`, `access_denied`, or `invalid_grant` (no such request: a code
- * that is malformed, another tenant's, already collected). Possession of the device code is what authorizes it: a
+ * that is malformed, another tenant's, already collected, or cancelled by `revokePersonalTokensIn`). Possession of the device code is what authorizes it: a
  * route that calls it is the device login's token route, exempt from `authorize(...)` by SSSB's exemption for
  * `cli-login/device/token/route.ts`, whose gate is a call to this function.
  *
@@ -413,21 +414,30 @@ export async function pollDeviceLogin(input: {
             const org = await orgIdentityForId(db, tenantId, polled.orgId)
             const member = org ? await auth.getMember(org.slug, polled.userId, { tenantId }) : null
             // Claimed only now, so a failure above leaves the approval for the next poll; a refusal spends it.
-            if (!(await claimDeviceLogin(db, tenantId, polled.id))) return { error: 'invalid_grant' }
-            if (!member) return { error: 'access_denied' }
-            const issued = await issuePersonalToken({
-                tenantId,
-                orgId: polled.orgId,
-                userId: polled.userId,
-                label: polled.tokenLabel,
-                expiresAt:
-                    polled.expiresInDays === null
-                        ? null
-                        : new Date(currentInstant().getTime() + polled.expiresInDays * 86_400_000),
-                credential: { kind: 'session', id: null },
-                secondFactor: polled.secondFactor,
-                via: VIA,
-            })
+            if (!member) {
+                if (!(await claimDeviceLogin(db, tenantId, polled.id))) return { error: 'invalid_grant' }
+                return { error: 'access_denied' }
+            }
+            // Claimed in the token's own transaction, under the person's lock, so `revokePersonalTokensIn` either
+            // cancels the approval first or revokes the token after (safeinsights/sssb#1124).
+            const issued = await issueToken(
+                {
+                    tenantId,
+                    orgId: polled.orgId,
+                    userId: polled.userId,
+                    label: polled.tokenLabel,
+                    expiresAt:
+                        polled.expiresInDays === null
+                            ? null
+                            : new Date(currentInstant().getTime() + polled.expiresInDays * 86_400_000),
+                    credential: { kind: 'session', id: null },
+                    secondFactor: polled.secondFactor,
+                    via: VIA,
+                },
+                (trx) => claimDeviceLoginIn(trx, tenantId, polled.id),
+            )
+            // Another poll took it, or a revocation cancelled it.
+            if (issued === null) return { error: 'invalid_grant' }
             return { issued }
         }
     }

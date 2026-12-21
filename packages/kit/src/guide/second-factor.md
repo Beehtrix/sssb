@@ -45,8 +45,10 @@ Read this before touching sign-in, the security page, the second-factor setting,
   `requireRecentSecondFactor` from `@sssb/kit/server-lib/second-factor`. It throws `SecondFactorStepUpError`
   (`@sssb/kit/ports/errors`) unless the session passed a second factor that recently. Called without the guard it is
   the stricter choice: it asks every person on that route for a recent factor, the setting off included, and sends one
-  with no authenticator app to set one up first. Nothing holds your own routes to it: SSSB's own helpers step up only
-  team management (the teams-and-audit topic) and personal data (below). `src/app/api/respond.ts` already answers it, through the kit's
+  with no authenticator app to set one up first. Nothing holds your own routes to it: SSSB's own handlers step up only
+  team management (the teams-and-audit topic), personal data (below), minting a personal token, approving a command-line
+  sign-in or a device login (the callers-and-tokens topic) and registering a webhook endpoint (the vendors-and-environment
+  topic). `src/app/api/respond.ts` already answers it, through the kit's
   `mapPortError`, with 403 `{ error: 'second-factor-step-up', maxAgeMinutes, enrol }` (`enrol` is true for
   a person with no authenticator app: nothing set up, or a phone alone, which a step-up cannot ask for): add no mapping
   of your own for it (an error of your own goes in `mapPortErrors`, before the kit's). Make the call from the browser through
@@ -93,4 +95,4 @@ Read this before touching sign-in, the security page, the second-factor setting,
   A secret field of your own renders the same slot beside its input,
   `<DemoFill secret={{ kind: 'authenticator-code' }} onFill={(value) => setCode(value)} />` from
   `@sssb/kit/components/demo-fill`, which renders nothing outside a simulated world; a secret of your own is a kind of
-  your own (the tests-and-dev-loop topic). A tour step that needs a code presses Fill (`demo-fill-<kind>`).
+  your own (the simulator topic). A tour step that needs a code presses Fill (`demo-fill-<kind>`).

@@ -1,7 +1,7 @@
 import { loadAppMessages } from '@sssb/app-config/messages'
 import { MantineProvider } from '@mantine/core'
 import { NextIntlClientProvider } from 'next-intl'
-import { act } from 'react'
+import { act, StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import enFramework from '../../i18n/messages/en.json'
@@ -113,22 +113,28 @@ async function settle() {
 
 let rerender: (extraTabs?: SimulatorExtraTab[]) => Promise<void> = async () => {}
 
-async function renderHost(extraTabs?: SimulatorExtraTab[], coachmark?: CoachmarkSetting): Promise<HTMLElement> {
+async function renderHost(
+    extraTabs?: SimulatorExtraTab[],
+    coachmark?: CoachmarkSetting,
+    { strict = false }: { strict?: boolean } = {},
+): Promise<HTMLElement> {
     const messages = mergeMessages(enFramework, await loadAppMessages('en'))
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     const container = document.createElement('div')
     document.body.append(container)
     const root = createRoot(container)
-    const draw = (tabs?: SimulatorExtraTab[]) =>
-        root.render(
+    const draw = (tabs?: SimulatorExtraTab[]) => {
+        const tree = (
             <NextIntlClientProvider locale="en" messages={messages} onError={() => {}}>
                 <MantineProvider>
                     <SimulatorHost locale="en" extraTabs={tabs} coachmark={coachmark}>
                         <main />
                     </SimulatorHost>
                 </MantineProvider>
-            </NextIntlClientProvider>,
+            </NextIntlClientProvider>
         )
+        root.render(strict ? <StrictMode>{tree}</StrictMode> : tree)
+    }
     await act(async () => draw(extraTabs))
     rerender = async (tabs) => {
         await act(async () => draw(tabs))
@@ -285,6 +291,59 @@ describe('SimulatorHost: Snapshots', () => {
         const container = await renderHost()
         expect(notices(container).join(' ')).toContain(text)
         expect(window.sessionStorage.getItem('app-simulator-post-notice')).toBeNull()
+    })
+})
+
+describe('SimulatorHost: a notice once the host has gone (safeinsights/sssb#1147)', () => {
+    /** The callbacks of the timers that take a notice down (6 s), in the order they were set. */
+    function noticeTimers(set: { mock: { calls: unknown[][] } }): Array<() => void> {
+        return set.mock.calls.filter((call) => call[1] === 6_000).map((call) => call[0] as () => void)
+    }
+
+    it('sets no state when its timer fires after the host unmounts, on a page torn down', async () => {
+        const set = vi.spyOn(globalThis, 'setTimeout')
+        try {
+            // A reload's marker becomes a notice as the host mounts: its timer takes it down 6 s later.
+            window.sessionStorage.setItem('app-simulator-post-notice', JSON.stringify({ kind: 'reset' }))
+            const container = await renderHost()
+            expect(notices(container)).toHaveLength(1)
+            const [fire] = noticeTimers(set)
+            expect(fire).toBeDefined()
+            for (const unmount of unmounts.splice(0)) act(unmount)
+            // The timer fires on the page a test file's end tore down, where `window` is gone: React's state update reads it.
+            vi.stubGlobal('window', undefined)
+            try {
+                expect(() => fire!()).not.toThrow()
+            } finally {
+                vi.unstubAllGlobals()
+            }
+        } finally {
+            set.mockRestore()
+        }
+    })
+
+    it('still takes the notice down under StrictMode, whose rehearsed unmount mounts the host again', async () => {
+        const set = vi.spyOn(globalThis, 'setTimeout')
+        const clear = vi.spyOn(globalThis, 'clearTimeout')
+        try {
+            window.sessionStorage.setItem('app-simulator-post-notice', JSON.stringify({ kind: 'reset' }))
+            const container = await renderHost(undefined, undefined, { strict: true })
+            expect(notices(container)).toHaveLength(1)
+            const armed = set.mock.calls
+                .map((call, index) => [call[1], set.mock.results[index]?.value] as const)
+                .filter(([delay]) => delay === 6_000)
+                .map(([, timer]) => timer)
+            expect(armed.length).toBeGreaterThan(0)
+            // The rehearsal cleared none of them: the one the notice waits on is still to fire.
+            for (const timer of armed) expect(clear).not.toHaveBeenCalledWith(timer)
+            await act(async () => {
+                for (const fire of noticeTimers(set)) fire()
+            })
+            expect(notices(container)).toHaveLength(0)
+        } finally {
+            set.mockRestore()
+            clear.mockRestore()
+        }
     })
 })
 

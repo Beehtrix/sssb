@@ -30,7 +30,8 @@ Read this before adding a notification kind, a channel, or changing notification
   `notifyDuringHold: 'none'`; pass `kinds` to offer fewer (`job.completed`, say, in an app with no job kinds) and
   `channels` to offer fewer channels, and `title` and `hint` to render one section per group of your kinds. The static
   demo's team page shows the webhook endpoints card unless the webhooks seam exports `webhookEndpoints = false`; on the
-  server, your team page mounts the card or not.
+  server, your team page mounts the card, and the conformance suite's `webhook-endpoints` check holds an app that offers
+  endpoints to a route that registers one (the vendors-and-environment topic).
 - SSSB ships no SMS vendor. An app delivers SMS by listing `'sms'` and exporting its channel from the server-only seam,
   `src/app-config/server.ts`, as `smsChannel` (`SmsChannel`, `@sssb/kit/server-lib/sms`): a function over an adapter of
   its own in `adapters/real/`, which looks up the recipient's verified number by `recipientUserId` (SSSB holds none).

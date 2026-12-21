@@ -101,6 +101,8 @@ export interface TourOverlayProps {
     nextLabels?: readonly string[] | undefined
     /** Whether a spotlight is asked for and its target exists (the light itself, and its motion, is ./spotlight.tsx's). */
     spotlit: boolean
+    /** The running tour's id: the bar carries it as `data-tour-id` (safeinsights/sssb#1133), for an app's specs and styles. */
+    tourId?: string | undefined
     /** Targets the CURRENT step has asked for and not found. The bar always counts them (`data-step-misses`, which the
      *  CI walkthrough reads) and names them in `data-miss-list` (`missList`); it shows them in its strip only while
      *  `showProblems` is on. */
@@ -413,6 +415,7 @@ export function TourOverlay({
     nextLabel,
     nextLabels,
     spotlit,
+    tourId,
     misses,
     showProblems,
     derailed,
@@ -803,6 +806,7 @@ export function TourOverlay({
                     component="aside"
                     aria-label={t('tourBarLabel')}
                     data-testid="tour-bar"
+                    data-tour-id={tourId}
                     data-step-misses={misses.length}
                     data-miss-list={missList(misses)}
                     data-driving={driving ? 'true' : undefined}

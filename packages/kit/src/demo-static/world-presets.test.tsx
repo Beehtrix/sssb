@@ -90,6 +90,56 @@ describe('static preset replay', () => {
         expect(noticeTexts(world).some((text) => text.startsWith('Preset loaded'))).toBe(true)
     })
 
+    it("waits for the app's own reset before it replays, and a reset meanwhile abandons it", async () => {
+        const order: string[] = []
+        let release: () => void = () => undefined
+        const world = await renderWorld({
+            inboundHandlers: { support: handled },
+            // An app whose own world takes a while to come back (safeinsights/sssb#1139).
+            onReset: () => {
+                order.push('reset asked')
+                return new Promise<void>((resolve) => {
+                    release = () => {
+                        order.push('reset done')
+                        resolve()
+                    }
+                })
+            },
+            presetOperations: {
+                'docket.flag': () => {
+                    order.push('replayed')
+                    return {}
+                },
+            },
+        })
+        let settled: boolean | undefined
+        await act(async () => {
+            void world.current.applyPreset('busy-harbor').then((value) => (settled = value))
+        })
+        for (let tick = 0; tick < 5; tick += 1) await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
+        expect(order).toEqual(['reset asked'])
+        expect(settled).toBeUndefined()
+        await act(async () => release())
+        for (let tick = 0; tick < 50 && settled === undefined; tick += 1) {
+            await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
+        }
+        expect(settled).toBe(true)
+        expect(order).toEqual(['reset asked', 'reset done', 'replayed'])
+
+        // A load still waiting on the app's reset, overtaken by a reset: false, and nothing replays.
+        order.length = 0
+        let abandoned: boolean | undefined
+        await act(async () => {
+            void world.current.applyPreset('busy-harbor').then((value) => (abandoned = value))
+        })
+        const first = release
+        await act(async () => void world.current.resetWorld())
+        await act(async () => first())
+        for (let tick = 0; tick < 5; tick += 1) await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
+        expect(abandoned).toBe(false)
+        expect(order).not.toContain('replayed')
+    })
+
     it('a step the world cannot perform stops the replay and says so', async () => {
         const world = await renderWorld({
             inboundHandlers: { support: handled },

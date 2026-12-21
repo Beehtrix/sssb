@@ -69,6 +69,12 @@ Read this before adding a vendor SDK, reading configuration or the environment, 
   receiver inside your network is reached through a public address of its own. A delivery's recorded error, which the
   endpoint's admins read, names no address or socket error: `refused: no public address`, `connection failed`,
   `timed out`, an HTTP status.
+- A team's managers register its outbound webhook endpoints and read their deliveries through SSSB's handlers, mounted
+  one line each from `@sssb/kit/server-lib/webhook-endpoint-handlers` (its header lists the paths), which make that
+  check, ask for a recent second factor where the deployment requires one, and audit each change; the team page renders `WebhookEndpointsCard` and
+  `WebhookDeliveriesCard` through `useWebhookEndpoints` (`@sssb/kit/components/webhook-endpoints-card`). An app that
+  offers endpoints (its webhooks seam does not export `webhookEndpoints = false`) mounts a route that registers one, and
+  one that registers event kinds offers endpoints: the conformance suite's `webhook-endpoints` check. Under a fixed org source (`params.auth`) SSSB's `WebhookEndpoint` rule admits no one (everyone is `none` or `restricted`), so those handlers refuse everybody there: register endpoints through a route of your own that authorizes on a subject of your own and calls `createEndpoint` (`@sssb/kit/db/webhooks`) in the route, which the check counts, or opt the check out with its reason.
 - Under `pnpm dev` a download link, `storage.getSignedDownloadUrl(key, expiresInSeconds?)`, behaves like S3's: a path
   into your own app that carries `expires` (Unix seconds) and `signature` (an HMAC over the key and that expiry) in its
   query. It lives `expiresInSeconds` (900 by default; a copy of a person's data gets 300) and needs no session, since the

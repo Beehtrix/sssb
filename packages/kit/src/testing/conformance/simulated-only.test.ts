@@ -42,6 +42,7 @@ const PAGE = `
 import { DemoFill } from '@sssb/kit/components/demo-fill'
 import type { DemoFillAppKinds } from '@sssb/kit/components/demo-fill/app-kinds'
 import { startTour } from '@sssb/kit/demo-static/tour/start-tour'
+import { useRunningTour } from '@sssb/kit/demo-static/tour/running-tour'
 export default function Page() { return <DemoFill secret={{ kind: 'app:key' }} onFill={() => undefined} /> }
 `
 

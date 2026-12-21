@@ -115,12 +115,22 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
     bar's Simulator button opens the panel, and a `panel` action still works through it.
 
     While a tour runs, a shield keeps the viewer's clicks and keys off the app and the Simulator panel: a click on the
-    element the step's Next would click counts as Next, any other click (on a card or its backdrop too) asks whether to
-    leave, Enter is Next and Esc offers to leave. While a card is up the focus is on the bar's Next. A test of your own that clicks the app while a tour runs must leave the tour first (`tour-exit`).
+    element the step's Next would click counts as Next, and so does a click in the light of a show-only step (a
+    `spotlight`, and no `advance` or `switchTo`), but on a link, button or other control inside that light, which gets
+    the click as the tour's own presses do (a `click` event, not a pointer press); any other click (on a card or its backdrop too, or a field in the light) asks whether to leave, Enter is
+    Next and Esc offers to leave. A control in a show-only light that changes the world without moving the page (a
+    Delete, a create) does so under the tour, which carries on and may miss later: light no such control on a
+    show-only step. While a card is up the focus is on the bar's Next. A test of your own that clicks the app while a tour runs must leave the tour first (`tour-exit`).
 
     **Start a tour from your own page** (a "Take the tour" button): `startTour(id)` and `useCanStartTour(id)` from
     `@sssb/kit/demo-static/tour/start-tour`. Show the button only while `useCanStartTour` answers true: that is only on
     a page with a simulated host's Simulator, never in a real deployment, where `startTour` does nothing.
+
+    **React to a tour from your own code**: `useRunningTour()` from `@sssb/kit/demo-static/tour/running-tour` reads the
+    running tour (`{ id, step, total }`, `step` 0 on its opening page, or null), and `DemoShell`'s
+    `onTourEnd({ tourId, finished })` hears its end, after the commit that ends it, so it may `startTour` the next one.
+    The tour bar carries the running tour's id as `data-tour-id`. Never read the engine's sessionStorage marker or watch
+    its bar for these: they change between releases.
 
     **Back** returns one step. It builds the tour's start world again (its `snapshot`) and replays the tour to that
     step, every script and every `advance`, at full speed under a "Going back…" veil, so the step's targets are there
@@ -153,14 +163,17 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
 
     for (const tour of tours) {
         test(`tour "${tour.id}" runs to its end, missing nothing`, async ({ page }) => {
-            test.setTimeout(180_000)
+            // 45 s a step: Playwright's own 30 s per test is too little for a long tour on a busy runner.
+            test.setTimeout(tour.steps.length * 45_000)
             await page.goto(indexUrl)
             await walkTour(page, tour)
         })
     }
     ```
 
-    It reads your registry, so it needs no editing for later tours. Run it with
+    It reads your registry, so it needs no editing for later tours. On CI it runs with at most 2 workers, or tours
+    starve and miss their targets: the generated app's `playwright.demo.config.ts` sets
+    `...(process.env['CI'] ? { workers: 2 } : {})`; keep it, or add it to a config written before it. Run it with
     `pnpm build:demo-static && pnpm e2e:demo-static`. `walkTour` starts the tour from the Tours tab at Fast, waits on
     each step until the bar says it has SETTLED (its script has run, its light has a verdict, a switch scene is up),
     then reads its misses once and fails naming each; at the end it reads the run report. A step's own checks go in its

@@ -233,7 +233,7 @@ export function buildIndex() {
         '# @sssb/kit API index',
         '',
         `Generated when \`@sssb/kit\` is packed (its \`scripts/api-index.mjs\`), from the package's \`exports\` map and its JSDoc; do not edit. ${subpaths.length} published subpaths, each a key of \`exports\`, imported as \`@sssb/kit/<subpath>\`; nothing else in the package is surface.`,
-        'Each section lists what the module exports with the first sentence of its JSDoc, names alphabetically. Search it (`grep -n "notifyMember" node_modules/@sssb/kit/dist/api-index.md`) before opening a source file, then open the one module named.',
+        'Each section lists what the module exports with the first sentence of its JSDoc, names alphabetically. Search it from the app directory (`grep -n "notifyMember" node_modules/@sssb/kit/dist/api-index.md`) before opening a source file, then open the one module named.',
         '',
     ]
     for (const key of subpaths) {

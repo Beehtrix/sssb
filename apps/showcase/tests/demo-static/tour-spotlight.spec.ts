@@ -6,12 +6,12 @@ import { tours } from '../../src/app-config/tours'
 /**
  * The light (safeinsights/sssb#616): a spotlit target inside a stacking context of its own is still seen, because the
  * dim has a hole where it is rather than the target being lifted above the dim; and a target the app covers is a miss.
- * Step 2 of the ticket tour lights the tickets card.
+ * Step 2 of the ticket tour lights the tickets card's heading.
  */
 
 const indexUrl = `file://${path.resolve(__dirname, '../../dist-demo/index.html')}`
 const TOUR = tours.find((tour) => tour.id === 'ticket-end-to-end')!
-const TARGET = '[data-testid="tickets-card"]'
+const TARGET = '[data-testid="tickets-heading"]'
 
 async function toLitStep(page: Page) {
     await startTour(page, TOUR)
@@ -52,8 +52,8 @@ async function seenAtTarget(page: Page) {
 
 test('a target inside its own stacking context shows through the hole, unlifted', async ({ page }) => {
     await page.goto(indexUrl)
-    // The card's parent becomes a stacking context low in the page's order: a z-index set on the card itself could not
-    // climb out of it, which is how a lifted target used to stay under the dim.
+    // The heading's parent becomes a stacking context low in the page's order: a z-index set on the heading itself could
+    // not climb out of it, which is how a lifted target used to stay under the dim.
     await page.addStyleTag({
         content: `:has(> ${TARGET}) { position: relative; z-index: 1; transform: translateZ(0); }`,
     })
@@ -62,10 +62,10 @@ test('a target inside its own stacking context shows through the hole, unlifted'
     await expectStepClean(page, 'the lit step: nothing missed')
     const seen = await seenAtTarget(page)
     expect(seen.inTarget).toBe(true)
-    // Never restyled: the card carries no inline z-index or position of the tour's.
+    // Never restyled: the heading carries no inline z-index or position of the tour's.
     expect(seen.style ?? '').not.toMatch(/z-index|position/)
 
-    // What the viewer sees just inside the card's corner is the card itself, undimmed: the same pixel with the dim hidden.
+    // What the viewer sees just inside the heading's corner is the heading itself, undimmed: the same pixel with the dim hidden.
     const box0 = (await page.locator(TARGET).boundingBox())!
     const [x, y] = [Math.round(box0.x + 12), Math.round(box0.y + 12)]
     const lit = await pixelAt(page, x, y)
@@ -78,7 +78,7 @@ test('a target inside its own stacking context shows through the hole, unlifted'
     })
     expect(lit).toEqual(bare)
 
-    // The hole is where the card is: its first move is the card's left edge less the pad, plus the corner radius.
+    // The hole is where the heading is: its first move is its left edge less the pad, plus the corner radius.
     const box = (await page.locator(TARGET).boundingBox())!
     const clip = await page.getByTestId('tour-spotlight').evaluate((el) => (el as HTMLElement).style.clipPath)
     // The browser may re-serialise the path (spaces between commands): read the inner path's first point either way.
@@ -115,7 +115,7 @@ test('the light shows again when Back and then Next lights the same step at Fast
 
 test('a target the app covers is a miss', async ({ page }) => {
     await page.goto(indexUrl)
-    // An overlay of the app's own over the card (its parent's ::after), wherever the card ends up on screen.
+    // An overlay of the app's own over the heading (its parent's ::after), wherever the heading ends up on screen.
     await page.addStyleTag({
         content: `:has(> ${TARGET}) { position: relative; } :has(> ${TARGET})::after { content: ''; position: absolute; inset: 0; z-index: 10; }`,
     })

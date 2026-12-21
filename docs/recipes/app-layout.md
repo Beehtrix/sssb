@@ -108,7 +108,9 @@ On a phone, `AppHeader`'s two groups wrap, so a crowded header grows a second li
 one, show less below a breakpoint: a frame that builds its own header row from the parts can hide the tenant's name, or
 fold the team switcher into the drawer, with `visibleFrom` and `hiddenFrom`. Those props, and Mantine's breakpoints,
 work the same in both hosts, since the demo is the same React app. A top nav instead of a sidebar uses the same
-pieces: the links in the header from a breakpoint up, and a burger and a drawer below it.
+pieces: the links in the header from a breakpoint up, and a burger and a drawer below it. A top nav with more links
+than a narrow window holds can fold in two steps: the labels to icons, each link keeping its name in `aria-label`,
+then the whole nav into a menu or that drawer.
 
 A layout adds code to the single-file demo, which has a byte budget per app (`pnpm check:demo-size`). The showcase's
 sidebar added about 9 KB. If yours tips the budget, raise it for the feature, in a commit of its own, with the reason in

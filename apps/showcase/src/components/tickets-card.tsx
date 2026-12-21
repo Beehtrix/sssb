@@ -104,7 +104,7 @@ export function TicketsCard({
     return (
         <Card withBorder padding="lg" radius="md" data-testid="tickets-card">
             <Stack gap="sm">
-                <Title order={2} size="h3">
+                <Title order={2} size="h3" data-testid="tickets-heading">
                     {t('title')}
                 </Title>
                 <Text size="sm" c="gray.7">

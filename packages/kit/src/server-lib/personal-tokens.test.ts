@@ -722,6 +722,28 @@ describe('revoking', () => {
         ])
     })
 
+    test('revokePersonalTokensIn takes the lock a mint takes, however the scope spells the tenant', async () => {
+        const { family } = await import('../db/family')
+        const lockKey = vi.spyOn(family, 'lockKey')
+        try {
+            await issue()
+            const minted = lockKey.mock.calls.map(([, key]) => key)
+            expect(minted).toHaveLength(1)
+            lockKey.mockClear()
+            // Braces, upper case and no hyphens: a spelling the isolation policies' `::uuid` cast reads as the same tenant.
+            const spelled = `{${harbor.replaceAll('-', '').toUpperCase()}}`
+            const input: RevokePersonalTokensIn = {
+                personId: who,
+                code: 'role-removed',
+                by: { actorUserId: 'fixture-lead' },
+            }
+            expect(await fakeDb.withTenant(spelled, (trx) => tokens.revokePersonalTokensIn(fakeDb, trx, input))).toBe(1)
+            expect(lockKey.mock.calls.map(([, key]) => key)).toEqual(minted)
+        } finally {
+            lockKey.mockRestore()
+        }
+    })
+
     test("only the owner's own live token, once, and never another tenant's", async () => {
         const { row } = await issue()
         expect(await tokens.revokeOwnPersonalToken({ tenantId: harbor, userId: 'someone-else', id: row.id })).toBe(

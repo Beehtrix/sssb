@@ -7,7 +7,7 @@ import type { MessageTree } from '@sssb/kit/i18n/messages'
  * (disjoint + exhaustive), enforced by the conformance suite's `i18n-partition` check (@sssb/kit/testing), which
  * this app runs against these registrations from src/sssb.conformance.test.ts.
  */
-export const APP_NAMESPACES = ['welcome', 'nav', 'dashboard', 'items', 'personalDataSections'] as const
+export const APP_NAMESPACES = ['welcome', 'nav', 'dashboard', 'items', 'auditActions', 'personalDataSections'] as const
 
 /**
  * The app's catalog for one locale. Framework code (the next-intl request config, the parity tests)

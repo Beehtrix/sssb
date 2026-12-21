@@ -100,11 +100,12 @@ function topLevelFiles(srcDir: string): string[] {
 
 /**
  * Under those prefixes, the modules made to sit in a real build: `start-tour`, the slot an app's own page starts a tour
- * from, which answers `false` and pulls in no part of the engine outside a simulated host, and the contracts, which
- * hold only types.
+ * from, which answers `false` and pulls in no part of the engine outside a simulated host, `running-tour`, which reads
+ * the running tour (null there) on the same terms, and the contracts, which hold only types.
  */
 const REAL_BUILD_SLOTS: ReadonlySet<string> = new Set([
     '@sssb/kit/demo-static/tour/start-tour',
+    '@sssb/kit/demo-static/tour/running-tour',
     '@sssb/kit/demo-static/contracts',
     '@sssb/kit/demo-static/tour/contracts',
 ])

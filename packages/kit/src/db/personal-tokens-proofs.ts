@@ -10,6 +10,9 @@ import {
     revokePersonalTokensInTeam,
 } from './personal-tokens'
 import { stepRestoreGuard } from './personal-token-restore-guard'
+import { findCliLoginCode, insertCliLoginCode, takeCliLoginCodeIn } from './cli-login-codes'
+import { claimDeviceLoginIn, decideDeviceLogin, insertDeviceLogin, pollDeviceLoginRow } from './device-logins'
+import { personalTokenLockKey } from './personal-token-lock'
 import type { RlsProofContext, RlsProofSuite } from './rls-proofs'
 import { runWithTenant } from './with-tenant'
 import { family } from './family'
@@ -36,6 +39,10 @@ import type { PersonalTokenCap } from '../core/personal-token-cap'
  * - `revokePersonalTokensIn` (#1076) on the caller's transaction: nothing when it rolls back, the person's live tokens
  *   in the transaction's tenant alone (one team's with `orgId`) with their audit rows when it commits, and a refusal
  *   outside a tenant's transaction;
+ * - and nothing made for the person before it outlives it (#1124): it cancels their approved, untraded command-line
+ *   codes and device logins in its scope (a trade or a poll that had already read one then stores nothing), and, where
+ *   the engine runs transactions side by side (not the simulated database's one connection), it waits for a mint of
+ *   theirs in flight and revokes its token, and an approval that reaches the person's lock while it runs waits for it;
  * - the restore guard's counter (`personal_token_restore_guard`, 0044): isolated by tenant, its tenant never moved, no
  *   DELETE, and never below zero; its step (./personal-token-restore-guard.ts) through the port as `app_user`.
  *
@@ -211,6 +218,8 @@ export const personalTokensProofs: RlsProofSuite = async (context) => {
     await proveRestoreGuard(context, alphaOrg!.id, stamp)
     await proveCap(context, alphaOrg!.id, stamp)
     await proveRevokeIn(context, alphaOrg!.id, demoOrg!.id, stamp)
+    await proveRevokeInCancelsLogins(context, alphaOrg!.id, stamp)
+    if (await runsTransactionsSideBySide(context)) await proveRevokeInRaces(context, alphaOrg!.id, stamp)
 }
 
 /** The restore guard's counter (0044), and its step through the port. */
@@ -794,4 +803,341 @@ async function proveRevokeIn(context: RlsProofContext, alphaOrgId: string, demoO
         ),
     ])
     expect(misuse.every((message) => message !== '')).toBe(true)
+}
+
+/** One minute, in milliseconds. */
+const MINUTE_MS = 60_000
+
+/** A command-line code for `userId` in `orgId`, approved, as the login stores it; its hash. */
+async function approvedCliCode(context: RlsProofContext, orgId: string, userId: string, name: string) {
+    const hash = hashOf(`revoke-cli-${name}-${randomUUID()}`)
+    const stored = await insertCliLoginCode(context.dbPort, {
+        tenantId: context.alphaTenantId,
+        orgId,
+        userId,
+        hash,
+        codeChallenge: 'C'.repeat(43),
+        redirectUri: 'http://127.0.0.1:53682/callback',
+        label: name,
+        expiresInDays: null,
+        secondFactor: false,
+        lifetimeMs: 5 * MINUTE_MS,
+    })
+    context.expect(stored).toBe('stored')
+    return hash
+}
+
+/** A device login for `userId` in `orgId`, asked for and approved; its device code's hash. */
+async function approvedDeviceLogin(context: RlsProofContext, orgId: string, userId: string, name: string) {
+    const nonce = randomUUID()
+    const deviceHash = hashOf(`revoke-dev-d-${name}-${nonce}`)
+    const userHash = hashOf(`revoke-dev-u-${name}-${nonce}`)
+    const { dbPort, alphaTenantId, expect } = context
+    expect(
+        await insertDeviceLogin(dbPort, {
+            tenantId: alphaTenantId,
+            deviceHash,
+            userHash,
+            label: name,
+            networkKey: null,
+            intervalSeconds: 5,
+            lifetimeMs: 10 * MINUTE_MS,
+        }),
+    ).toBe('stored')
+    expect(
+        await decideDeviceLogin(dbPort, alphaTenantId, userHash, {
+            approve: true,
+            orgId,
+            userId,
+            tokenLabel: name,
+            expiresInDays: null,
+            secondFactor: false,
+        }),
+    ).toBe(true)
+    return deviceHash
+}
+
+/** The app's change: `revokePersonalTokensIn` for `personId` in the alpha tenant, committed. */
+function revokeAll(
+    context: RlsProofContext,
+    personId: string,
+    orgId?: string,
+    tenantScope = context.alphaTenantId,
+): Promise<number> {
+    const by = { actorUserId: `${personId}-admin`, credential: { kind: 'session' as const, id: null } }
+    return context.dbPort.withTenant(tenantScope, (trx) =>
+        revokePersonalTokensIn(context.dbPort, trx, {
+            personId,
+            code: 'role-removed',
+            by,
+            ...(orgId === undefined ? {} : { orgId }),
+        }),
+    )
+}
+
+async function proveRevokeInCancelsLogins(context: RlsProofContext, orgId: string, stamp: string): Promise<void> {
+    const { dbPort, expect, alphaTenantId } = context
+    const personId = `tok-in-logins-${stamp}`
+    const [otherOrg] = await context.db
+        .insertInto('organizations')
+        .values({ tenant_id: alphaTenantId, slug: `tok-in-logins-b-${stamp}`, name: 'Tokens Org Logins B' })
+        .returning('id')
+        .execute()
+
+    // approved and not yet traded: the revocation deletes the command-line code and the device login, so the trade
+    // finds nothing and the poll names no request; in another team, with `orgId`, both are left alone
+    const code = await approvedCliCode(context, orgId, personId, 'cli')
+    const elsewhere = await approvedCliCode(context, otherOrg!.id, personId, 'cli-elsewhere')
+    const device = await approvedDeviceLogin(context, orgId, personId, 'device')
+    const deviceElsewhere = await approvedDeviceLogin(context, otherOrg!.id, personId, 'device-elsewhere')
+    expect(await revokeAll(context, personId, orgId)).toBe(0)
+    expect(await findCliLoginCode(dbPort, alphaTenantId, code)).toBe(null)
+    expect((await pollDeviceLoginRow(dbPort, alphaTenantId, device)).state).toBe('unknown')
+    expect((await findCliLoginCode(dbPort, alphaTenantId, elsewhere))?.live).toBe(true)
+    expect((await pollDeviceLoginRow(dbPort, alphaTenantId, deviceElsewhere)).state).toBe('approved')
+
+    // a trade that had read its approval, checked it, and not yet made its token: the token's transaction finds the
+    // approval gone and stores nothing
+    const reading = await approvedCliCode(context, orgId, personId, 'cli-read')
+    expect((await findCliLoginCode(dbPort, alphaTenantId, reading))?.live).toBe(true)
+    const polled = await pollDeviceLoginRow(
+        dbPort,
+        alphaTenantId,
+        await approvedDeviceLogin(context, orgId, personId, 'device-read'),
+    )
+    expect(polled.state).toBe('approved')
+    expect(await revokeAll(context, personId)).toBe(0)
+    const traded = await insertPersonalToken(dbPort, {
+        tenantId: alphaTenantId,
+        orgId,
+        userId: personId,
+        label: 'traded',
+        hash: hashOf(`revoke-traded-${stamp}`),
+        expiresAt: null,
+        secondFactor: false,
+        audit: { actorUserId: personId, credential: { kind: 'session', id: null }, via: 'cli-login' },
+        spend: (trx) => takeCliLoginCodeIn(trx, alphaTenantId, reading),
+    })
+    expect(traded).toBe('spent')
+    const collected = await insertPersonalToken(dbPort, {
+        tenantId: alphaTenantId,
+        orgId,
+        userId: personId,
+        label: 'collected',
+        hash: hashOf(`revoke-collected-${stamp}`),
+        expiresAt: null,
+        secondFactor: false,
+        audit: { actorUserId: personId, credential: { kind: 'session', id: null }, via: 'device-login' },
+        spend: (trx) => claimDeviceLoginIn(trx, alphaTenantId, polled.state === 'approved' ? polled.id : ''),
+    })
+    expect(collected).toBe('spent')
+    // and the every-team revocation took the other team's approvals too
+    expect(await findCliLoginCode(dbPort, alphaTenantId, elsewhere)).toBe(null)
+    expect((await pollDeviceLoginRow(dbPort, alphaTenantId, deviceElsewhere)).state).toBe('unknown')
+    expect(JSON.stringify(await liveLabels(context, personId))).toBe(JSON.stringify([]))
+
+    // an approval after the revocation is the person's new one: it trades for a live token
+    const later = await approvedCliCode(context, orgId, personId, 'cli-later')
+    const minted = await insertPersonalToken(dbPort, {
+        tenantId: alphaTenantId,
+        orgId,
+        userId: personId,
+        label: 'later',
+        hash: hashOf(`revoke-later-${stamp}`),
+        expiresAt: null,
+        secondFactor: false,
+        audit: { actorUserId: personId, credential: { kind: 'session', id: null }, via: 'cli-login' },
+        spend: (trx) => takeCliLoginCodeIn(trx, alphaTenantId, later),
+    })
+    expect(typeof minted).toBe('object')
+    expect(JSON.stringify(await liveLabels(context, personId))).toBe(JSON.stringify(['later']))
+}
+
+/**
+ * Whether two transactions can be open at once: not on the simulated database, one connection behind a mutex, where a
+ * proof that holds one open while another runs would wait on itself.
+ */
+async function runsTransactionsSideBySide({ db }: RlsProofContext): Promise<boolean> {
+    const { rows } = await sql<{ version: string }>`SELECT version() AS version`.execute(db)
+    return !/PGlite/i.test(rows[0]?.version ?? '')
+}
+
+/** A promise and the function that settles it, for holding a transaction open at a chosen point. */
+function gate(): { opened: Promise<void>; open: () => void } {
+    let open = () => {}
+    const opened = new Promise<void>((resolve) => {
+        open = resolve
+    })
+    return { opened, open }
+}
+
+/**
+ * Waits until `work` has settled, or until `waiting` transactions wait for `key`'s lock (blocked behind the one this
+ * proof holds, `work`'s among them), for at most ten seconds. Answers which came first, or `neither`: a proof that
+ * expects the wait asserts `waiting`, so a lock that was never asked for cannot pass for one.
+ */
+async function settledOrWaiting(
+    { db }: RlsProofContext,
+    work: Promise<unknown>,
+    key: string,
+    waiting = 1,
+): Promise<'settled' | 'waiting' | 'neither'> {
+    let settled = false
+    work.then(
+        () => (settled = true),
+        () => (settled = true),
+    )
+    for (let waited = 0; waited < 10_000; waited += 25) {
+        if (settled) return 'settled'
+        // A transaction-scoped advisory lock's 64-bit key is its class id (high 32 bits) and object id (low 32 bits).
+        const { rows } = await sql<{ n: string | number }>`
+            SELECT count(*) AS n FROM pg_catalog.pg_locks
+            WHERE locktype = 'advisory' AND NOT granted AND objsubid = 1
+              AND ((classid::bigint << 32) | objid::bigint) = pg_catalog.hashtextextended(${key}, 0)
+        `.execute(db)
+        if (Number(rows[0]?.n) >= waiting) return settled ? 'settled' : 'waiting'
+        await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+    return settled ? 'settled' : 'neither'
+}
+
+async function proveRevokeInRaces(context: RlsProofContext, orgId: string, stamp: string): Promise<void> {
+    const { dbPort, expect, alphaTenantId } = context
+
+    // a mint in flight, holding the person's lock with nothing stored yet: the revocation waits for it to commit, then
+    // revokes its token
+    const flying = `tok-in-race-mint-${stamp}`
+    const atSpend = gate()
+    const release = gate()
+    const mint = insertPersonalToken(dbPort, {
+        tenantId: alphaTenantId,
+        orgId,
+        userId: flying,
+        label: 'in-flight',
+        hash: hashOf(`race-mint-${stamp}`),
+        expiresAt: null,
+        secondFactor: false,
+        audit: { actorUserId: flying, credential: { kind: 'session', id: null } },
+        spend: async () => {
+            atSpend.open()
+            await release.opened
+            return true
+        },
+    })
+    await atSpend.opened
+    const revoking = revokeAll(context, flying)
+    expect(await settledOrWaiting(context, revoking, personalTokenLockKey(alphaTenantId, flying))).toBe('waiting')
+    release.open()
+    const [minted, revoked] = await Promise.all([mint, revoking])
+    expect(typeof minted).toBe('object')
+    expect(revoked).toBe(1)
+    expect(JSON.stringify(await liveLabels(context, flying))).toBe(JSON.stringify([]))
+
+    // a mint that has stored its token and not yet committed (READ COMMITTED hides the row from any other transaction):
+    // the revocation waits for the commit, then sees the token and revokes it
+    const stored = `tok-in-race-stored-${stamp}`
+    const inserted = gate()
+    const commit = gate()
+    const holding = dbPort.withTenant(alphaTenantId, async (trx) => {
+        await family.lockKey(trx, personalTokenLockKey(alphaTenantId, stored))
+        await trx
+            .insertInto('personal_tokens')
+            .values({
+                tenant_id: alphaTenantId,
+                org_id: orgId,
+                user_id: stored,
+                label: 'uncommitted',
+                token_hash: hashOf(`race-stored-${stamp}`),
+            })
+            .execute()
+        inserted.open()
+        await commit.opened
+    })
+    await inserted.opened
+    const revokingStored = revokeAll(context, stored)
+    expect(await settledOrWaiting(context, revokingStored, personalTokenLockKey(alphaTenantId, stored))).toBe('waiting')
+    commit.open()
+    await holding
+    expect(await revokingStored).toBe(1)
+    expect(JSON.stringify(await liveLabels(context, stored))).toBe(JSON.stringify([]))
+
+    // the same, with the revocation's transaction scoped by another spelling of the tenant's uuid (braces, upper case,
+    // no hyphens), which the isolation policies' `::uuid` cast reads as the same tenant: it takes the mint's lock
+    const spelled = `tok-in-race-spelled-${stamp}`
+    const spelledInserted = gate()
+    const spelledCommit = gate()
+    const spelledHolding = dbPort.withTenant(alphaTenantId, async (trx) => {
+        await family.lockKey(trx, personalTokenLockKey(alphaTenantId, spelled))
+        await trx
+            .insertInto('personal_tokens')
+            .values({
+                tenant_id: alphaTenantId,
+                org_id: orgId,
+                user_id: spelled,
+                label: 'uncommitted',
+                token_hash: hashOf(`race-spelled-${stamp}`),
+            })
+            .execute()
+        spelledInserted.open()
+        await spelledCommit.opened
+    })
+    await spelledInserted.opened
+    const otherSpelling = `{${alphaTenantId.replaceAll('-', '').toUpperCase()}}`
+    const revokingSpelled = revokeAll(context, spelled, undefined, otherSpelling)
+    expect(await settledOrWaiting(context, revokingSpelled, personalTokenLockKey(alphaTenantId, spelled))).toBe(
+        'waiting',
+    )
+    spelledCommit.open()
+    await spelledHolding
+    expect(await revokingSpelled).toBe(1)
+    expect(JSON.stringify(await liveLabels(context, spelled))).toBe(JSON.stringify([]))
+
+    // approvals that reach the person's lock while the app's transaction is open wait for it to end, so they come
+    // after the app's change and stand, as an approval made later would; neither is stored while it runs
+    const approver = `tok-in-race-approve-${stamp}`
+    const nonce = randomUUID()
+    const deviceHash = hashOf(`race-device-d-${nonce}`)
+    const userHash = hashOf(`race-device-u-${nonce}`)
+    expect(
+        await insertDeviceLogin(dbPort, {
+            tenantId: alphaTenantId,
+            deviceHash,
+            userHash,
+            label: 'race',
+            networkKey: null,
+            intervalSeconds: 5,
+            lifetimeMs: 10 * MINUTE_MS,
+        }),
+    ).toBe('stored')
+    const revokedIn = gate()
+    const end = gate()
+    const appChange = dbPort.withTenant(alphaTenantId, async (trx) => {
+        await revokePersonalTokensIn(dbPort, trx, {
+            personId: approver,
+            code: 'role-removed',
+            by: { actorUserId: `${approver}-admin` },
+        })
+        revokedIn.open()
+        await end.opened
+    })
+    await revokedIn.opened
+    const key = personalTokenLockKey(alphaTenantId, approver)
+    const approvingCli = approvedCliCode(context, orgId, approver, 'cli-during')
+    const cliEarly = await settledOrWaiting(context, approvingCli, key)
+    const approvingDevice = decideDeviceLogin(dbPort, alphaTenantId, userHash, {
+        approve: true,
+        orgId,
+        userId: approver,
+        tokenLabel: 'race',
+        expiresInDays: null,
+        secondFactor: false,
+    })
+    // the command-line approval waits too: the device's is the second
+    const deviceEarly = await settledOrWaiting(context, approvingDevice, key, 2)
+    end.open()
+    await appChange
+    expect(JSON.stringify([cliEarly, deviceEarly])).toBe(JSON.stringify(['waiting', 'waiting']))
+    expect((await findCliLoginCode(dbPort, alphaTenantId, await approvingCli))?.live).toBe(true)
+    expect(await approvingDevice).toBe(true)
+    expect((await pollDeviceLoginRow(dbPort, alphaTenantId, deviceHash)).state).toBe('approved')
 }

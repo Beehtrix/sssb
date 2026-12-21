@@ -12,11 +12,13 @@ const h = vi.hoisted(() => ({
     orgIdForSlug: vi.fn(),
     listItems: vi.fn(),
     withTenant: vi.fn(),
+    recordAuditEventIn: vi.fn(),
 }))
 vi.mock('@sssb/kit/adapters/index', () => ({ auth: { requireUser: h.requireUser }, db: { withTenant: h.withTenant } }))
 vi.mock('@sssb/kit/db/tenant-lookup', () => ({ tenantIdForSlug: h.tenantIdForSlug }))
 vi.mock('@sssb/kit/db/org-lookup', () => ({ orgIdForSlug: h.orgIdForSlug }))
 vi.mock('@/domain/db/items', () => ({ listItems: h.listItems }))
+vi.mock('@sssb/kit/db/audit', () => ({ recordAuditEventIn: h.recordAuditEventIn }))
 
 function user(overrides: Partial<AuthUser> = {}): AuthUser {
     return {
@@ -106,4 +108,42 @@ describe('POST /api/items: a malformed body is a 400, never a 500', () => {
             expect(h.withTenant).not.toHaveBeenCalled()
         },
     )
+})
+
+describe('POST /api/items', () => {
+    /** A transaction that answers the insert with a row, as `db.withTenant` hands one to the route. */
+    const trx = {
+        insertInto: () => ({
+            values: () => ({
+                returning: () => ({ executeTakeFirstOrThrow: () => Promise.resolve({ id: 'item-new', title: 'Fog' }) }),
+            }),
+        }),
+    }
+
+    beforeEach(() => {
+        h.withTenant.mockImplementation((_tenantId: string, work: (t: unknown) => unknown) => work(trx))
+    })
+
+    test('writes the audit row on the transaction that adds the item', async () => {
+        const response = await post(JSON.stringify({ title: 'Fog' }))
+
+        expect(response.status).toBe(200)
+        expect(await response.json()).toEqual({ item: { id: 'item-new', title: 'Fog' } })
+        expect(h.recordAuditEventIn).toHaveBeenCalledWith(expect.anything(), trx, {
+            orgId: 'org-frontline',
+            actorUserId: 'user-ada',
+            credential: { kind: 'session', id: null },
+            action: 'item.created',
+            subjectType: 'Item',
+            subjectId: 'item-new',
+        })
+    })
+
+    test('403 for a restricted member, who may read the items but not add one', async () => {
+        h.requireUser.mockResolvedValue(user({ role: 'restricted', restricted: true }))
+
+        expect((await post(JSON.stringify({ title: 'Fog' }))).status).toBe(403)
+        expect(h.withTenant).not.toHaveBeenCalled()
+        expect(h.recordAuditEventIn).not.toHaveBeenCalled()
+    })
 })

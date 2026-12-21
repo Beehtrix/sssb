@@ -20,12 +20,17 @@ const h = vi.hoisted(() => ({
     covers: false,
     stepUp: null as Error | null,
     member: { role: 'member', restricted: false } as MemberStanding | null,
+    /** Run while the trade asks whether the person is still a member: the app's change landing mid-trade. */
+    duringGetMember: null as (() => Promise<unknown>) | null,
 }))
 vi.mock('../adapters/index', async () => ({
     db: (await import('../adapters/fake/db')).fakeDb,
     auth: {
         requireUser: () => Promise.resolve(h.user),
-        getMember: () => Promise.resolve(h.member),
+        getMember: async () => {
+            await h.duringGetMember?.()
+            return h.member
+        },
         listMembers: () => Promise.resolve([]),
         secondFactorCoversPerson: () => Promise.resolve(h.covers),
     },
@@ -48,7 +53,7 @@ vi.mock('@sssb/app-config/identity', async (original) => ({
 const handlers = await import('./device-login-handlers')
 const { deviceNetworkKey } = await import('./device-login')
 const { requirePersonCaller } = await import('./person-caller')
-const { personalTokens, listOwnPersonalTokens } = await import('./personal-tokens')
+const { personalTokens, listOwnPersonalTokens, revokePersonalTokensIn } = await import('./personal-tokens')
 const { fakeDb } = await import('../adapters/fake/db')
 const { tenantIdForSlug } = await import('../db/tenant-lookup')
 
@@ -71,8 +76,16 @@ beforeEach(async () => {
     h.covers = false
     h.stepUp = null
     h.member = { role: 'member', restricted: false } as MemberStanding
+    h.duringGetMember = null
     capSeam.value = undefined
 })
+
+/** An app's change that takes away a role of its own: `revokePersonalTokensIn` on its transaction, committed. */
+function appRevokes(personId: string): Promise<number> {
+    return fakeDb.withTenant(harbor, (trx) =>
+        revokePersonalTokensIn(fakeDb, trx, { personId, code: 'role-removed', by: { actorUserId: 'app-admin' } }),
+    )
+}
 
 function post(handler: (request: Request) => Promise<Response>, path: string, body: unknown, headers = {}) {
     return handler(
@@ -268,6 +281,24 @@ describe('the device login, end to end', () => {
         h.member = null
         await rewind(started.deviceCode)
         expect(await errorOf(await poll(started.deviceCode))).toBe('access_denied')
+        expect(await listOwnPersonalTokens(harbor, h.user!.id)).toEqual([])
+    })
+
+    test("an app's revocation after the approval leaves nothing to collect (safeinsights/sssb#1124)", async () => {
+        const started = await start()
+        await decide({ userCode: started.userCode, approve: true, label: 'x', expiresInDays: null, team: 'depot' })
+        expect(await appRevokes(h.user!.id)).toBe(0)
+        await rewind(started.deviceCode)
+        expect(await errorOf(await poll(started.deviceCode))).toBe('invalid_grant')
+        expect(await listOwnPersonalTokens(harbor, h.user!.id)).toEqual([])
+    })
+
+    test("an app's revocation landing while the poll checks the person makes no token (safeinsights/sssb#1124)", async () => {
+        const started = await start()
+        await decide({ userCode: started.userCode, approve: true, label: 'x', expiresInDays: null, team: 'depot' })
+        h.duringGetMember = () => appRevokes(h.user!.id)
+        await rewind(started.deviceCode)
+        expect(await errorOf(await poll(started.deviceCode))).toBe('invalid_grant')
         expect(await listOwnPersonalTokens(harbor, h.user!.id)).toEqual([])
     })
 
