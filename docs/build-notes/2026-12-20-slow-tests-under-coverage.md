@@ -3,7 +3,7 @@
 2026-12-20 · `fix/slow-tests-under-coverage` · safeinsights/sssb#1107
 
 safeinsights/sssb#1107 listed five cases at 85% or more of Vitest's 20 s default on `main`'s push run (V8 coverage on),
-"with no explicit timeout found in the file". That was wrong for four of the five: the three `tools-doctor` cases carry
+"with no explicit timeout found in the file". That was wrong for all five: the three `tools-doctor` cases carry
 `E2E_TIMEOUT` (120 s), the display-name case in `create-generate.test.ts` carried 90 s, and `adopter-config.test.ts`'s
 `CHILD_TIMEOUT` is 120 s. They are 15 to 20% of their limits on CI. The numbers the issue quoted were right, the margin it
 read from them was not, and the cases that failed releases were different ones.
