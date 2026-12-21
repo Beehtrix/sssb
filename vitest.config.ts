@@ -52,8 +52,8 @@ const TEST_TIMEOUT_MS = 20_000
 const ON_CI = Boolean(process.env['CI']) && process.env['CI'] !== 'false'
 
 /**
- * THE PGLITE TEMPLATE (safeinsights/sssb#1111): one `initdb` per run and project, in the global setup, dumped to a file
- * the setup file hands to `openPglite`, so every pglite a test opens on nothing loads it rather than running `initdb`
+ * THE PGLITE TEMPLATE (safeinsights/sssb#1111): one `initdb` per run and project (none for `vitest list`), in the global
+ * setup, dumped to a file the setup file hands to `openPglite`, so every pglite a test opens on nothing loads it rather than running `initdb`
  * itself. Every project that opens pglite takes both: the apps' (their conformance suites open many) and the kit's two.
  * It is this repository's, not the app preset's (@sssb/tools/vitest).
  */

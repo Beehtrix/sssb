@@ -14,6 +14,10 @@ run and project, and every pglite a test opens on nothing loads it.
   project per run (under a second alone) and add a key that must name everything a data directory depends on; a key
   that missed one would hand a test a stale engine without a word. The cost kept is one `initdb` per project per run,
   before its first file.
+- **None for a listing, and none held on the heap.** `vitest list`, which `sssb doctor` runs for every app, runs a
+  project's global setup too and opens no pglite, so the setup makes no template for it (nor a directory a killed
+  listing would leave behind). Each test file holds the template as a Blob backed by its file (`openAsBlob`), read only
+  when a pglite loads it, not 40 MB per file per worker.
 - **Each project's own major.** A project's global setup resolves its imports through that project's aliases
   (measured: the `kit-pglite-0.5` project's opened PostgreSQL 18, the others' 19), so one file builds the right template
   for each, and `packages/kit/src/adapters/fake/pglite-template.test.ts` holds the template to the major the project

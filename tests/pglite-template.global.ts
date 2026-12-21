@@ -17,13 +17,14 @@ declare module 'vitest' {
  * (packages/kit/src/adapters/fake/pglite-template.ts). Every other pglite of the run that opens on nothing loads it.
  *
  * Built afresh on every run, never cached between runs: a template from another pglite version, or another major,
- * cannot outlive the run that made it. A project's global setup resolves its imports through that project's aliases (its
-`@electric-sql/pglite` included), so
- * `kit-pglite-0.5` builds a PostgreSQL 18 template with pglite 0.5, and every other project a 19 one with 0.6
- * (pglite-template.test.ts holds each to its project's major).
+ * cannot outlive the run that made it. A project's global setup resolves its imports through that project's aliases
+ * (its `@electric-sql/pglite` included), so `kit-pglite-0.5` builds a PostgreSQL 18 template with pglite 0.5, and every
+ * other project a 19 one with 0.6 (packages/kit/src/adapters/fake/pglite-template.test.ts holds the kit's two projects'
+ * templates to their majors).
  *
  * The directory is a scratch directory with the marker `makeTestTmpDir` writes beside its own
- * (`packages/tools/src/testing/tmp-dir-marker.js`), so `sssb check-tmpdir-leak` reports it if the teardown below did not run.
+ * (`packages/tools/src/testing/tmp-dir-marker.js`), so `sssb check-tmpdir-leak` reports it if the teardown below did not
+ * run.
  */
 export default async function setup(project: TestProject): Promise<(() => void) | undefined> {
     // `vitest list` (which `sssb doctor` runs for every app) runs a project's global setup too, and opens no pglite:
