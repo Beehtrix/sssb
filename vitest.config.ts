@@ -150,7 +150,7 @@ export default defineConfig(async (): Promise<ViteUserConfig> => ({
                 ...project,
                 test: {
                     ...project.test,
-                    globalSetup: [...[project.test.globalSetup ?? []].flat(), PGLITE_TEMPLATE.globalSetup],
+                    globalSetup: [...[project.test?.globalSetup ?? []].flat(), PGLITE_TEMPLATE.globalSetup],
                 },
             })),
             kitProject,
