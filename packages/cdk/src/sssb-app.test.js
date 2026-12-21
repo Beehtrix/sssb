@@ -501,6 +501,32 @@ describe.each(APPS)('the %s app, synthesized through SssbApp', (name) => {
             AUTH_PEOPLE_DIRECTORY: 'off',
         }
         expect(lambdaFunction(all, 'Server').env).toMatchObject(env)
+        // The Migrator is told the tenant and home org whose rows it makes (safeinsights/sssb#1134), and nothing else
+        // of the auth settings.
+        const migratorAuth = Object.fromEntries(
+            Object.entries(lambdaFunction(all, 'Migrator').env).filter(([name]) => name.startsWith('AUTH_')),
+        )
+        expect(migratorAuth).toEqual({
+            AUTH_TENANCY: 'single',
+            AUTH_TENANT_SLUG: 'harbor',
+            AUTH_ORG_SOURCE: 'fixed',
+            AUTH_HOME_ORG_SLUG: 'depot',
+        })
+        expect(kit.authSettings(migratorAuth)).toMatchObject({
+            tenancy: { kind: 'single', tenantSlug: 'harbor' },
+            orgSource: { kind: 'fixed', homeOrgSlug: 'depot' },
+        })
+        // A single tenancy over the provider's organizations names no row the Migrator makes: it is told nothing.
+        const overProvider = synthesize({
+            appDir,
+            slug: APP_SLUG,
+            transport: 'data-api',
+            bundle: false,
+            auth: /** @type {const} */ ({ tenancy: 'single', tenantSlug: 'harbor' }),
+        })
+        expect(
+            Object.keys(lambdaFunction(overProvider.all, 'Migrator').env).filter((name) => name.startsWith('AUTH_')),
+        ).toEqual([])
         // What the server is handed, the framework reads as given.
         expect(kit.authSettings(env)).toEqual({
             tenancy: { kind: 'single', tenantSlug: 'harbor' },
@@ -524,6 +550,9 @@ describe.each(APPS)('the %s app, synthesized through SssbApp', (name) => {
         expect(Object.keys(lambdaFunction(plain.all, 'Server').env).filter((name) => name.startsWith('AUTH_'))).toEqual(
             [],
         )
+        expect(
+            Object.keys(lambdaFunction(plain.all, 'Migrator').env).filter((name) => name.startsWith('AUTH_')),
+        ).toEqual([])
     })
 
     it("checks the theme tokens with the framework's own choices", async () => {
