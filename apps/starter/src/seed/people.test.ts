@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, test } from 'vitest'
 import { findOrg, findTenant, people, tenants } from '@/seed'
+import { staffOrgSlug } from '@/app-config/abilities'
 import { roleSpecs, seedPeople } from '../../tests/people'
 
 /**
@@ -37,6 +38,16 @@ describe('tests/people.ts', () => {
         expect(otherTenantAdmin.tenantSlug).not.toBe(teamAdmin.tenantSlug)
     })
 
+    test("no role the tests act as is in the operator team, where a rule's denial could not be seen", () => {
+        for (const [role, person] of Object.entries(seedPeople)) {
+            expect(
+                person.orgSlug,
+                `tests/people.ts: ${person.id} (${role}) acts in the operator team (staffOrgSlug), where everyone ` +
+                    'with standing may manage everything: give the operators a team of their own',
+            ).not.toBe(staffOrgSlug)
+        }
+    })
+
     test('the two tenants paint different themes, which tests/demo-static/tenant-theme.spec.ts tells apart', () => {
         const theme = (slug: string) => {
             const tenant = findTenant(slug)!
@@ -58,9 +69,11 @@ const GENERATED_SEED = [
     'person-owner',
     'person-teammate',
     'person-other-tenant',
+    'person-operator',
     'Nadia Owner',
     'Tomás Compañero',
     'Wes Westgate',
+    'Priya Operator',
     'northwind',
     'Northwind',
     'westgate',

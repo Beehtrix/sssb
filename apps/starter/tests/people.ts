@@ -32,7 +32,7 @@ interface RoleSpec {
 export const roleSpecs = {
     /**
      * An admin of a team who can invite and manage it, with no second factor set up, and who owns no data another test
-     * erases. In the generated seed: the operator team's admin.
+     * erases. In the generated seed: the admin of a customer team, not of the operator team.
      */
     teamAdmin: { id: 'person-owner', role: 'admin' },
     /** A plain member of the same team as `teamAdmin`, with no second factor set up and no admin powers. */

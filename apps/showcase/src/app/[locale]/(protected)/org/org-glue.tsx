@@ -4,6 +4,7 @@ import { Anchor } from '@mantine/core'
 import { useTranslations } from 'next-intl'
 import { useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
+import { useKitFetch } from '@sssb/kit/components/kit-fetch'
 import { OrgScreen, type OrgMember } from '@sssb/kit/components/org-screen'
 import { useTeamActions } from '@sssb/kit/components/team-actions'
 import { OrgTimeZoneCard } from '@sssb/kit/components/time-zone'
@@ -36,6 +37,7 @@ export function OrgGlue({
     activityHref: string | null
 }) {
     const { run, dialog } = useStepUp({ simulated, locale })
+    const kitFetch = useKitFetch()
     const tActivity = useTranslations('auditList')
     const router = useRouter()
     // Inviting, changing a role, removing, revoking and renaming (safeinsights/sssb#123): the server-rendered member list
@@ -49,10 +51,10 @@ export function OrgGlue({
     const [orgTimeZone, setOrgTimeZone] = useState<string | null | undefined>(undefined)
     useEffect(() => {
         if (!canManage) return
-        void fetch('/api/org/time-zone').then(async (response) => {
+        void kitFetch('/api/org/time-zone').then(async (response) => {
             if (response.ok) setOrgTimeZone(((await response.json()) as { timeZone: string | null }).timeZone)
         })
-    }, [canManage])
+    }, [canManage, kitFetch])
 
     return (
         <OrgScreen
@@ -75,7 +77,7 @@ export function OrgGlue({
                 <OrgTimeZoneCard
                     initial={orgTimeZone}
                     onSave={async (timeZone) => {
-                        const response = await fetch('/api/org/time-zone', {
+                        const response = await kitFetch('/api/org/time-zone', {
                             method: 'PUT',
                             headers: { 'content-type': 'application/json' },
                             body: JSON.stringify({ timeZone }),

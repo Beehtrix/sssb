@@ -1,6 +1,7 @@
 import { auth, db } from '@sssb/kit/adapters/index'
 import { authorize } from '@sssb/kit/authz/authorize'
 import { clampKeysetLimit } from '@sssb/kit/core/keyset'
+import { recordAuditEventIn } from '@sssb/kit/db/audit'
 import { parseDbKeysetCursor } from '@sssb/kit/db/keyset'
 import { orgIdForSlug } from '@sssb/kit/db/org-lookup'
 import { tenantIdForSlug } from '@sssb/kit/db/tenant-lookup'
@@ -51,13 +52,24 @@ export async function POST(request: Request): Promise<Response> {
         // The authorization choke point: restricted members may read items but not author them.
         // Throws ForbiddenError → 403 via withPortErrors.
         authorize(user, orgId, 'create', { type: 'Item', orgId })
-        const item = await db.withTenant(tenantId, (trx) =>
-            trx
+        const item = await db.withTenant(tenantId, async (trx) => {
+            const created = await trx
                 .insertInto('items')
                 .values({ tenant_id: tenantId, org_id: orgId, title: title.trim(), created_by_user_id: user.id })
                 .returning(['id', 'title'])
-                .executeTakeFirstOrThrow(),
-        )
+                .executeTakeFirstOrThrow()
+            // The audit row, in the transaction that makes the change: both commit or neither does. A code and an id,
+            // never what the person typed.
+            await recordAuditEventIn(db, trx, {
+                orgId,
+                actorUserId: user.id,
+                credential: { kind: 'session', id: null },
+                action: 'item.created',
+                subjectType: 'Item',
+                subjectId: created.id,
+            })
+            return created
+        })
         return Response.json({ item })
     })
 }

@@ -3,10 +3,23 @@
 Read this before adding or changing a job kind, its handler, its schedule, its retries or who its end notifies. It is one of the topics of SSSB's app guide, whose core (the `sssb-guide.md` your `CLAUDE.md` imports; `guide.md` in `@sssb/kit`) holds the rules every change keeps.
 
 - A job handler never reads the seed (`@sssb/app-config/seed`), which a deployment does not have: it finds people with
-  `ctx.auth.listMembers(orgSlug)`, and a person's locale with `ctx.resolveLocale`, where the runner provides one.
+  `ctx.auth.listMembers(org.slug)`, and a person's locale with `ctx.resolveLocale`, where the runner provides one.
+- A job's context carries the `tenantId` and `orgId` (or `null`) and job ids: no org slug and no requester. Get the
+  slug from the ids, never from a query of your own on `organizations` (the `org-id-sources` check fails one), and
+  carry who asked in the job's payload:
+
+    ```ts
+    // import { orgIdentityForId } from '@sssb/kit/db/org-lookup'
+    if (ctx.orgId === null) return {} // a job with no team has no one to tell
+    const org = await orgIdentityForId(ctx.db, ctx.tenantId, ctx.orgId)
+    const { requestedBy } = (payload ?? {}) as { requestedBy?: unknown } // `submitJob(..., { payload: { requestedBy: user.id } })`
+    if (!org || typeof requestedBy !== 'string') return {}
+    const members = await ctx.auth.listMembers(org.slug)
+    ```
+
 - A job handler tells people through `ctx.notify`, SSSB's `notifyMember` and `notifyAdmins` bound to the runner's
   deps: `await ctx.notify?.member({ members, tenantId: ctx.tenantId, orgId, recipientUserId, kind, payload })` (or
-  `.admins`, without `recipientUserId`), `members` from `ctx.auth.listMembers(orgSlug)`. Never import
+  `.admins`, without `recipientUserId`), `members` from `ctx.auth.listMembers(org.slug)`. Never import
   `@sssb/kit/server-lib/notify` or `notify-deps` in a handler: the jobs seam that registers it is bundled into the
   static demo too, and those modules are the server's. SSSB's runners (simulated and `in-process`) always set
   `ctx.notify`, and it never throws: a notice it could not deliver answers `false` (or `0`). Under the `codebuild` runner
@@ -78,4 +91,4 @@ Read this before adding or changing a job kind, its handler, its schedule, its r
   tab's Run pending to step forward, and the simulated world has no sweep: nothing fails a job as lost, and the path
   that does, retries it as `jobRetry` allows and notifies on `jobNotify: 'failure'` cannot be walked in dev. Test it
   against the runner's own functions, as the kit's tests do. The table "Where simulated mode differs" (the
-  tests-and-dev-loop topic) lists the rest.
+  simulator topic) lists the rest.

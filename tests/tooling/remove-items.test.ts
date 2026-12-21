@@ -266,13 +266,13 @@ describe('sssb remove-items', () => {
         const abilities = read(app, 'src/app-config/abilities.ts')
         writeFileSync(
             path.join(app, 'src/app-config/abilities.ts'),
-            abilities.replace("staffOrgSlug = 'ops'", "staffOrgSlug = 'ops' // mine"),
+            abilities.replace("staffOrgSlug = 'platform'", "staffOrgSlug = 'platform' // mine"),
         )
         const demo = read(app, 'src/demo-static/app.tsx')
         writeFileSync(path.join(app, 'src/demo-static/app.tsx'), `// a header line the adopter added\n${demo}`)
         const { status, out } = removeItems(app, '--drop-migrations')
         expect(status, out).toBe(0)
-        expect(read(app, 'src/app-config/abilities.ts')).toContain("staffOrgSlug = 'ops' // mine")
+        expect(read(app, 'src/app-config/abilities.ts')).toContain("staffOrgSlug = 'platform' // mine")
         expect(read(app, 'src/demo-static/app.tsx')).toMatch(/^\/\/ a header line the adopter added\n/)
         expect(mentionItems(app)).toEqual([])
     })

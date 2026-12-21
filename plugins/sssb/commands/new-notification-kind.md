@@ -25,7 +25,8 @@ register:
    it calls the copy with a stand-in payload, so name the keys without reading the payload, and test any branch on
    its values you keep.
 2. **Produce** it at the mutation choke point that causes it: call the framework's notify helper
-   (`@sssb/kit/server-lib/notify`) after your route's write commits. Pick the recipient shape deliberately:
+   (`@sssb/kit/server-lib/notify`) after your route's write commits, handing it the server's notify dependencies,
+   `await makeNotifyDeps()` (`@sssb/kit/server-lib/notify-deps`). Pick the recipient shape deliberately:
    `notifyAdmins` for a team's managers, `notifyMember` for one named person (a person the request named, an assignee,
    checked first as the guide's `authorization` topic says: a member of the team with standing; exclude the actor, so acting on
    yourself is silent). The reference app produces
