@@ -58,8 +58,11 @@ import {
     type TourSpeed,
     tourPace,
 } from './pace'
+import { publishRunningTour } from './running-registry'
+import type { RunningTour, TourEnd } from './running-tour'
 import { registerTourStarter, type TourStarter } from './start-registry'
-import { judgeLooks, lightSettleCapMs, lightSettled, useSpotlight } from './spotlight'
+import { isTourLayer } from './reveal'
+import { judgeLooks, lightSettleCapMs, lightSettled, litTarget, useSpotlight } from './spotlight'
 import { barClearance } from './tokens'
 import { TourOverlay } from './tour-overlay'
 import {
@@ -115,6 +118,14 @@ const OWN_MOVE_UNLOAD_MS = 15_000
  * page that goes before it resumes after the press, as the press's own record says.
  */
 const PRESS_STAYED_MS = 45_000
+/**
+ * How long after a click forwarded from a show-only light what the page gains is that click's doing (a menu's dropdown,
+ * a dialog, mounted as the app's state changes): long enough for a render and a transition's mount, short enough that
+ * an actor's toast or a timer's dialog later in the step is not taken for it (safeinsights/sssb#1133).
+ */
+const OPENED_WINDOW_MS = 1_000
+/** A portal node every layer of a component library renders into, which outlives each of them (Mantine's). */
+const SHARED_PORTAL = '[data-mantine-shared-portal-node]'
 
 /** A step's own move to another document, as its `navigate` event flagged it (#714): the step, when, how far its script got. */
 interface OwnMove {
@@ -577,6 +588,99 @@ function rowsWithin<Row extends { id: string }>(
     return rows.slice(start, end)
 }
 
+/**
+ * The light of a SHOW-ONLY step (safeinsights/sssb#1133): one that lights a target and gives Next nothing to do (no
+ * `advance`, no `switchTo`), so a click in the light can only mean Next. Null for any other step.
+ */
+export function showOnlyLight(step: TourStep | undefined): string | null {
+    if (!step?.spotlight || (stepAdvance(step)?.length ?? 0) > 0) return null
+    return step.spotlight
+}
+
+/**
+ * What a click inside a light presses itself (safeinsights/sssb#1133): the controls a click activates. A press on one
+ * inside the light is handed to it, as the ghost presses (`el.click()`), rather than taken for Next.
+ */
+const CLICK_CONTROL = [
+    'a[href]',
+    'button',
+    'summary',
+    'input[type="checkbox"]',
+    'input[type="radio"]',
+    'input[type="button"]',
+    'input[type="submit"]',
+    'input[type="reset"]',
+    'input[type="image"]',
+    'input[type="file"]',
+    '[role="button"]',
+    '[role="link"]',
+    '[role="checkbox"]',
+    '[role="radio"]',
+    '[role="switch"]',
+    '[role="tab"]',
+    '[role="menuitem"]',
+    '[role="menuitemcheckbox"]',
+    '[role="menuitemradio"]',
+    '[role="option"]',
+].join(', ')
+
+/**
+ * A field inside a light: the keyboard guard holds what the viewer would type into it while the tour runs, so a click on
+ * one is neither Next nor its own; it asks, as a click off the light does.
+ */
+const FIELD =
+    'input, select, textarea, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], [role="searchbox"], [role="spinbutton"], [role="slider"]'
+
+/**
+ * Where a click lands in `root` (the light, or a layer a click forwarded from it opened): on a control in it (the
+ * control, which gets the click), on a label (its control's: forwarded where that is a click control, a field where it
+ * is one, `rest` where it is neither or has none), on a field (`'field'`), or elsewhere in it (`rest`). The light
+ * (`rest` `'light'`) counts as `rest` even where it is a control itself, since the tour points at it whole; an opened
+ * layer that is a control itself is that control.
+ */
+function judgeIn<Rest extends 'light' | null>(root: Element, top: Element, rest: Rest): HTMLElement | 'field' | Rest {
+    const inside = (element: Element | null): element is Element =>
+        element !== null && (element !== root || rest === null) && root.contains(element)
+    const control = top.closest(CLICK_CONTROL)
+    if (inside(control) && control instanceof HTMLElement) return control
+    const label = top.closest('label')
+    if (inside(label) && label instanceof HTMLLabelElement) {
+        const target = label.control
+        if (target?.matches(CLICK_CONTROL)) return label
+        return target?.matches(FIELD) ? 'field' : rest
+    }
+    if (inside(top.closest(FIELD))) return 'field'
+    return rest
+}
+
+/**
+ * Where a click at a point lands, judged on the app's topmost element there, under the tour's own layers (the shield
+ * the click landed on). In the light (the element the spotlight is on, else the first `selector` matches): what
+ * `judgeIn` says, anything not a control or a field being `'light'`, Next. In a layer `opened` names (a menu or a dialog
+ * a forwarded click opened, which the app renders outside the light): a control or a field as in the light, and
+ * anything else null. Anywhere else, an app layer over the light included (the Simulator panel, a toast): null.
+ */
+export function lightHit(
+    x: number,
+    y: number,
+    selector: string,
+    opened?: (element: Element) => Element | null,
+): HTMLElement | 'field' | 'light' | null {
+    if (typeof document.elementsFromPoint !== 'function') return null
+    try {
+        const shown = litTarget()
+        const lit = shown?.matches(selector) ? shown : queryNow(selector)
+        if (!lit) return null
+        const top = document.elementsFromPoint(x, y).find((element) => !isTourLayer(element))
+        if (!top) return null
+        if (lit.contains(top)) return judgeIn(lit, top, 'light')
+        const layer = opened?.(top) ?? null
+        return layer ? judgeIn(layer, top, null) : null
+    } catch {
+        return null // a selector the browser refuses is a miss the light reports, never a crash here
+    }
+}
+
 /** Whether a point in the viewport lies on an element `selector` matches, through the shield above it. */
 function pointIsOn(x: number, y: number, selector: string): boolean {
     if (typeof document.elementsFromPoint !== 'function') return false
@@ -905,9 +1009,14 @@ export function useTours(
          * fresh world; a remount within the same page still resumes. Default `true`.
          */
         worldSurvivesReload?: boolean
+        /**
+         * Told once a tour this engine was running ends (safeinsights/sssb#1133): its id, and whether the viewer finished
+         * it. Called after the commit that ends it, so a tour it starts (`startTour`) takes the page over cleanly.
+         */
+        onTourEnd?: ((end: TourEnd) => void) | undefined
     } = {},
 ): ToursHandle {
-    const { onSnapshot, stage: source, worldSurvivesReload = true } = options
+    const { onSnapshot, stage: source, worldSurvivesReload = true, onTourEnd } = options
     const t = useTranslations()
     const tKit = useTranslations('simulator')
     const [activeId, setActiveId] = useState<string | null>(null)
@@ -1111,6 +1220,65 @@ export function useTours(
     const touring = idx >= 0 && tour !== null
     // The guard is up while a tour runs, and while a start builds its world before the first step.
     const guarding = touring || starting
+    // The tour as its bar shows it (safeinsights/sssb#1133): what an app reads through `useRunningTour`.
+    const running: RunningTour | null =
+        touring && tour ? { id: tour.id, step: introUp ? 0 : idx + 1, total: tour.steps.length } : null
+    // The id of the tour this engine runs, as of the last commit, until an end is noted for it (`noteEnd`), so one run
+    // reports one end.
+    const runningIdRef = useRef<string | null>(null)
+    // Ends noted since the last commit, told to `onTourEnd` after the next one.
+    const endsRef = useRef<TourEnd[]>([])
+    /**
+     * What clicks forwarded from a show-only light opened on this step (its run token): the elements the page gained
+     * within `OPENED_WINDOW_MS` of one (a menu's dropdown, a dialog, which the app portals outside the light, into a
+     * portal node of its own or one shared with the rest of the page), whose controls the viewer can still use.
+     */
+    const openedRef = useRef<{
+        token: number
+        roots: Set<Element>
+        observer: MutationObserver | null
+        timer: number | undefined
+    } | null>(null)
+    /** Stop watching for what forwarded clicks open, and forget what they opened. */
+    function forgetOpened() {
+        const opened = openedRef.current
+        if (!opened) return
+        opened.observer?.disconnect()
+        window.clearTimeout(opened.timer)
+        openedRef.current = null
+    }
+    /** A click is about to be forwarded: watch what the page gains for `OPENED_WINDOW_MS`, as this step's. */
+    function watchOpened() {
+        const token = runTokenRef.current
+        if (openedRef.current?.token !== token) {
+            forgetOpened()
+            openedRef.current = { token, roots: new Set(), observer: null, timer: undefined }
+        }
+        const opened = openedRef.current!
+        if (typeof MutationObserver === 'undefined') return
+        if (!opened.observer) {
+            opened.observer = new MutationObserver((records) => {
+                for (const record of records)
+                    for (const node of record.addedNodes) {
+                        if (!(node instanceof Element) || isTourLayer(node)) continue
+                        // A portal node the page's layers share (Mantine's): what it holds now is the click's, and what
+                        // it gains after the window is not, so it is never a root itself.
+                        if (node.matches(SHARED_PORTAL)) for (const child of node.children) opened.roots.add(child)
+                        else opened.roots.add(node)
+                    }
+            })
+            opened.observer.observe(document.body, { childList: true, subtree: true })
+        }
+        window.clearTimeout(opened.timer)
+        opened.timer = window.setTimeout(() => {
+            opened.observer?.disconnect()
+            opened.observer = null
+        }, OPENED_WINDOW_MS)
+    }
+    const onTourEndRef = useRef(onTourEnd)
+    useEffect(() => {
+        onTourEndRef.current = onTourEnd
+    })
 
     // Mirrors the misses state for end(): next()'s closure predates any miss its own advance script
     // records, so the run report must read the CURRENT list, not the render-time one — a final-step
@@ -1759,8 +1927,24 @@ export function useTours(
         void committed.then(() => lightSettled(lit, lightSettleCapMs())).then(() => settleStep(token, stepIndex))
     }
 
-    /** End the run: its report (unless it never began, as an Exit while its world was being built), and the marker cleared. */
-    function end(stepsRun: number, withReport = true) {
+    /**
+     * The tour this engine was running has ended (`finished`: Next on its last step): `onTourEnd` hears it after the next
+     * commit. Nothing is noted where no tour was running (a start's world still being built), or where its end was
+     * already noted.
+     */
+    function noteEnd(finished: boolean) {
+        const tourId = runningIdRef.current
+        if (tourId === null) return
+        runningIdRef.current = null
+        endsRef.current.push({ tourId, finished })
+    }
+
+    /**
+     * End the run: its report (unless it never began, as an Exit while its world was being built), and the marker cleared.
+     * `finished`: the viewer's Next on the last step ended it, for `onTourEnd`.
+     */
+    function end(stepsRun: number, withReport = true, finished = false) {
+        noteEnd(finished)
         // A light still looking at a covered target is judged now, so its miss is in the report the run ends with.
         judgeLooks()
         runTokenRef.current += 1
@@ -1897,6 +2081,8 @@ export function useTours(
         const token = (runTokenRef.current += 1)
         unloadingRef.current = false
         holdDriver()
+        // A tour already running (an app's `startTour` takes it over) has ended, unfinished.
+        noteEnd(false)
         // A tour already running (an app's `startTour` takes it over) stops here: its script, its stage, its bar and its
         // Next, so nothing of it acts on the world this start is about to build.
         cancelScript()
@@ -2081,7 +2267,7 @@ export function useTours(
             if (runTokenRef.current !== token) return
         }
         setAdvancing(false)
-        if (idx >= tour.steps.length - 1) end(tour.steps.length)
+        if (idx >= tour.steps.length - 1) end(tour.steps.length, true, true)
         else {
             goto(tour.id, idx + 1)
             if (advance) {
@@ -2330,15 +2516,43 @@ export function useTours(
 
     /**
      * A viewer clicked the page while the tour runs: the click landed on the shield, never on the app. On the step's
-     * own advance target it is Next (the ghost then makes the click); anywhere else it raises the prompt.
+     * own advance target it is Next (the ghost then makes the click). On a show-only step's light, at rest, it is Next
+     * too, but on a control inside the light, which gets the click itself (safeinsights/sssb#1133). Anywhere else it
+     * raises the prompt.
      */
     function onShieldPoint(x: number, y: number) {
         if (!touring) return
-        const target = advanceTarget(steps[idx])
+        const step = steps[idx]
+        const target = advanceTarget(step)
         // Under the opening page the first step's target is not the step's yet: a click there is stray.
-        if (target && !introUp && !advancing && !guardPrompt && pointIsOn(x, y, target)) {
+        const ready = !introUp && !advancing && !guardPrompt
+        if (target && ready && pointIsOn(x, y, target)) {
             void next()
             return
+        }
+        // A show-only step (`showOnlyLight`), its light up and its entry over: the viewer is looking where the tour
+        // points, and a click there means Next, or the control they clicked.
+        const light = showOnlyLight(step)
+        if (light && ready && spotlit && !derailed && entering === null && replayTo === null) {
+            const forwarded = openedRef.current?.token === runTokenRef.current ? openedRef.current : null
+            // The layer a forwarded click on this step opened that `element` is in, if any.
+            const opened = (element: Element): Element | null => {
+                for (const root of forwarded?.roots ?? []) if (root.isConnected && root.contains(element)) return root
+                return null
+            }
+            const hit = lightHit(x, y, light, opened)
+            if (hit === 'light') {
+                void next()
+                return
+            }
+            if (hit instanceof HTMLElement) {
+                // A move the control makes is the viewer's, however soon after the tour last moved the page: the derail
+                // guard must not take it for the tour's own late move, and write it into the step's place.
+                quietSinceRef.current = 0
+                watchOpened()
+                hit.click()
+                return
+            }
         }
         raisePrompt('click')
     }
@@ -2393,12 +2607,17 @@ export function useTours(
         unloadingRef.current = false
         const stored = readResumeMarker()
         if (!stored || !appTours.some((candidate) => candidate.id === stored.tourId)) {
+            // The page that ended it told its own `onTourEnd`, which knew how it ended: this one cannot say.
+            runningIdRef.current = null
             end(0, false)
             return
         }
         // Another page load's marker, on a host whose world lives in the page: this page's world is not the one that
         // marker's steps were built on, as after a reload (safeinsights/sssb#619).
         if (!worldSurvivesReload && stored.pageLoad !== PAGE_LOAD_ID) {
+            // The page load that wrote it ended this page's tour already, and told its `onTourEnd` (the mount's reload
+            // branch): not told twice.
+            runningIdRef.current = null
             end(0, false)
             writeResumeMarker(null)
             setReloadNotice(true)
@@ -2442,6 +2661,21 @@ export function useTours(
         startRef.current = start
     })
 
+    // After each commit: what the bar shows, for an app's `useRunningTour`, then each end noted since, for `onTourEnd`.
+    // The running id is this commit's before an end is told, so a tour the app starts from `onTourEnd` is no run of the
+    // one that ended.
+    const runningId = running?.id ?? null
+    const runningStep = running?.step ?? 0
+    const runningTotal = running?.total ?? 0
+    useEffect(() => {
+        publishRunningTour(
+            settingsOwner,
+            runningId === null ? null : { id: runningId, step: runningStep, total: runningTotal },
+        )
+        runningIdRef.current = runningId
+        for (const ended of endsRef.current.splice(0)) onTourEndRef.current?.(ended)
+    })
+
     useEffect(() => {
         // One engine per page: this mount takes the driver over, and an engine still mounted is idled, so its
         // pending scripts and continuations (each checks the run token) drive nothing more.
@@ -2478,6 +2712,8 @@ export function useTours(
             // targets are gone with it. The tour ends here, and the viewer is told why, rather than resumed into nothing.
             writeResumeMarker(null)
             setReloadNotice(true)
+            // The tour has ended with the world it ran in, unfinished: the app hears it as it hears any other end.
+            endsRef.current.push({ tourId: marker.tourId, finished: false })
         } else if (marker && resumable && starting) {
             // A start was in flight when this engine mounted: resume once its world is built, with its miss. Meanwhile the
             // page is guarded and says "Preparing…", and the tour's actors stay held, as under the engine that began it.
@@ -2519,6 +2755,9 @@ export function useTours(
             // A replay this engine borrowed the speed for gives it back, if it still drives the page (an engine another mount
             // idled must not take the speed from the one driving now).
             if (held) restoreSpeed()
+            // An app reads no tour from an engine that is gone (an engine mounted after it publishes its own).
+            publishRunningTour(settingsOwner, null)
+            forgetOpened()
             // A wait for this page to unload sets state when it ends: it ends with the engine instead.
             engineMountedRef.current = false
             for (const wait of unloadWaits) window.clearTimeout(wait)
@@ -3236,6 +3475,7 @@ export function useTours(
                 nextLabel={nextLabel}
                 nextLabels={nextLabels}
                 spotlit={spotlit}
+                tourId={running?.id}
                 misses={stepMisses}
                 showProblems={showProblems}
                 // A replay's own navigation is the tour's: no derail hint, and no way out of the veil through it.

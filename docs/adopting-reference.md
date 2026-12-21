@@ -668,10 +668,13 @@ arrives, or that the engine cannot tell apart (a Next that reset the world), is 
 `select`, `mail` and `jobs`, the Simulator's own data and paths), so there is nothing to wire but one prop:
 `mailFrom="Your Product <support@your.domain>"` on `DemoShell` and on `SimulatorHost` gives the email card its From
 line (with none, it has none). Your own page starts a tour with `startTour(id)` and `useCanStartTour(id)` from
-`@sssb/kit/demo-static/tour/start-tour` (show its button only while `useCanStartTour(id)` is true). `hideSimulator: true`
+`@sssb/kit/demo-static/tour/start-tour` (show its button only while `useCanStartTour(id)` is true); it reads the running
+tour with `useRunningTour()` from `@sssb/kit/demo-static/tour/running-tour`, and `DemoShell`'s `onTourEnd` hears a
+tour's end and whether the viewer finished it. `hideSimulator: true`
 hides the Simulator's pill while the tour runs (the tour bar's Simulator button opens the panel). While a tour runs, a
 shield keeps the viewer's clicks and keys off the app and the panel: a click on what the step's Next would click is
-Next, any other (on a card or its backdrop too) asks whether to leave, Enter is Next and Esc offers to leave; a test of
+Next, and so is a click in a show-only step's light (a `spotlight`, and no `advance` or `switchTo`), but on a control
+inside it, which gets the click as the tour's own presses do (a `click` event, not a pointer press); any other (on a card or its backdrop too, or a field in the light) asks whether to leave, Enter is Next and Esc offers to leave; a test of
 your own that clicks the app mid-tour must leave the tour first (`tour-exit`). No stage card has a button (the guard's prompt keeps its two): the tour bar's Next
 (`tour-next`) alone moves a tour, holds the focus while a card is up, and says what comes next: Start on the intro page
 (or the intro's `nextKey`), a step's own `nextKey`, Finish on the last step, else Next (and Next while the tour is off

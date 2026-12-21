@@ -42,6 +42,7 @@ import { getTenantTheme } from '../theme'
 import { AUDIT_ROUTE, AuditListRoute } from './audit-list-route'
 import { go, matchHashRoute } from './hash-route'
 import { PersonalDataHeldNoticeRoute, PersonalDataOperatorsRoute } from './personal-data-screens'
+import type { TourEnd } from './tour/running-tour'
 import { useTours } from './tour/use-tours'
 import type { DemoWorld } from './contracts'
 
@@ -226,6 +227,13 @@ export interface DemoShellProps {
      * `SimulatorHost` takes the same prop. Pass a stable value.
      */
     demoFill?: DemoFillAppKinds | undefined
+    /**
+     * Told once a guided tour ends (safeinsights/sssb#1133): its id, and whether the viewer finished it (`TourEnd`,
+     * `@sssb/kit/demo-static/tour/running-tour`). Called after the commit that ends the tour, so the app can carry on with
+     * a step of its own: another tour (`startTour`), a person to sign in as, a card of its own. A tour started over a
+     * running one ends the running one, unfinished. While a tour runs, `useRunningTour` reads it.
+     */
+    onTourEnd?: ((end: TourEnd) => void) | undefined
 }
 
 /**
@@ -282,6 +290,7 @@ export function DemoShell({
     themeProvider,
     overlays,
     demoFill,
+    onTourEnd,
 }: DemoShellProps) {
     const t = useTranslations('shell')
     const tRequests = useTranslations('personalDataRequests')
@@ -419,6 +428,7 @@ export function DemoShell({
             jobs: async () => world.jobs,
             mailFrom,
         },
+        onTourEnd,
     })
 
     /** The shell's own account screens for this person, bound to the world: its routes' screens, and `appRoute`'s kit. */
