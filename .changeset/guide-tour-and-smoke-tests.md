@@ -14,5 +14,5 @@ budget a tour test 45 s a step, and to keep a smoke test that renders every comp
 
 The generated app's `playwright.demo.config.ts` now sets that `workers` line.
 
-**To adopt.** Add `workers: process.env['CI'] ? 2 : undefined` to your `playwright.demo.config.ts`, and give each tour test
+**To adopt.** Add `...(process.env['CI'] ? { workers: 2 } : {})` to your `playwright.demo.config.ts`, and give each tour test
 `test.setTimeout(tour.steps.length * 45_000)`, as `/sssb:new-tour` now writes it.
