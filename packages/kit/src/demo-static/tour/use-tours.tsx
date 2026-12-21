@@ -2748,6 +2748,8 @@ export function useTours(
             resumeAt(marker)
         }
         const unloadWaits = unloadWaitsRef.current
+        // The queue of ends is one array for the engine's life (taken from with `splice`, never replaced).
+        const ends = endsRef.current
         engineMountedRef.current = true
         return () => {
             // Unmounted: nothing this engine started may drive again. The resume marker stays, so the engine that
@@ -2771,7 +2773,7 @@ export function useTours(
             publishRunningTour(settingsOwner, null)
             // An end noted in the commit that unmounts the engine has no later commit to be told after: it is told here.
             // Taken from the queue as it is told, so the effect that tells the rest never tells it again.
-            for (const ended of endsRef.current.splice(0)) onTourEndRef.current?.(ended)
+            for (const ended of ends.splice(0)) onTourEndRef.current?.(ended)
             forgetOpened()
             // A wait for this page to unload sets state when it ends: it ends with the engine instead.
             engineMountedRef.current = false
