@@ -968,31 +968,32 @@ function gate(): { opened: Promise<void>; open: () => void } {
 
 /**
  * Waits until `work` has settled, or until `waiting` transactions wait for `key`'s lock (blocked behind the one this
- * proof holds, `work`'s among them), for at most ten seconds. Answers whether `work` settled first.
+ * proof holds, `work`'s among them), for at most ten seconds. Answers which came first, or `neither`: a proof that
+ * expects the wait asserts `waiting`, so a lock that was never asked for cannot pass for one.
  */
 async function settledOrWaiting(
     { db }: RlsProofContext,
     work: Promise<unknown>,
     key: string,
     waiting = 1,
-): Promise<boolean> {
+): Promise<'settled' | 'waiting' | 'neither'> {
     let settled = false
     work.then(
         () => (settled = true),
         () => (settled = true),
     )
     for (let waited = 0; waited < 10_000; waited += 25) {
-        if (settled) return true
+        if (settled) return 'settled'
         // A transaction-scoped advisory lock's 64-bit key is its class id (high 32 bits) and object id (low 32 bits).
         const { rows } = await sql<{ n: string | number }>`
             SELECT count(*) AS n FROM pg_catalog.pg_locks
             WHERE locktype = 'advisory' AND NOT granted AND objsubid = 1
               AND ((classid::bigint << 32) | objid::bigint) = pg_catalog.hashtextextended(${key}, 0)
         `.execute(db)
-        if (Number(rows[0]?.n) >= waiting) return settled
+        if (Number(rows[0]?.n) >= waiting) return settled ? 'settled' : 'waiting'
         await new Promise((resolve) => setTimeout(resolve, 25))
     }
-    return settled
+    return settled ? 'settled' : 'neither'
 }
 
 async function proveRevokeInRaces(context: RlsProofContext, orgId: string, stamp: string): Promise<void> {
@@ -1020,7 +1021,7 @@ async function proveRevokeInRaces(context: RlsProofContext, orgId: string, stamp
     })
     await atSpend.opened
     const revoking = revokeAll(context, flying)
-    await settledOrWaiting(context, revoking, personalTokenLockKey(alphaTenantId, flying))
+    expect(await settledOrWaiting(context, revoking, personalTokenLockKey(alphaTenantId, flying))).toBe('waiting')
     release.open()
     const [minted, revoked] = await Promise.all([mint, revoking])
     expect(typeof minted).toBe('object')
@@ -1049,7 +1050,7 @@ async function proveRevokeInRaces(context: RlsProofContext, orgId: string, stamp
     })
     await inserted.opened
     const revokingStored = revokeAll(context, stored)
-    await settledOrWaiting(context, revokingStored, personalTokenLockKey(alphaTenantId, stored))
+    expect(await settledOrWaiting(context, revokingStored, personalTokenLockKey(alphaTenantId, stored))).toBe('waiting')
     commit.open()
     await holding
     expect(await revokingStored).toBe(1)
@@ -1099,7 +1100,7 @@ async function proveRevokeInRaces(context: RlsProofContext, orgId: string, stamp
     const deviceEarly = await settledOrWaiting(context, approvingDevice, key, 2)
     end.open()
     await appChange
-    expect(JSON.stringify([cliEarly, deviceEarly])).toBe(JSON.stringify([false, false]))
+    expect(JSON.stringify([cliEarly, deviceEarly])).toBe(JSON.stringify(['waiting', 'waiting']))
     expect((await findCliLoginCode(dbPort, alphaTenantId, await approvingCli))?.live).toBe(true)
     expect(await approvingDevice).toBe(true)
     expect((await pollDeviceLoginRow(dbPort, alphaTenantId, deviceHash)).state).toBe('approved')

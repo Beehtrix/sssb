@@ -698,17 +698,24 @@ const CODE = /^[a-z][a-z0-9-]{0,31}$/
  * commits first and its token is revoked here, and one that has not reached the lock yet waits for the app's
  * transaction to end, and so mints after the app's change, as a mint the person starts later would. In the same scope
  * it cancels the person's logins approved and not yet traded, deleting their command-line codes and their approved
- * device logins (the command-line trade then answers `invalid-grant`, and the device poll `invalid_grant`). A login's trade spends its approval
- * and makes the token in one transaction under the same lock, so none falls between. It writes no audit row for a
- * cancelled login.
+ * device logins (the command-line trade then answers `invalid-grant`, and the device poll `invalid_grant`). A login's
+ * trade spends its approval and makes the token in one transaction under the same lock, so none falls between. It
+ * writes no audit row for a cancelled login. Its UPDATE sees a token a mint committed while it waited because each
+ * statement reads anew under READ COMMITTED, Postgres's default, which the app's transaction must keep.
+ *
+ * It cannot reach what the app decided itself: a mint the app let through on its own role, already past that check
+ * and waiting on the lock, still mints after the change, and a login the app approves itself is the app's to cancel
+ * in the same transaction. So a route a token may call still checks the app's role when the token is used.
  *
  * Its lock comes after whatever the app's transaction has already locked, so the app's transaction can wait on a
  * mint of the person; that mint waits on nothing the app holds unless the app has locked a row the mint touches (the
  * team's or the tenant's row, `FOR UPDATE` or by deleting it, which the mint's foreign keys read), and then Postgres
- * finds the cycle and aborts one of the two with a deadlock error (40P01) within its `deadlock_timeout`: never a hang.
- * Two app transactions that revoke the same two people in opposite orders are such a cycle too. The person's mints
- * and approvals wait while the app's transaction runs after it: keep the rest of it short. It leaves the
- * transaction's idle timeout as the app set it.
+ * finds the cycle and aborts one of the two with a deadlock error (40P01) within its `deadlock_timeout`: no hang
+ * between database transactions. Two app transactions that revoke the same two people in opposite orders are such a
+ * cycle too. The person's mints and approvals wait, with nothing to bound the wait, while the app's transaction runs
+ * after it: call it last, and never mint for the person inside the same transaction (`issuePersonalToken` opens a
+ * transaction of its own, which would wait on this one, a wait Postgres cannot see). It leaves the transaction's idle
+ * timeout as the app set it.
  *
  * Call it inside `db.withTenant(tenantId, async (trx) => …)`, after the route has authorized the change it belongs to;
  * it takes no tenant, since the tenant is the transaction's, and authorizes nothing. Outside a tenant's transaction it

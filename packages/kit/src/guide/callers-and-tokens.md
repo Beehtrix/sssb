@@ -43,9 +43,12 @@ Read this before accepting a personal API token, a service key, a machine upload
   the person in the transaction's tenant, or one team's with `orgId`, and answers how many; outside a tenant's
   transaction it throws. Nothing made for the person before your change outlives it: it waits for a mint of theirs
   already under way and revokes its token, and cancels their command-line and device logins approved and not yet
-  traded in its scope (a command-line trade then answers `invalid-grant`, a device poll `invalid_grant`). A mint or an approval of theirs that starts
-  while your transaction is open waits for it to end, so keep the rest of that transaction short; one that comes after
-  it is a new token the person asked for, with your change in place. A transaction that has locked the team's or the
+  traded in its scope (a command-line trade then answers `invalid-grant`, a device poll `invalid_grant`). A mint or an
+  approval of theirs that starts while your transaction is open waits for it to end, with nothing to bound the wait,
+  so call it last and never mint for the person in the same transaction; one that comes after it is a new token the
+  person asked for, with your change in place. It cannot reach what you decided yourself: a mint you let through on
+  your role, already past that check, still mints after the change, and a login you approve yourself is yours to
+  cancel in the same transaction, so a route a token may call still checks your role when the token is used. A transaction that has locked the team's or the
   tenant's row first (`FOR UPDATE`, or deleting it) can deadlock with such a mint, and Postgres then aborts one of the
   two. Each is revoked with reason
   `app`, which the person's list shows as revoked by the app, and audited under `by` (`{ actorUserId, credential }`,

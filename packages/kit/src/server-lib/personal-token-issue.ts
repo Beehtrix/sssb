@@ -27,7 +27,7 @@ const PREFIX = 'sssb_pat_'
 /** Control, format, line and paragraph separator characters: none in a label, which is shown in lists. */
 const UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u
 
-/** {@link issuePersonalToken} refused; `code` says why. Nothing was stored. */
+/** `issuePersonalToken` refused; `code` says why. Nothing was stored. */
 export class PersonalTokenRefusedError extends Error {
     readonly code: PersonalTokenRefusal
     constructor(code: PersonalTokenRefusal) {
