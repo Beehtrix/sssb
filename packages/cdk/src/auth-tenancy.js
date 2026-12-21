@@ -293,3 +293,24 @@ export function authEnvironment(auth) {
     }
     return { ...env, ...secondFactorEnvironment(given['secondFactor'], orgSource) }
 }
+
+/**
+ * What the Migrator is told of the auth settings (`authEnvironment`'s result): a single tenancy with a fixed org source
+ * names its tenant and home org, whose rows the framework's migrator then makes in an empty tenancy (@sssb/kit's
+ * `db/single-tenancy.ts`, safeinsights/sssb#1134); any other pairing names no row, and the Migrator is told nothing, so
+ * its environment is what it was before.
+ *
+ * @param {Record<string, string>} authEnv
+ * @returns {Record<string, string>}
+ */
+export function migratorAuthEnvironment(authEnv) {
+    if (authEnv['AUTH_TENANCY'] !== 'single' || authEnv['AUTH_ORG_SOURCE'] !== 'fixed') return {}
+    /** @type {Record<string, string>} */
+    const env = {}
+    for (const name of ['AUTH_TENANCY', 'AUTH_TENANT_SLUG', 'AUTH_ORG_SOURCE', 'AUTH_HOME_ORG_SLUG']) {
+        const value = authEnv[name]
+        if (value === undefined) throw new Error(`SssbApp: the auth settings name no ${name}`)
+        env[name] = value
+    }
+    return env
+}

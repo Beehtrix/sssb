@@ -26,7 +26,8 @@ import type { CheckContext, CheckImpl } from './types'
  * plain sentence for a directory or file the scan cannot read.
  */
 const scans = new Map<string, Promise<AppScan>>()
-const scanOf = ({ appDir }: CheckContext): Promise<AppScan> => {
+/** The app's authorization scan, read once per app and shared by the checks that read its routes. */
+export const scanOf = ({ appDir }: Pick<CheckContext, 'appDir'>): Promise<AppScan> => {
     let scan = scans.get(appDir)
     if (!scan) scans.set(appDir, (scan = scanApp(appDir)))
     return scan

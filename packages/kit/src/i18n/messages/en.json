@@ -550,7 +550,20 @@
         "simulatorNextRetry": "Next retry {when}",
         "simulatorSignature": "Signature",
         "simulatorBody": "Body",
-        "simulatorRunDue": "Deliver due now"
+        "simulatorRunDue": "Deliver due now",
+        "deliveriesTitle": "Deliveries",
+        "deliveriesEmpty": "No deliveries yet. An event one of these endpoints subscribes to is listed here once it is queued, and sent when the app's scheduled work next runs.",
+        "deliveriesRefresh": "Refresh",
+        "deliveriesMore": "Show older",
+        "deliveryAttempts": "{count, plural, one {# attempt} other {# attempts}}",
+        "deliveryQueued": "Queued {when}",
+        "deliveryLastError": "Last attempt: {error}",
+        "deliveryStatus": {
+            "pending": "Pending",
+            "delivered": "Delivered",
+            "failed": "Retrying",
+            "dead": "Gave up"
+        }
     },
     "messages": {
         "empty": "No messages sent yet.",

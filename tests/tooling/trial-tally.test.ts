@@ -6,10 +6,10 @@ import {
     readCommand,
     shellCommands,
     tallyTranscript,
-} from '../../scripts/probe-tally.mjs'
+} from '../../scripts/trial-tally.mjs'
 
 /**
- * The measured half of an adoption probe's tally (safeinsights/sssb#863): what an adopter agent read outside its
+ * The measured half of an agent trial's tally (safeinsights/sssb#863): what an adopter agent read outside its
  * workspace, which gates it ran and how they ended, read from its stream-json transcript rather than its own log.
  */
 const roots = { workspace: '/scratch/fieldlog', sssb: '/scratch/sssb-repo' }
@@ -28,7 +28,7 @@ const result = (id: string, text: string, isError: boolean, receivedAt?: number)
     return JSON.stringify(receivedAt === undefined ? event : { receivedAt, event })
 }
 
-describe('probe-tally', () => {
+describe('trial-tally', () => {
     it('counts files read in SSSB’s repository and in the kit, apart from the API index, once each', () => {
         const lines = [
             toolUse('Read', { file_path: '/scratch/sssb-repo/apps/showcase/src/domain/db/tickets.ts' }).line,
@@ -113,7 +113,7 @@ describe('probe-tally', () => {
     it('reads neither a gate nor a path out of a heredoc, and leaves a background run’s outcome open', () => {
         const log = toolUse('Bash', {
             command:
-                "cd /scratch/fieldlog && cat >> .git/probe-friction.md <<'EOF'\npnpm verify\ncat ../sssb-repo/docs/x.md\nEOF\ncd ../sssb-repo && sed -n 1,20p docs/adopting.md",
+                "cd /scratch/fieldlog && cat >> .git/trial-friction.md <<'EOF'\npnpm verify\ncat ../sssb-repo/docs/x.md\nEOF\ncd ../sssb-repo && sed -n 1,20p docs/adopting.md",
         })
         const bg = toolUse('Bash', { command: 'pnpm verify > verify.log 2>&1', run_in_background: true }, 10)
         const lines = [

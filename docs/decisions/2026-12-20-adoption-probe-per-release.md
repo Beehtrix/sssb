@@ -30,3 +30,7 @@
   workspace's root listed in `.git/info/exclude`, failed the workspace's Prettier check, which does not read that file.
 - **SSSB's repository is given to the agents as a read-only copy of the probed commit** (`git archive`), not the
   maintainer's checkout, which moves while the agents work and whose reads would mix with the maintainer's.
+
+**Renamed, 2026-12-21.** The command is now `/agent-trial` (`.claude/commands/agent-trial.md`), its script
+`scripts/trial-tally.mjs` and its records `docs/agent-trials/`, so that "adoption probe" is the name of CI's
+`adoption-probe` job alone, which runs a generated workspace's gates with no LLM.
