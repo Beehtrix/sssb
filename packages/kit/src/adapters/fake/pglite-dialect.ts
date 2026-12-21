@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { PGlite, types } from '@electric-sql/pglite'
 import {
@@ -14,6 +14,7 @@ import {
     type QueryResult,
     type TransactionSettings,
 } from 'kysely'
+import { pgliteTemplate } from './pglite-template'
 
 /**
  * Every pglite this framework opens — the fake adapter's persisted one and the in-memory one the RLS
@@ -37,18 +38,27 @@ import {
  * table of the kit's has an `interval` column.
  *
  * `loadDataDir` opens a copy of a database another pglite dumped (`dumpDataDir`), roles and all: the conformance
- * suite's `personal-data` check erases each seed person on a fresh copy of one seeded database.
+ * suite's `personal-data` check erases each seed person on a fresh copy of one seeded database. Without one, a pglite
+ * opened in memory or on an empty directory loads the test run's template where one is set, in
+ * place of running `initdb` (./pglite-template.ts); nothing but SSSB's own test setup sets one.
  */
 export function openPglite(dataDir?: string, options: { loadDataDir?: Blob | File } = {}): PGlite {
+    const loadDataDir =
+        options.loadDataDir ?? (dataDir === undefined || isEmptyDir(dataDir) ? pgliteTemplate() : undefined)
     return new PGlite({
         ...(dataDir === undefined ? {} : { dataDir }),
-        ...(options.loadDataDir === undefined ? {} : { loadDataDir: options.loadDataDir }),
+        ...(loadDataDir === undefined ? {} : { loadDataDir }),
         parsers: {
             [types.DATE]: (value: string) => value,
             [types.INT8]: (value: string) => value,
             [types.BYTEA]: (value: string) => Buffer.from(bytea(value)),
         },
     })
+}
+
+/** A directory with nothing in it, or none at all: where pglite would run `initdb`. */
+function isEmptyDir(dir: string): boolean {
+    return !existsSync(/*turbopackIgnore: true*/ dir) || readdirSync(/*turbopackIgnore: true*/ dir).length === 0
 }
 
 const bytea = (value: string): Uint8Array => types.parsers[types.BYTEA]!(value) as Uint8Array

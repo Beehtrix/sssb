@@ -156,7 +156,8 @@ ends as the signal asked.
   retargeted later was already read in full), and over a push to `main`'s whole history, never every branch
   (`.github/scripts/secret-scan-range.sh` picks the range; a pull request's scan fails unless your default branch is
   one the workflow's `on.push.branches` names, which the step's `PUSH_BRANCHES` repeats. If your default branch is not
-  `main`, name it in both: named in `PUSH_BRANCHES` alone, pull requests pass while its pushes go unscanned), then
+  `main`, name it in both: named in `PUSH_BRANCHES` alone, pull requests pass while its pushes go unscanned;
+  `sssb doctor` reports the two lists differing), then
   `sssb check-gitleaks`
   (fetched from the registry at the version range your root `package.json` gives `@sssb/tools`, so no pnpm command runs
   after the scan), which fails a `.gitleaks.toml` holding anything but `[extend]` and entries scoped to
@@ -667,10 +668,13 @@ arrives, or that the engine cannot tell apart (a Next that reset the world), is 
 `select`, `mail` and `jobs`, the Simulator's own data and paths), so there is nothing to wire but one prop:
 `mailFrom="Your Product <support@your.domain>"` on `DemoShell` and on `SimulatorHost` gives the email card its From
 line (with none, it has none). Your own page starts a tour with `startTour(id)` and `useCanStartTour(id)` from
-`@sssb/kit/demo-static/tour/start-tour` (show its button only while `useCanStartTour(id)` is true). `hideSimulator: true`
+`@sssb/kit/demo-static/tour/start-tour` (show its button only while `useCanStartTour(id)` is true); it reads the running
+tour with `useRunningTour()` from `@sssb/kit/demo-static/tour/running-tour`, and `DemoShell`'s `onTourEnd` hears a
+tour's end and whether the viewer finished it. `hideSimulator: true`
 hides the Simulator's pill while the tour runs (the tour bar's Simulator button opens the panel). While a tour runs, a
 shield keeps the viewer's clicks and keys off the app and the panel: a click on what the step's Next would click is
-Next, any other (on a card or its backdrop too) asks whether to leave, Enter is Next and Esc offers to leave; a test of
+Next, and so is a click in a show-only step's light (a `spotlight`, and no `advance` or `switchTo`), but on a control
+inside it, which gets the click as the tour's own presses do (a `click` event, not a pointer press); any other (on a card or its backdrop too, or a field in the light) asks whether to leave, Enter is Next and Esc offers to leave; a test of
 your own that clicks the app mid-tour must leave the tour first (`tour-exit`). No stage card has a button (the guard's prompt keeps its two): the tour bar's Next
 (`tour-next`) alone moves a tour, holds the focus while a card is up, and says what comes next: Start on the intro page
 (or the intro's `nextKey`), a step's own `nextKey`, Finish on the last step, else Next (and Next while the tour is off
@@ -1682,6 +1686,12 @@ the home org whatever it names).
   that name in every tenant), `roles` (their role in a team, never the restricted flag alone) or `people: true`
   (the app's `secondFactorRequiredFor`, on its abilities seam). Standing in the operator org always covers. Under a
   fixed org source only `people` means anything.
+
+Before go-live, `pnpm exec sssb check-real-env --network`, run from the app with the server's environment, asks the
+Clerk instance itself after the environment's checks pass (safeinsights/sssb#1141). Where a second factor is required
+(`AUTH_SECOND_FACTOR`, or `params.auth.secondFactor` in `apps/<app>/config/params.ts`) it fails when the instance has no
+authenticator-app strategy, since nobody covered could set one up, or when it cannot read the instance; it reports
+`reverification: false` either way. Without `--network` the command reaches no network.
 
 Turning it on needs the Clerk instance's authenticator-app and backup-code strategies, and, in an app generated before
 this setting, the security page out of `(protected)`, the sign-in redirect, the `respond.ts` mapping and the screens'

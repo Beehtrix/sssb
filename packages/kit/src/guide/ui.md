@@ -57,6 +57,19 @@ Read this before writing a screen, a page, copy, the theme, the page frame, time
   may answer a promise, for a world of yours that takes a while to rebuild: `resetWorld()` then answers one, and a
   preset's load, a tour that starts from a reset and the Snapshots tab wait for it. `markNotificationsRead(ids)` reads
   the notices it names, and every one without ids.
+- A component of yours that reacts to a guided tour reads it with `useRunningTour()`
+  (`@sssb/kit/demo-static/tour/running-tour`): `{ id, step, total }` as the tour bar shows it (`step` is 0 on the
+  tour's opening page), or null, on both simulated hosts, and null in a real build, which the import is safe in. It may
+  read null for a moment while a host remounts the engine, so carry on after a tour from `DemoShell`'s
+  `onTourEnd({ tourId, finished })`, which runs after the commit that ends it (`finished` only for Next on the last
+  step) and may `startTour` the next one, never from the hook going null. Never read the engine's sessionStorage or
+  watch its bar instead; the bar carries the running tour's id as `data-tour-id` for your specs and styles. On a
+  show-only step (a `spotlight`, and no `advance` or `switchTo`), a click in the light is Next, and a link, button or
+  other control inside the light gets the click, as the tour's own presses do (a `click` event, not a pointer press,
+  so a control that acts on `pointerdown` or checks `isTrusted` does nothing), and so does one in a menu or dialog
+  that the click opens within a second; a field asks, since the tour holds the keyboard. A move the control makes
+  within the page takes it off the tour's path, and the bar offers the way back; one that leaves the page is asked
+  about first in the static demo, as a reload is there.
 - Screens are router-agnostic: they live in `src/components`, and the files under `src/app` are thin wrappers with no
   logic, so the `file://` static demo still builds.
 - The signed-in page frame (the header, a sidebar, whatever surrounds the page) is one component,
