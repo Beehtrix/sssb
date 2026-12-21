@@ -465,7 +465,7 @@ describe('sssb check-real-env', () => {
     )
 
     // `--network` bundles two things more: the framework's module that derives the Frontend API host, which no
-    // `exports` entry names, and the app's `config/params.ts`. A move of either shows here.
+    // `exports` entry names (a move of it fails this), and the app's `config/params.ts`, which must bundle.
     it.each(['showcase', 'starter'])(
         'runs the Clerk preflight through the real framework for the %s app',
         (app) => {

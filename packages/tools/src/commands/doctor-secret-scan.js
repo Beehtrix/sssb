@@ -4,14 +4,16 @@
 // branch is one of the COPY's names. A branch named there and not in the trigger is a branch whose pushes go unscanned
 // with every pull request green. Reported, never failed, as the pins are: the workflow is the workspace's own file.
 //
-// It says `ok` only where it read both lists and nothing it can see skips a push. What it cannot read or weigh (an
-// expression, a pattern that excludes, a path filter, an `if:`, a script that names the variable, a trigger in another
-// workflow, a file that is not YAML) is reported as not checked. A YAML parser rather than a line reader: a misread here
-// would call a gap closed.
+// It says `ok` only where it read both lists and found nothing it knows to skip a push. What it cannot read or weigh (an
+// expression, a pattern that excludes, a path filter, an `if:` on a job or step that sets the variable or runs the range
+// script, a script that names the variable, a trigger in another workflow, a file that is not YAML) is reported as not
+// checked; an `if:` anywhere else is not followed. A YAML parser rather than a line reader: a misread here would call a
+// gap closed.
 import { parse } from 'yaml'
 
-/** The variable the secret scan's range script reads. */
+/** The variable the secret scan's range script reads, and the script's name. */
 const VARIABLE = 'PUSH_BRANCHES'
+const RANGE_SCRIPT = 'secret-scan-range.sh'
 
 /** @typedef {{ status: 'ok' | 'report', title: string, lines: string[] }} Report */
 /** @typedef {{ problems: string[], unread: string[], agreed: string | null }} Reading */
@@ -49,8 +51,9 @@ function pushTrigger(on) {
 }
 
 /**
- * Every `env` of the workflow, its jobs and their steps that sets the variable, whether an `if:` can skip one of them,
- * and whether a step's script (`run`, or an action's `with.script`) names the variable other than to read it.
+ * Every `env` of the workflow, its jobs and their steps that sets the variable, whether an `if:` can skip the scan (a
+ * job or step that sets the variable or runs the range script), and whether a step's script (`run`, or an action's
+ * `with.script`) names the variable other than to read it.
  * @param {Record<string, unknown>} workflow
  */
 function declarations(workflow) {
@@ -67,19 +70,22 @@ function declarations(workflow) {
     for (const [id, job] of Object.entries(isMap(workflow['jobs']) ? workflow['jobs'] : {})) {
         if (!isMap(job)) continue
         const inJob = read(`job ${id}`, job['env'])
-        if (inJob && job['if'] !== undefined) conditional = true
+        let scans = inJob
         for (const step of Array.isArray(job['steps']) ? job['steps'] : []) {
             if (!isMap(step)) continue
             const inStep = read(`job ${id}`, step['env'])
-            if (inStep && job['if'] !== undefined) conditional = true
-            if ((inStep || inJob) && step['if'] !== undefined) conditional = true
+            const run = typeof step['run'] === 'string' ? step['run'] : ''
+            const runs = run.includes(RANGE_SCRIPT)
+            scans ||= inStep || runs
+            if ((inStep || runs) && step['if'] !== undefined) conditional = true
             const inputs = isMap(step['with']) ? step['with'] : {}
-            scripted ||= [step['run'], inputs['script']].some(
+            scripted ||= [run, inputs['script']].some(
                 (script) =>
                     typeof script === 'string' &&
                     script.split('\n').some((line) => !line.trimStart().startsWith('#') && NAMED_IN_SCRIPT.test(line)),
             )
         }
+        if (scans && job['if'] !== undefined) conditional = true
     }
     return { declared, conditional, scripted }
 }
@@ -116,7 +122,7 @@ function readWorkflow(file, text) {
     if (trigger.kind === 'called') return unread('it runs when called, so its caller holds the push trigger')
     // The lists are still compared under either of these, but agreeing no longer says every push is scanned.
     const skips = []
-    if (conditional) skips.push(`an \`if:\` can skip the job or step that sets ${VARIABLE}`)
+    if (conditional) skips.push(`an \`if:\` can skip the job or step that sets ${VARIABLE} or runs ${RANGE_SCRIPT}`)
     const push = isMap(workflow['on']) ? workflow['on']['push'] : null
     if (isMap(push) && ('paths' in push || 'paths-ignore' in push))
         skips.push('on.push filters by path, so some pushes run no scan')
@@ -165,8 +171,8 @@ function readWorkflow(file, text) {
 }
 
 /**
- * The one result, or none for a workspace whose workflows never set the variable (the range script fails by itself
- * where it is missing).
+ * The one result, or none for a workspace whose workflows hold the variable's name in no key or value (the range script
+ * fails by itself where it is missing).
  * @param {readonly { file: string, text: string }[]} workflows
  * @returns {Report[]}
  */

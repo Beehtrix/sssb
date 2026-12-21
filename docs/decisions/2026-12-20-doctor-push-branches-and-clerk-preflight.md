@@ -9,14 +9,16 @@
 - **The workflow cannot derive the list.** The event payload does not carry the workflow's own triggers, and reading the
   YAML from the range script would need a parser in bash, in a file a generated workspace owns and never regenerates.
   A doctor check reaches existing workspaces on upgrade.
-- **`ok` only where both lists were read and nothing seen skips a push.** An expression, `branches-ignore`, a `!`
-  exclusion, a `paths` filter, an `if:` on what sets the variable, a script that names it, a called workflow and a file
-  that is not YAML are each reported as not checked. Review found the first cut said `ok` under a path filter.
+- **`ok` only where both lists were read and nothing doctor knows to skip a push was found.** An expression,
+  `branches-ignore`, a `!` exclusion, a `paths` filter, an `if:` on a job or step that sets the variable or runs the range
+  script, a script that names it, a called workflow and a file that is not YAML are each reported as not checked. Review
+  found the first cut said `ok` under a path filter.
 - **`@sssb/tools` takes `yaml`.** `parseWorkspaceYaml` reads a subset by hand to avoid the dependency, and fails on what
   it does not understand. A workflow uses far more of YAML than `pnpm-workspace.yaml`, and a misread here would call a
   gap closed.
 - **Every workflow is read**, not only `checks.yml`, so a renamed or split workflow is still held.
-- **Not covered:** a script that sets the variable without naming it, or a job that runs no scan at all.
+- **Not covered:** an `if:` on a later step or on a job the scan `needs:`, and a script that sets the variable without
+  naming it.
 
 ## `sssb check-real-env --network` (#1141)
 

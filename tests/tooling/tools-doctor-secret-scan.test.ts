@@ -177,6 +177,18 @@ describe('secretScanBranchReport', () => {
         expect(result.text).toContain('an `if:` can skip')
     })
 
+    it.each(['jobs:\n    secret-scan:\n', '            - name: gitleaks\n'])(
+        'never says ok where the value is the workflow’s and an `if:` can skip what runs the script (after %j)',
+        (at) => {
+            const indent = at.startsWith('jobs') ? '        ' : '              '
+            const text = workflow(push('branches: [main]'), null, 'env:\n    PUSH_BRANCHES: main').replace(
+                at,
+                `${at}${indent}if: github.event_name == 'pull_request'\n`,
+            )
+            expect(said(text).text).toContain('an `if:` can skip')
+        },
+    )
+
     it('still reports disagreeing lists under a path filter', () => {
         const result = said(workflow(push("branches: [main]\n        paths: ['src/**']"), 'main trunk'))
         expect(result.text).toContain('PUSH_BRANCHES names trunk')

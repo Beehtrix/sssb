@@ -3,7 +3,8 @@
 // still lacks, instead of letting the server crash on its first request. After a pass it prints the framework's
 // `realEnvNotices()` too, advisory lines on optional settings (a `notice:` each), which never change the exit code.
 // Nothing leaves the machine, unless `--network` asks: then, after a pass, the Clerk instance is asked what only it
-// knows (../clerk-preflight.js), and a required second factor it cannot enrol fails the command.
+// knows (../clerk-preflight.js), and a required second factor that nobody could enrol there, or that could not be
+// checked, fails the command.
 //
 // THROUGH esbuild, NOT tsx OR NODE (ADR-0014 part 2). @sssb/kit ships TypeScript source, and Node refuses to strip
 // types from a file under node_modules, so the framework is bundled first. The bundle holds the framework and every

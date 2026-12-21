@@ -1,7 +1,7 @@
 // @ts-check
 // `sssb check-real-env --network` (safeinsights/sssb#1141): what the Clerk instance itself says, which the environment's
 // values cannot. A deployment that requires a second factor of an instance with no authenticator-app (TOTP) second
-// factor locks out everyone it covers, since none of them can set one up. It reads the instance's public Frontend API
+// factor locks out whoever it covers and holds none yet, since they cannot set one up. It reads the instance's public Frontend API
 // environment, the answer Clerk's own browser library loads. The command bundles this file with the app's framework,
 // which derives the host and reads reverification as the real auth adapter does.
 
@@ -23,8 +23,8 @@ export function secondFactorRequired(env, declared) {
 }
 
 /**
- * Whether the answer offers an authenticator app as a second factor, as Clerk's browser library decides it
- * (`user_settings.attributes.authenticator_app`: `enabled` and `used_for_second_factor`), or `unreadable`.
+ * Whether the answer offers an authenticator app as a second factor: `enabled` and `used_for_second_factor` of
+ * `user_settings.attributes.authenticator_app`, as `@clerk/shared`'s types name them. `unreadable` without them.
  * @param {unknown} body
  * @returns {'on' | 'off' | 'unreadable'}
  */
