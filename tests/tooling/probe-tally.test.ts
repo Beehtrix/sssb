@@ -167,6 +167,7 @@ describe('probe-tally', () => {
             'test:e2e',
         ])
         expect(gateOfWords(['pnpm', 'test:contract'])).toBe('test:contract')
+        expect(readCommand('cat "$NOT_SET/a.md" `pwd`/b.md', '/w').paths).toEqual([])
         expect(gateOfWords(['pnpm', 'install'])).toBeNull()
     })
 
@@ -188,6 +189,11 @@ describe('probe-tally', () => {
             expect(verdict(body, isError)[0].failed, body).toBe(true)
         }
         expect(verdict('server log: worker running in background', false)[0].failed).toBe(false)
+        // the tool's own answer marks a background run, though the call did not ask for one
+        expect(verdict('Command running in background with ID: b9', false)[0]).toMatchObject({
+            failed: null,
+            seconds: null,
+        })
         expect(verdict('Tests  12 passed | 0 failed', false)[0].failed).toBe(false)
         // a pipe or a later command owns the exit code: only the gate's own output can say it failed
         for (const command of ['pnpm verify 2>&1 | grep -E "FAIL|error TS"', 'pnpm lint && cat missing.md']) {

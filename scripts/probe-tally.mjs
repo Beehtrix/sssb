@@ -59,7 +59,7 @@ const BACKGROUND_ANSWER = /^Command running in background with ID:/m
  * list of words with quotes removed, in order, with `{ open: true }` and `{ close: true }` marking a subshell's
  * bounds. A heredoc's body and a comment are dropped (text an agent writes to a file names commands it does not run),
  * a here-string's word too, and an output redirection's target (a write, not a read). Quotes are honoured, so a
- * separator, a parenthesis or a `<<` inside them is text.
+ * separator, a parenthesis or a `<<` inside them is text; a `$(...)` inside double quotes is text too, not a command.
  * @param {string} command
  * @returns {({ words: string[] } | { open: true } | { close: true })[]}
  */
@@ -218,8 +218,9 @@ const SHELL_PREFIXES = new Set([
 ])
 
 /**
- * The gate a simple command runs, if any, read from its head: past variable assignments, `env`, `time`, `nice`,
- * `timeout <duration>`, and pnpm's own options (`--filter <x>`, `-C <dir>`, `-r`), so `cat vitest.config.ts` or a
+ * The gate a simple command runs, if any, read from its head: past variable assignments, shell keywords (`if`,
+ * `do`, `!`), `env`, `time`, `nice`, `timeout` and its options, npx's options, and pnpm's own (`--filter <x>`, `-C <dir>`,
+ * `-r`); a bin may be named bare, by `pnpm` or `pnpm exec`, by `npx`, or by its path. So `cat vitest.config.ts` or a
  * `grep` for `knip` in a log is no run.
  * @param {string[]} words
  * @returns {string | null}
@@ -269,7 +270,9 @@ export function gateOfWords(words) {
  * What one shell command does that the tally counts: the gates it runs (in order), the paths it names that look like
  * files (a dot in their last segment), each resolved against the directory the command is in at that point, and the
  * directory it ends in. A `cd` moves the directory, a subshell keeps its own, and the directory at the end carries to
- * the next command, as an agent's shell does. A heuristic: it reads `cat a.ts`, `sed -n 1,20p a.ts` and `grep x a.ts`
+ * the next command, as an agent's shell does (`tallyTranscript` drops it for a command sent to the background, and
+ * follows Claude Code where it says it put the shell back). A `cd` to a directory it cannot know (`cd "$X"`, `cd ~`)
+ * leaves relative paths unread until the next absolute `cd`. A heuristic: it reads `cat a.ts`, `sed -n 1,20p a.ts` and `grep x a.ts`
  * alike, and a word that only looks like a file (an `echo`'s) counts too; a heredoc's body never does.
  * @param {string} command
  * @param {string} cwd

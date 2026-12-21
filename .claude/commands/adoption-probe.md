@@ -10,8 +10,8 @@ that pass every gate and fail in a deployment. Each run is compared with the las
 release that makes adoption harder is seen like a red gate.
 
 **When:** before the integration-to-main pull request of each **minor** release (`.changeset/README.md`, "Before a
-release"), never a patch release: `pnpm release:check` on the branch's head prints the version it would release, and
-the probe runs when that is a `0.x.0`. A run costs up to about two agent-hours of Opus, releases have come about daily,
+release"), never a patch release: `pnpm release:check` on the branch's head prints each package's move
+(`@sssb/kit: 0.37.0 -> 0.38.0 (minor)`), and the probe runs when that says `minor`. A run costs up to about two agent-hours of Opus, releases have come about daily,
 and a minor release is the one that changes what adopters see (a breaking change is a minor on 0.x), so a patch's
 probe would mostly measure the same commit again. Also on demand after a change to the guide, the generator, the
 plugin or the starter. Run the agents at Opus, and keep the review at Fable, as below.
@@ -63,13 +63,13 @@ claude -p --model opus --permission-mode auto --plugin-dir <scratch>/sssb-plugin
 ```
 
 `<scratch>/sssb-repo` is a read-only copy of this commit (`git archive HEAD | tar -x -C <scratch>/sssb-repo`, then
-`chmod -R a-w`), the checkout the brief points at. Check `claude auth status` first: the CLI the desktop app runs signs
-in through the app, so a machine whose own CLI is not signed in answers every headless run with "OAuth session expired"
-in its first second. Without it, start each as an interactive session in its workspace from your own turn (the desktop
+`chmod -R a-w`), the checkout the brief points at. Check `claude auth status` first: a desktop app's sessions are signed
+in by the app, not by the CLI's own login, so on a machine where `claude auth status` says `"loggedIn": false` every
+headless run ends in its first second with "OAuth session expired". Without it, start each as an interactive session in its workspace from your own turn (the desktop
 app's New session, or `claude` in a terminal there); its transcript is then the session's own,
-`~/.claude/projects/<the workspace's path, slashes as dashes>/<session id>.jsonl`, which the tally reads the same way. A
-session another session starts on its own turn cannot be given a folder outside its project, so a manager's child cannot
-start these.
+`~/.claude/projects/<the workspace's path, slashes as dashes>/<session id>.jsonl`, which the tally reads the same way. The
+desktop app lets a session start another session only on a turn its person began, so a session working on another
+session's task (a manager's child) cannot start these: its manager can, on a turn of the maintainer's.
 
 **The feature** (the argument, else the next one after the last probe's in `docs/adoption-probes/`):
 
