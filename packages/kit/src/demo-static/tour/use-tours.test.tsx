@@ -241,6 +241,55 @@ describe('useTours', () => {
     })
 })
 
+describe('useTours, unmounted while a step script runs (safeinsights/sssb#1147)', () => {
+    it('records nothing from the script after it unmounts, even when the page throws under it', async () => {
+        ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+        const handle = {} as { current: ToursHandle }
+        function Probe() {
+            handle.current = useTours()
+            return <>{handle.current.overlay}</>
+        }
+        const container = document.createElement('div')
+        document.body.append(container)
+        const root = createRoot(container)
+        await act(async () => {
+            root.render(
+                <NextIntlClientProvider locale="en" messages={messages}>
+                    <MantineProvider>
+                        <Probe />
+                    </MantineProvider>
+                </NextIntlClientProvider>,
+            )
+        })
+        // The first step's script clicks `#nope-a`, which never comes: it polls for it, up to 2.5 s, before its miss.
+        await act(async () => {
+            handle.current.tab!.onStart('missy')
+        })
+        await act(() => sleep(600))
+        expect(driver.isDriving()).toBe(true)
+        // What the marker holds as the engine goes: a stalled event loop may have let the script miss already, which is the
+        // engine's own miss. Nothing after the unmount may add to it.
+        const marker = () =>
+            (JSON.parse(window.sessionStorage.getItem('app-simulator-tour') ?? '{}') as { misses?: unknown[] })
+                .misses ?? []
+        const before = marker()
+        act(() => root.unmount())
+        container.remove()
+        // The environment torn down under the script, as at the end of a test file: every read of the page throws.
+        const gone = vi.spyOn(document, 'querySelector').mockImplementation(() => {
+            throw new ReferenceError('window is not defined')
+        })
+        try {
+            await sleep(400)
+        } finally {
+            gone.mockRestore()
+        }
+        await sleep(100)
+        expect(marker()).toEqual(before)
+        expect(driver.isDriving()).toBe(false)
+    })
+})
+
 describe('useTours, remounted mid-tour', () => {
     const button = (testId: string) => document.querySelector<HTMLElement>(`[data-testid="${testId}"]`)
     const secondStepScript = () =>
