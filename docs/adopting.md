@@ -10,7 +10,7 @@ repository holds your app. Everything this guide leaves out is in [the reference
 ```sh
 pnpm create @sssb acme --name "Acme Research" --repo acme-org/acme-research --owner @acme-org/devs
 cd acme
-git init                                                    # before the install, whose `prepare` sets up git hooks
+git init -b main                                            # before the install, whose `prepare` sets up git hooks
 pnpm install
 pnpm --filter './apps/*' exec playwright install chromium   # once, for the e2e suites
 pnpm verify                                                 # what CI runs but the secret scan, offline: no credentials

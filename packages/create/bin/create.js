@@ -109,7 +109,7 @@ Its port slot is "${result.port.name}": port ${result.port.default} in a main ch
 
 Next:
   cd ${shellQuoted(relative)}
-  git init
+  git init -b main
   pnpm install
   pnpm --filter './apps/*' exec playwright install chromium
   pnpm verify

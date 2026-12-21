@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parse as parseYaml } from 'yaml'
@@ -13,10 +13,12 @@ import { CASES_FILE, CONFIG_FILE } from '../../packages/tools/src/gitleaks-check
  * from the head too; what stops it is review: `CODEOWNERS`, whose owners the default branch's `require-pr` ruleset
  * must hear from on a pull request into it (not on one into an `int-*` branch, whose changes reach the default branch
  * only through such a pull request; and an approval given there survives a later push). This file derives the list
- * from the job itself (each `bash` and `node` it runs, the config it passes, the files its steps' `with` inputs name,
- * the modules those load and the files they name beside them, as literal specifiers: a path built at run time is not
- * followed), and fails one that no entry owns. It checks that an entry names an owner, not that GitHub knows the owner
- * or that they can write to the repository; GitHub ignores an entry whose owner is neither.
+ * from the job itself (every word of its `run` scripts that names a file in the repository, whatever runs it, the files
+ * its steps' `with` inputs name, the modules those load and the files they name beside them, as literal specifiers: a
+ * path built at run time is not followed), and fails one that no entry owns, or that another owner than the workflow's
+ * own does. A command the job runs that this file does not know fails too, so a new one is read here first. It checks
+ * that an entry names an owner, not that GitHub knows the owner or that they can write to the repository; GitHub
+ * ignores an entry whose owner is neither.
  */
 const ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const WORKFLOW = '.github/workflows/checks.yml'
@@ -87,14 +89,43 @@ function reaches(file: string): string[] {
     return [...found]
 }
 
+/**
+ * The commands the job's scripts may run, by the word that starts each: a new one (`python3`, `make`, a script run as
+ * `./scripts/x.sh`) fails here until it is added, so what it reads is decided in review rather than missed. `./gitleaks`
+ * is the binary the job downloads and checks against its pinned hash, not a file of the checkout.
+ */
+const KNOWN_COMMANDS = new Set(['[', 'bash', 'curl', 'echo', 'node', 'rm', 'sha256sum', 'tar', './gitleaks'])
+
+/** The words that start each command of a `run` script: after a separator, a `$(`, and leading assignments or keywords. */
+function commandHeads(run: string): string[] {
+    return run
+        .split(/\n|;|&&|\|\||\||\$\(/)
+        .map((command) =>
+            command
+                .trim()
+                .split(/\s+/)
+                .filter((word) => word !== '' && !/^(?:if|then|else|elif|fi|!|\{|\}|\)|[A-Za-z_]\w*=\S*)$/.test(word)),
+        )
+        .flatMap((words) => (words[0] === undefined ? [] : [words[0]]))
+}
+
+/** Every word of a `run` script that names a file in the repository (`scripts/x.mjs`, `./scripts/y.sh`, `.gitleaks.toml`). */
+function namedFiles(run: string): string[] {
+    return run
+        .split(/[\s;|&(){}<>"'=]+/)
+        .map((word) => word.replace(/^\.\//, ''))
+        .filter((word) => /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/.test(word) && word !== '.' && word !== '..')
+        .filter((word) => existsSync(path.join(ROOT, word)) && statSync(path.join(ROOT, word)).isFile())
+}
+
 /** Every file the job runs or reads from the checkout. */
 function scanFiles(): string[] {
     const steps = jobSteps()
     const runs = steps.runs.join('\n')
-    const entries = new Set<string>([WORKFLOW, CONFIG_FILE, CASES_FILE, ...steps.inputFiles])
-    for (const match of runs.matchAll(/\b(?:bash|node)\s+([A-Za-z0-9._/-]+\.(?:sh|js|mjs))/g))
-        entries.add(match[1] ?? '')
-    for (const match of runs.matchAll(/--config\s+([A-Za-z0-9._/-]+)/g)) entries.add(match[1] ?? '')
+    const unknown = commandHeads(runs).filter((head) => !KNOWN_COMMANDS.has(head))
+    if (unknown.length > 0)
+        throw new Error(`the secret-scan job runs commands this test does not know: ${unknown.join(', ')}`)
+    const entries = new Set<string>([WORKFLOW, CONFIG_FILE, CASES_FILE, ...steps.inputFiles, ...namedFiles(runs)])
     // `sssb check-gitleaks` loads its command module lazily, by the entry bin/sssb.js keeps for it
     if (runs.includes('packages/tools/bin/sssb.js check-gitleaks')) {
         const bin = readFileSync(path.join(ROOT, 'packages/tools/bin/sssb.js'), 'utf8')
@@ -138,12 +169,15 @@ describe("the secret-scan job's own files", () => {
         )
     })
 
-    it('each have a code owner, so a pull request cannot change one unreviewed', () => {
+    it("each have the workflow's own code owners, so a pull request cannot change one unreviewed", () => {
         const entries = codeowners(readFileSync(path.join(ROOT, 'CODEOWNERS'), 'utf8'))
-        const unowned = scanFiles().filter((file) => ownersOf(entries, file).length === 0)
-        expect(unowned).toEqual([])
+        const owners = ownersOf(entries, WORKFLOW)
+        expect(owners).not.toEqual([])
+        // the same owners, not merely some: a later entry naming another owner would hand one of them to its review
+        const otherwise = scanFiles().filter((file) => ownersOf(entries, file).join(' ') !== owners.join(' '))
+        expect(otherwise).toEqual([])
         // and CODEOWNERS itself, which a pull request could otherwise narrow for the ones after it
-        expect(ownersOf(entries, 'CODEOWNERS')).not.toEqual([])
+        expect(ownersOf(entries, 'CODEOWNERS')).toEqual(owners)
         // GitHub reads the first of .github/CODEOWNERS, CODEOWNERS and docs/CODEOWNERS, so one added ahead of the root's
         // would silently replace it; one behind it is never read, and only misleads
         for (const other of ['.github/CODEOWNERS', 'docs/CODEOWNERS'])
@@ -162,5 +196,19 @@ describe("the secret-scan job's own files", () => {
         expect(ownersOf(entries, 'xa/b.ts')).toEqual([])
         expect(() => codeowners('*.js @x')).toThrow(/cannot read/)
         expect(() => codeowners('/a/**/b @x')).toThrow(/cannot read/)
+    })
+
+    it('reads the commands of a run script, and the repository files it names however they are run', () => {
+        const run = [
+            'tarball="$RUNNER_TEMP/x"',
+            'if ! { [ -f "$tarball" ] && echo ok | sha256sum -c -; }; then',
+            '    rm -f "$tarball"',
+            'fi',
+            'range=$(bash .github/scripts/secret-scan-range.sh)',
+            'node --no-warnings scripts/gitleaks-defaults.mjs ./gitleaks --check',
+            'python3 scripts/x.py; ./scripts/y.sh',
+        ].join('\n')
+        expect(commandHeads(run)).toEqual(['[', 'echo', 'sha256sum', 'rm', 'bash', 'node', 'python3', './scripts/y.sh'])
+        expect(namedFiles(run)).toEqual(['.github/scripts/secret-scan-range.sh', 'scripts/gitleaks-defaults.mjs'])
     })
 })

@@ -352,7 +352,7 @@ interface PersonalTokensTable {
     expires_at: ColumnType<Date | string | null, Date | string | null | undefined, never>
     last_used_at: ColumnType<Date | string | null, Date | string | null | undefined, Date | string | null>
     revoked_at: ColumnType<Date | string | null, Date | string | null | undefined, Date | string | null>
-    /** `owner`, `standing`, `member-removed`, `restore` or `second-factor`, set with `revoked_at` (CHECK). */
+    /** `owner`, `standing`, `member-removed`, `restore`, `second-factor`, `cap` or `app`, set with `revoked_at` (CHECK). */
     revoked_reason: ColumnType<string | null, string | null | undefined, string | null>
     /** Whether the minting session had passed a second factor (0044). Set at insert alone. */
     second_factor: ColumnType<boolean, boolean | undefined, never>
