@@ -225,3 +225,31 @@ describe('ActorShell, an app that stops holding the pause', () => {
         expect(tick.mock.calls.length).toBe(before)
     })
 })
+
+describe('ActorShell, presses and resumes that come quickly', () => {
+    it('toggles twice for two presses in one task', async () => {
+        const asked: boolean[] = []
+        await mountWith({ tick: async () => undefined, onPausedChange: (next) => void asked.push(next) })
+        const toggle = document.querySelector<HTMLElement>('[data-testid="actor-toggle"]')!
+        await act(async () => {
+            toggle.click()
+            toggle.click()
+        })
+        expect(asked).toEqual([true, false])
+        expect(state()).not.toBe('paused')
+    })
+
+    it('runs one loop after a pause and resume while its held() was answering', async () => {
+        const tick = vi.fn(async () => undefined)
+        // Slower than the interval: a loop ticks once per interval plus answer, about every 350 ms.
+        const held = () => sleep(250).then(() => false)
+        const { render } = await mountWith({ tick, paused: false, held })
+        await act(() => sleep(150))
+        await render({ tick, paused: true, held })
+        await render({ tick, paused: false, held })
+        const before = tick.mock.calls.length
+        await act(() => sleep(1_450))
+        // One loop: at most 5 in 1,450 ms. Two loops ran about twice that.
+        expect(tick.mock.calls.length - before).toBeLessThanOrEqual(5)
+    })
+})

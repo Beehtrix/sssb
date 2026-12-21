@@ -228,7 +228,8 @@ export function ActorShell({
                     clearTimeout(timeoutRef.current)
                     timeoutRef.current = null
                 }
-            } else {
+            } else if (!autonomousRef.current) {
+                // A loop tick still under way (asking `held()`, say) re-arms as it ends: arming here too would run two loops.
                 arm()
             }
         },
@@ -242,8 +243,9 @@ export function ActorShell({
     }, [paused, applyPause])
 
     function toggle() {
-        // What the button says, as rendered: the loop's own state can lag an app's change by an effect.
-        const next = !paused
+        // The app's pause as rendered (the loop's own can lag its change by an effect); the shell's own as it stands, so two
+        // presses in one task toggle twice.
+        const next = controlled ? !paused : !pausedRef.current
         if (!controlled) {
             setOwnPaused(next)
             applyPause(next)
