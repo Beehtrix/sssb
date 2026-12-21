@@ -126,7 +126,7 @@ export interface DemoShellSignedOutContext {
     signIn: (personId: string) => void
     /**
      * The person who just signed out (the world's `signedOutPerson`), for a "back as …": `null` before anybody has, after
-     * a reset, and for a signed-in person, whom the welcome screen is shown to as well.
+     * a reset, once that person is erased, and for a signed-in person, whom the welcome screen is shown to as well.
      */
     signedOutPerson: SeedPerson | null
 }
@@ -401,8 +401,9 @@ export function DemoShell({
     }, [person, pending])
     // Scripted walkthroughs. The engine reads the app's registered tours off the seam itself, so an
     // app gets the Tours tab (and the ghost cursor) by registering a tour and nothing else. This host
-    // can start a tour from `'reset'` or from any registered demo preset — both are in-memory and
-    // instant, so unlike the server host the tour never has to survive a reload to start. A SAVED
+    // can start a tour from `'reset'` or from any registered demo preset — both are in memory (waiting
+    // only for an app's own `onReset` that answers a promise), so unlike the server host the tour never
+    // has to survive a reload to start. A SAVED
     // snapshot lives in a server's `.data/`, which this host does not have: answering false records the
     // tour's start as a miss, so a tour that only works on a server fails the `file://` walkthrough gate.
     // The preset a load is replaying for. Static replays run one step per commit, so a load takes several

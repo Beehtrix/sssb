@@ -21,7 +21,8 @@ and an app whose actors simulate a counterparty of its own no longer stacks its 
   Snapshots tab shows the world busy meanwhile.
 - `DemoShell`'s `welcome` may be a function, rendered as a component, given `DemoShellSignedOutContext`: who just signed
   out (`signedOutPerson`, also `world.signedOutPerson`) and a `signIn` through the shell's path, its code step
-  included. `signedOut` is given the same context, `signedOutPerson` added.
+  included, which the shell drops once the world asks that person no code (`world.awaitsCode`: after a reset, say).
+  `signedOut` is given the same context, `signedOutPerson` added.
 - `ActorShell`'s `tick` is told `{ manual }`: `true` for a Step the operator pressed, `false` for the loop's own tick
   (`ActorTickContext`, from `@sssb/kit/components/simulator/actor-runtime`). `startPaused` is optional now (default
   false).
@@ -33,7 +34,8 @@ and an app whose actors simulate a counterparty of its own no longer stacks its 
 **To adopt.** Nothing, to keep what you have. To use one, pass it: a `welcome` of
 `({ signedOutPerson, signIn }) => …`; an `onReset` that answers your world's rebuild; `markNotificationsRead([id])`;
 `tick: async (log, { manual }) => …`; `paused` and `onPausedChange` on each `ActorShell`; `header`, `work` and
-`summary` on `ActorsApp`. A test double of `DemoWorld` of your own gains `signedOutPerson` (`null` will do). The
+`summary` on `ActorsApp`. A test double of `DemoWorld` of your own gains `signedOutPerson` (`null` will do) and `awaitsCode` (`() => false` will
+do), and fails to typecheck until it has them. The
 guide's `ui` topic and `/sssb:new-actor` name them.
 
 **Now deletable.** An app's own copy of the demo's state kept to work around it:

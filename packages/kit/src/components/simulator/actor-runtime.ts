@@ -25,14 +25,14 @@ export interface ActorLogEntry {
     idle?: boolean
 }
 
-/** Appends one entry; the shell stamps `at`. `line` = verbatim HTTP text, `note` = localized prose, `job` and `idle` the
- *  tags above. */
 /** What an actor's tick is told beside its log (`ActorShell`'s `tick`). */
 export interface ActorTickContext {
     /** A Step the operator pressed (`true`), not the loop's own tick (`false`), which asked `held()` first. */
     manual: boolean
 }
 
+/** Appends one entry; the shell stamps `at`. `line` = verbatim HTTP text, `note` = localized prose, `job` and `idle` the
+ *  tags above. */
 export type ActorLog = (entry: { line: string; note?: string; job?: string; idle?: boolean }) => void
 
 /**

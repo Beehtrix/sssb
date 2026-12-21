@@ -333,8 +333,9 @@ export interface DemoWorld {
     demoFillSources: DemoFillSources
     signOut: () => void
     /**
-     * The person who signed out last, while nobody is signed in: `null` once anybody signs in, after a reset, and before
-     * anybody has signed out. `DemoShell` hands it to the app's `welcome` and `signedOut` screens, for a "back as …".
+     * While nobody is signed in, the person who signed out last, if the world still holds them: `null` while somebody is
+     * signed in, after a reset, before anybody has signed out, and once that person is erased or leaves the world.
+     * `DemoShell` hands it to the app's `welcome` and `signedOut` screens, for a "back as …".
      */
     signedOutPerson: SeedPerson | null
     /**
