@@ -346,23 +346,29 @@ describe('a welcome function', () => {
 })
 
 describe("the world's notice once the demo has gone (safeinsights/sssb#1147)", () => {
-    it("clears a notice's timer when the world unmounts, so it never fires on a torn-down page", async () => {
+    it('sets no state when its timer fires after the world unmounts, nor for a notice pushed after', async () => {
         const { world } = await mount()
         const set = vi.spyOn(globalThis, 'setTimeout')
-        const clear = vi.spyOn(globalThis, 'clearTimeout')
         try {
             // A reset says so in a notice, which a timer takes down 6 s later.
             await run(() => world.current.resetWorld())
-            const timers = set.mock.calls
-                .map((call, index) => [call[1], set.mock.results[index]?.value] as const)
-                .filter(([delay]) => delay === 6_000)
-                .map(([, timer]) => timer)
-            expect(timers).toHaveLength(1)
+            const fire = set.mock.calls.find((call) => call[1] === 6_000)?.[0] as (() => void) | undefined
+            expect(fire).toBeDefined()
+            const gone = world.current
             for (const unmount of unmounts.splice(0)) act(unmount)
-            expect(clear).toHaveBeenCalledWith(timers[0])
+            // An answer that arrives late pushes a notice of its own: nothing is set, and no timer is armed for it.
+            const before = set.mock.calls.length
+            gone.pushNotice('late')
+            expect(set.mock.calls.slice(before).filter((call) => call[1] === 6_000)).toEqual([])
+            // The timer fires on the page a test file's end tore down, where `window` is gone.
+            vi.stubGlobal('window', undefined)
+            try {
+                expect(() => fire!()).not.toThrow()
+            } finally {
+                vi.unstubAllGlobals()
+            }
         } finally {
             set.mockRestore()
-            clear.mockRestore()
         }
     })
 })

@@ -611,6 +611,20 @@ describe('useTours, a switch scene (safeinsights/sssb#620)', () => {
     })
 })
 
+describe('useTours, a miss the step records as the engine mounts', () => {
+    it('is kept when a resume at mount enters a switch step with a spotlight', async () => {
+        // A marker another page load left: the mount resumes its step, which records its miss as it begins.
+        window.sessionStorage.setItem(
+            'app-simulator-tour',
+            JSON.stringify({ tourId: 'scene-lit', idx: 0, misses: [], baselines: {}, entries: {}, pageLoad: 'other' }),
+        )
+        await mount({ app: <form data-testid="app-form" /> })
+        await until(() => waiting())
+        await act(() => sleep(100))
+        expect(missTargets()).toEqual([expect.stringContaining('(a switch step)')])
+    })
+})
+
 describe('useTours, light before the script', () => {
     it('lights first when the script stays inside the target, and after a script that reaches outside it', async () => {
         const app = (

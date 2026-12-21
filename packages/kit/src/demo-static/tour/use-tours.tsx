@@ -2692,10 +2692,15 @@ export function useTours(
     })
 
     useEffect(() => {
+        // Mounted from here, before the resume below, whose step may record a miss as it begins (`addMiss` records none
+        // from an engine that is not mounted).
+        engineMountedRef.current = true
         // One engine per page: this mount takes the driver over, and an engine still mounted is idled, so its
         // pending scripts and continuations (each checks the run token) drive nothing more.
         const claim = claimDriver(() => {
             runTokenRef.current += 1
+            // The script it is running stops too: it would go on driving the page under the engine that took it over.
+            cancelScript()
             setReplayTo(null)
             setReplayStep(-1)
             setActiveId(null)
@@ -2753,7 +2758,6 @@ export function useTours(
         const unloadWaits = unloadWaitsRef.current
         // The queue of ends is one array for the engine's life (taken from with `splice`, never replaced).
         const ends = endsRef.current
-        engineMountedRef.current = true
         return () => {
             // Unmounted: nothing this engine started may drive again. The resume marker stays, so the engine that
             // mounts next (a remounted host) resumes the step.

@@ -261,12 +261,18 @@ describe('useTours, unmounted while a step script runs (safeinsights/sssb#1147)'
                 </NextIntlClientProvider>,
             )
         })
-        // The first step's script clicks `#nope-a`, which never comes: it polls for 2.5 s before its miss.
+        // The first step's script clicks `#nope-a`, which never comes: it polls for it, up to 2.5 s, before its miss.
         await act(async () => {
             handle.current.tab!.onStart('missy')
         })
         await act(() => sleep(600))
         expect(driver.isDriving()).toBe(true)
+        // What the marker holds as the engine goes: a stalled event loop may have let the script miss already, which is the
+        // engine's own miss. Nothing after the unmount may add to it.
+        const marker = () =>
+            (JSON.parse(window.sessionStorage.getItem('app-simulator-tour') ?? '{}') as { misses?: unknown[] })
+                .misses ?? []
+        const before = marker()
         act(() => root.unmount())
         container.remove()
         // The environment torn down under the script, as at the end of a test file: every read of the page throws.
@@ -279,8 +285,7 @@ describe('useTours, unmounted while a step script runs (safeinsights/sssb#1147)'
             gone.mockRestore()
         }
         await sleep(100)
-        const marker = JSON.parse(window.sessionStorage.getItem('app-simulator-tour') ?? '{}') as { misses?: unknown[] }
-        expect(marker.misses ?? []).toEqual([])
+        expect(marker()).toEqual(before)
         expect(driver.isDriving()).toBe(false)
     })
 })

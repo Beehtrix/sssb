@@ -589,25 +589,25 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [person, activeOrgSlug, pendingSecondFactor])
 
-    // The timers that take each notice down, cleared when the world unmounts: one that fired on a page torn down (the end
-    // of a test file) would set the state of a world that is gone (safeinsights/sssb#1147).
-    const noticeTimers = useRef(new Set<ReturnType<typeof setTimeout>>())
+    // Whether the world is mounted: a notice pushed after it unmounts, and the timer that takes a notice down when it fires
+    // after (on a page torn down at the end of a test file), set no state of a world that is gone (safeinsights/sssb#1147).
+    // A flag, not cleared timers: React's rehearsal of an unmount in development (StrictMode) mounts it again, and a
+    // notice whose timer it cleared would stay up for good.
+    const noticesLive = useRef(true)
     useEffect(() => {
-        const timers = noticeTimers.current
+        noticesLive.current = true
         return () => {
-            for (const timer of timers) clearTimeout(timer)
-            timers.clear()
+            noticesLive.current = false
         }
     }, [])
 
     function pushNotice(text: string) {
+        if (!noticesLive.current) return
         const id = (noticeSeq.current += 1)
         setNotices((prev) => [...prev, { id, text }])
-        const timer = setTimeout(() => {
-            noticeTimers.current.delete(timer)
-            setNotices((prev) => prev.filter((notice) => notice.id !== id))
+        setTimeout(() => {
+            if (noticesLive.current) setNotices((prev) => prev.filter((notice) => notice.id !== id))
         }, NOTICE_MS)
-        noticeTimers.current.add(timer)
     }
 
     function logEvent(event: string, properties?: Record<string, unknown>) {

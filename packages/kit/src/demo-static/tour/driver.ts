@@ -212,6 +212,8 @@ export const nextFrame = () =>
 export async function pageAtRest(capMs: number = PAGE_REST_CAP_MS): Promise<void> {
     const until = Date.now() + capMs
     for (let still = 0; ;) {
+        // A page torn down while it waited (an engine's environment at the end of a test file) has no motions to wait for.
+        if (typeof document === 'undefined') return
         still = appMotions().length > 0 ? 0 : still + 1
         if (still >= STILL_LOOKS || Date.now() >= until) return
         await nextFrame()
