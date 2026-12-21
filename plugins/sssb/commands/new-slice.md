@@ -26,7 +26,7 @@ House shape for a slice:
    NEW namespace there, then add its keys to BOTH `messages/en.json` and `messages/es.json` (the catalogs stay key-
    and placeholder-identical, and the framework/app namespace partition is checked by the conformance suite).
 2. **Route handler(s)** under `src/app/api/`, using ports only; tenant-scoped data through `db.withTenant()` (never
-   `getDb()`: `sssb/no-raw-db-handle` bans it under `src`); auth through `auth.requireUser()`/`requireRole()`. Every
+   `getDb()`: `sssb/no-raw-db-handle` bans it under `src`); the person through `auth.requireUser()`, and who may act is `authorize`'s answer, never a role check of your own. Every
    route handler, a read (GET) as well as a mutation (POST/PUT/PATCH/DELETE), MUST call `authorize(...)`
    (`@sssb/kit/authz/authorize`): the conformance suite's `authz-mutations` check fails any handler that neither calls
    it nor is justified in the app's exemption map (a read that names nothing from outside itself but inert globals,

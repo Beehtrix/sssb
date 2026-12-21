@@ -8,6 +8,12 @@ Read this before touching team management, member roles, or anything that shows 
   `@sssb/kit/ports/auth`): `auth.listMembers(user.orgSlug, { tenantSlug: user.tenantSlug })`, or `{ tenantId }` where
   the code has the id. Named by its slug alone, a slug two tenants hold names no team: no members, no standing,
   nothing to manage. A job's and an inbound-email handler's `ctx.auth` names their own tenant where the handler names none.
+- Your operators have a team of their own, the one `staffOrgSlug` in `src/app-config/abilities.ts` names, never a
+  customer's: everyone with standing in it may manage everything in its tenant, past every per-subject rule, so a
+  customer placed there is an operator and no rule's denial can be seen from it. Its powers stop at its tenant:
+  operators in one tenant act in no other. The match is on the slug alone, so a team with that slug in any tenant is that
+  tenant's operator team, and no customer's team may take it. Where every tenant is a customer's, which tenant your
+  operators sit in (and whether another's needs its own) is a product decision: ask its owner.
 - Team management is the kit's. Mount its handlers, one line each, from
   `@sssb/kit/server-lib/team-handlers` under `src/app/api/org/`, as the generated app does:
     - `invites/route.ts`: `inviteToTeamPOST` as POST;

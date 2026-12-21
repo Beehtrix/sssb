@@ -23,9 +23,10 @@ touch what a row names, read its topic in full**: each rule there has bitten som
 | sign-in, the security page, the second-factor setting, an action that asks for a recent second factor                            | `second-factor`           |
 | a screen, a page's look, copy, the theme, the page frame, times, legal text                                                      | `ui`                      |
 | a notification kind, a channel, notification emails, the preferences grid                                                        | `notifications`           |
-| tests, the dev server, the dev ticker, the Simulator, where simulated mode differs from a deployment                             | `tests-and-dev-loop`      |
+| tests, the dev server, the dev ticker, ports                                                                                     | `tests-and-dev-loop`      |
+| the Simulator, the world clock, a hosted demo, a secret field's demo fill, where simulated mode differs from a deployment        | `simulator`               |
 
-`node_modules/@sssb/kit/dist/api-index.md` lists every published subpath of `@sssb/kit` with the names it exports and
+`node_modules/@sssb/kit/dist/api-index.md`, from the app's directory, lists every published subpath of `@sssb/kit` with the names it exports and
 a line each: search it before you read a source file. SSSB's Claude Code plugin (`/sssb:new-entity`, `/sssb:new-slice`, `/sssb:new-job`,
 `/sssb:new-notification-kind` and the rest) walks the common changes file by file.
 

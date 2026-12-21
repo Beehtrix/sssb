@@ -654,6 +654,10 @@ Then:
   rest of the seam (the plugin's commands list all of them).
 - \`/sssb:upgrade\`: move to a new release; \`/sssb:verify\` and \`/sssb:pre-pr\`: before you push.
 
+Where the plugin is not installed (a headless or cloud agent, say), each command is a file of plain instructions in
+SSSB's repository, at the commit \`.claude/settings.json\` pins:
+\`https://github.com/safeinsights/sssb/blob/<ref>/plugins/sssb/commands/<name>.md\`, \`<ref>\` being that pin.
+
 ## This workspace
 
 Your own rules go here: what the app is for, its domain's vocabulary, and the conventions your team keeps.

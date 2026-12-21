@@ -28,7 +28,9 @@ the workspace's `CLAUDE.md` and the app guide it imports first.
    slug alone in places. `staffOrgSlug` in `src/app-config/abilities.ts` must name one of your new teams, your
    operators': give them a team of their own, apart from the customers', since every member of it with standing may
    manage everything in its tenant, past every per-subject rule (a customer there would be an operator, and no rule's
-   denial could be seen from that team).
+   denial could be seen from that team). Its powers stop at that tenant. Where every tenant is a customer's, which
+   tenant your operators sit in is a product decision: ask its owner before you pick (the guide's `teams-and-audit`
+   topic).
 4. **Name your people in the tests**: edit the ids in `tests/people.ts` to people of your seed who fit each role it
    describes. `src/seed/people.test.ts` (`pnpm test:unit` runs it) then fails at a role your seed cannot fill and at any
    test that still names a person or tenant other than through `tests/people.ts`: fix what it names.

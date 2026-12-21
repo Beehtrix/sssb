@@ -58,8 +58,8 @@ instructions in SSSB's `plugins/sssb/commands/`.
 - A **person** belongs to one tenant and has a role in each of their teams: `admin`, `staff`, `member`, `guest` or
   `restricted`. A person marked `restricted` sees a reduced set of features. (The `staff` role is a rank that manages
   its own team, not membership of the staff team.)
-- The **staff team** (`staffOrgSlug`) is one team, your operators': a member acting as it may manage everything in its
-  tenant, and never in another. Your routes decide what that reaches: one that filters by the active team, as Items'
+- The **staff team** (`staffOrgSlug`) is one team, your operators', apart from every customer's: a member acting as it
+  may manage everything in its tenant, and never in another. Your routes decide what that reaches: one that filters by the active team, as Items'
   does, shows staff their own team's rows.
 
 Your app still shows the starter's world: two tenants, a team in each, three people, and an Items list on the dashboard.
@@ -100,7 +100,8 @@ An entity touches these files, in this order (`/sssb:new-entity` walks them, and
 4. **Its queries**: `apps/<app>/src/domain/db/<name>.ts` (create the directory), inside `db.withTenant()`. A list that
    can grow pages with `@sssb/kit/db/keyset`.
 5. **Its routes**: `apps/<app>/src/app/api/<name>/route.ts`, and `apps/<app>/src/app/api/<name>/[id]/route.ts` for one
-   row. Every handler that changes data calls `authorize(...)`.
+   row. Every handler calls `authorize(...)`, a read as well as a change (the guide's `authorization` topic names the
+   reads that need none).
 6. **Its screen**: a card in `apps/<app>/src/components/`, added to the dashboard by
    `apps/<app>/src/app/[locale]/(protected)/dashboard/page.tsx` (which works out what the person may do) and
    `dashboard-glue.tsx` beside it.

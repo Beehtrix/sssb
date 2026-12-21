@@ -24,6 +24,11 @@
         "readOnlyHint": "You have read-only access to items in this team.",
         "loadMore": "Show older items"
     },
+    "auditActions": {
+        "item": {
+            "created": "added an item"
+        }
+    },
     "personalDataSections": {
         "items": {
             "title": "Items",

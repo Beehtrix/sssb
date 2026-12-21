@@ -24,6 +24,11 @@
         "readOnlyHint": "Tienes acceso de solo lectura a los elementos de este equipo.",
         "loadMore": "Ver elementos anteriores"
     },
+    "auditActions": {
+        "item": {
+            "created": "añadió un elemento"
+        }
+    },
     "personalDataSections": {
         "items": {
             "title": "Elementos",

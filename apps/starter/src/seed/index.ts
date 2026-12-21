@@ -1,7 +1,7 @@
 import type { SeedAgreement, SeedJobSchedule, SeedOrg, SeedPerson, SeedTenant } from '@sssb/kit/seed/contracts'
 
 /**
- * This app's seed world — two tenants, two teams, three people.
+ * This app's seed world — two tenants, three teams, four people.
  *
  * WHY IT LIVES INSIDE THE APP (and not in a `packages/*-seed` workspace like SSSB's reference
  * app's `@app/seed`): the seed IS app content. The framework never imports it directly — it reads
@@ -11,9 +11,9 @@ import type { SeedAgreement, SeedJobSchedule, SeedOrg, SeedPerson, SeedTenant } 
  * package: this world fills the same contracts with no `@app/seed` anywhere in sight.
  *
  * Deliberately smaller than SSSB's reference app's: two tenants (the minimum that makes tenant isolation
- * observable), one team each, and the roles the framework's own screens need to stay interesting — an admin who can
- * invite and a plain member in one tenant, and an admin in the other. `preAcceptedByAllInTenant` is unused because this
- * app seeds no agreements.
+ * observable), a customer team in each, an operator team in the first, and the roles the framework's own screens need to
+ * stay interesting — an admin who can invite and a plain member in one tenant's team, an admin in the other, and an
+ * operator. `preAcceptedByAllInTenant` is unused because this app seeds no agreements.
  *
  * This content came with the generated app, and every sign-in picker lists all of it. Replace it with
  * your own world rather than adding yours beside it (SSSB's adoption guide says what else the generated
@@ -41,11 +41,15 @@ export const tenants: SeedTenant[] = [
 ]
 
 /**
- * One team per tenant. `ops` doubles as the operator org (see `staffOrgSlug` in
- * ../app-config/abilities.ts): the two slugs must agree, and this is the whole of that agreement.
+ * A customer team in each tenant, and one operator team, `platform`, apart from them (`staffOrgSlug` in
+ * ../app-config/abilities.ts names it: the two slugs must agree, and this is the whole of that agreement). A member of
+ * the operator team with standing may manage everything in its tenant, past every per-subject rule, so it is never a
+ * customer's team; a customer placed in it would be an operator, and no rule's denial could be seen from there. Its
+ * powers stop at its tenant: here `platform` is Northwind's, and nobody in it acts in Westgate.
  */
 export const organizations: SeedOrg[] = [
     { slug: 'ops', name: 'Operations', tenantSlug: 'northwind' },
+    { slug: 'platform', name: 'Platform', tenantSlug: 'northwind' },
     { slug: 'field', name: 'Field Team', tenantSlug: 'westgate' },
 ]
 
@@ -66,6 +70,16 @@ export const people: SeedPerson[] = [
         locale: 'es',
         tenantSlug: 'northwind',
         memberships: [{ orgSlug: 'ops', role: 'member' }],
+        restricted: false,
+    },
+    {
+        // The one operator: a member of `platform` alone, so acting there they may manage all of Northwind's data.
+        id: 'person-operator',
+        name: 'Priya Operator',
+        email: 'priya.operator@example.test',
+        locale: 'en',
+        tenantSlug: 'northwind',
+        memberships: [{ orgSlug: 'platform', role: 'admin' }],
         restricted: false,
     },
     {

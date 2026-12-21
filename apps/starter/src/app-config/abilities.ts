@@ -27,11 +27,12 @@ export type AppMachineCredentialKind = never
 
 /**
  * The designated staff/operator org slug. ACTIVE membership in this org grants the `manageAll`
- * ability-layer superpower (derived in @sssb/kit/authz/authorize.ts). It is one ordinary org WITHIN a
- * tenant: staff powers stop at the tenant boundary and NEVER cross tenants (SSSB's guide, topic `data`). WHICH org is
- * the operator org is an app choice, so it lives here; it must name a real seed org (`src/seed`).
+ * ability-layer superpower (derived in @sssb/kit/authz/authorize.ts). Give the operators a team of their own, apart
+ * from every customer's: in it everyone with standing may manage everything in its tenant. It is one ordinary org WITHIN
+ * a tenant: staff powers stop at the tenant boundary and NEVER cross tenants (SSSB's guide, topic `teams-and-audit`).
+ * WHICH org is the operator org is an app choice, so it lives here; it must name a real seed org (`src/seed`).
  */
-export const staffOrgSlug = 'ops'
+export const staffOrgSlug = 'platform'
 
 /**
  * The app-subject anchor extras for the non-throwing UI gate (canInActiveOrg). This app adds no

@@ -8,6 +8,7 @@
 @packages/kit/src/guide/notifications.md
 @packages/kit/src/guide/personal-data.md
 @packages/kit/src/guide/second-factor.md
+@packages/kit/src/guide/simulator.md
 @packages/kit/src/guide/teams-and-audit.md
 @packages/kit/src/guide/tests-and-dev-loop.md
 @packages/kit/src/guide/ui.md

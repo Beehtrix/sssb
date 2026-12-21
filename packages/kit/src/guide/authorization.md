@@ -40,6 +40,9 @@ Read this before adding or changing any route handler, page, layout, Server Acti
   body, `headers()` or `cookies()`), or a module-level value. Never `auth.pendingSecondFactor()`, whose person has not
   passed a required second factor. Never a parameter of the handler or of another wrapper's
   function, a value read from the request (`(await request.json()).user`), or one captured from an enclosing function.
+- The subject's `orgId` is the same token as the org you pass `authorize`: rules compare them as text, so
+  `authorize(user, user.orgSlug, 'create', { type: 'Item', orgId: uuid })` (or the reverse) is a 403, but for an
+  operator, whom no per-subject rule judges.
 - The org of `authorize(user, orgId, action, subject)` and `abilityActorFromUser(user, orgId)` is the session's
   active org, since the person is judged with the role they hold there: `user.orgSlug`, or the id the kit's lookups
   resolve for it (`orgIdForSlug(db, tenantId, user.orgSlug)` from `@sssb/kit/db/org-lookup`, after

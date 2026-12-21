@@ -93,4 +93,4 @@ Read this before touching sign-in, the security page, the second-factor setting,
   A secret field of your own renders the same slot beside its input,
   `<DemoFill secret={{ kind: 'authenticator-code' }} onFill={(value) => setCode(value)} />` from
   `@sssb/kit/components/demo-fill`, which renders nothing outside a simulated world; a secret of your own is a kind of
-  your own (the tests-and-dev-loop topic). A tour step that needs a code presses Fill (`demo-fill-<kind>`).
+  your own (the simulator topic). A tour step that needs a code presses Fill (`demo-fill-<kind>`).
