@@ -793,6 +793,7 @@ ${
 }- Add a \`LICENSE\` of your choice.
 - The workflow runs on pushes to \`main\`, and its secret scan fails a pull request unless the default branch is one
   it names: if yours differs, name it in \`on.push.branches\` and in the \`secret-scan\` job's \`PUSH_BRANCHES\`.
+  \`sssb doctor\` reports the two differing.
 
 ## Upgrading SSSB
 

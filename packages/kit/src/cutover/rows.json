@@ -14,7 +14,7 @@
         },
         {
             "id": "auth-second-factor",
-            "what": "A required second factor (`params.auth.secondFactor`) against a real Clerk instance; run live on an app's sandbox on 2026-12-06, but for a phone-only person and cancelling the step-up dialog"
+            "what": "A required second factor (`params.auth.secondFactor`) against a real Clerk instance; run live on an app's sandbox on 2026-12-06, but for a phone-only person and cancelling the step-up dialog. Start with `pnpm exec sssb check-real-env --network`"
         },
         {
             "id": "auth-erasure",
