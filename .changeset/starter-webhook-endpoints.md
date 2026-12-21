@@ -17,4 +17,6 @@ endpoint through the route, queues an event in a transaction, drains it and veri
 
 **To adopt.** To offer endpoints, take the three route files, the team glue's `useWebhookEndpoints` lines
 (`apps/starter/src/app/[locale]/(protected)/org/team-glue.tsx` at this release), the test, and the seam change; update
-`src/app-config/capabilities.test.ts`, which pins the setting. To offer none, keep `webhookEndpoints = false`.
+`src/app-config/capabilities.test.ts`, which pins the setting. To offer none, keep `webhookEndpoints = false` and register
+no event kinds of your own. The kit's entry "Outbound webhook endpoints a team can register" is the required half: its
+new check decides which of the two your app must do.

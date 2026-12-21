@@ -161,7 +161,8 @@ export interface DemoWorldOptions {
      * Clears the composition root's OWN rows when the world resets — the twin of wiping `.data/`. It may answer a promise
      * (an app's world of its own that takes a while to rebuild): `resetWorld`, a preset's load and a tour that starts
      * from a reset wait for it, and the Snapshots tab shows the world busy meanwhile. A rejection is the app's to
-     * report: the world counts the reset done.
+     * report: the world counts the reset done. A tour that starts from a reset waits at most 90 seconds for it, then
+     * reports a miss (`no answer`) and starts on the world as it is: keep a rebuild well inside that.
      */
     onReset?: () => void | Promise<void>
     /**

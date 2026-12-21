@@ -1,18 +1,19 @@
 ---
 '@sssb/kit': minor
+'@sssb/create': minor
 ---
 
 ### Seams in the static demo's world and the Simulator's actors for an app's demo of its own
 
 **Kind.** seam
 
-**Action.** optional
+**Action.** required
 
 **What changed.** An app with a static demo of its own no longer needs a copy of the demo's state to work around it,
 and an app whose actors simulate a counterparty of its own no longer stacks its own panel over the Actors tab:
 
-- `world.markNotificationsRead(ids?)` reads the signed-in person's notices that `ids` names; without ids, every one, as
-  the bell's open does.
+- `world.markNotificationsRead(ids?)` marks read the signed-in person's notices that `ids` names; without ids, every one,
+  as the bell's open does.
 - After a reload that ended a tour, the static demo lands on the welcome page, not on the tour's address. The tour's
   address asked a signed-out viewer to sign in.
 - `useDemoWorld({ onReset })` may answer a promise, for an app world that takes a while to rebuild. `world.resetWorld()`
@@ -31,12 +32,13 @@ and an app whose actors simulate a counterparty of its own no longer stacks its 
 - `ActorsApp` takes a `header` above the world strip, a slot's `work` in its card under the process UI, and a world
   strip in the app's words: `world={{ held, summary, heldLabel }}` in place of the jobs' `counts`.
 
-**To adopt.** Nothing, to keep what you have. To use one, pass it: a `welcome` of
-`({ signedOutPerson, signIn }) => …`; an `onReset` that answers your world's rebuild; `markNotificationsRead([id])`;
-`tick: async (log, { manual }) => …`; `paused` and `onPausedChange` on each `ActorShell`; `header`, `work` and
-`summary` on `ActorsApp`. A test double of `DemoWorld` of your own gains `signedOutPerson` (`null` will do) and `awaitsCode` (`() => false` will
-do), and fails to typecheck until it has them. The
-guide's `ui` topic and `/sssb:new-actor` name them.
+**To adopt.** If you keep a test double of `DemoWorld` of your own, add `signedOutPerson: null` and
+`awaitsCode: () => false` to it: it fails to typecheck until it has them. Nothing else, to keep what you have. To use
+one, pass it: a `welcome` of `({ signedOutPerson, signIn }) => …`; an `onReset` that answers your world's rebuild;
+`markNotificationsRead([id])`; `tick: async (log, { manual }) => …`; `paused` and `onPausedChange` on each `ActorShell`;
+`header` on `ActorsApp`, a slot's `work` in its entry of `slots`, and `summary` in `ActorsApp`'s `world`
+(`world={{ held, summary, heldLabel }}`). The guide's `ui` topic and `/sssb:new-actor` (`@sssb/create` pins the
+plugin) name them.
 
 **Now deletable.** An app's own copy of the demo's state kept to work around it:
 

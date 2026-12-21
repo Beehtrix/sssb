@@ -73,7 +73,8 @@ Read this before using or extending the Simulator, moving the world clock, hosti
   new one `<DemoFill … offerToSave={value} />`; `frame` draws it in a frame of your own, keeping its heading and the
   line that says it is the demo's stand-in, and `testId` tells apart two controls of one kind on a page for specs and
   tours (`<testId>-fill`, `-save`, `-show`, `-copy`). Nothing a real build loads may import that module, the host or the static
-  demo: the conformance suite's `simulated-only` check follows the imports of your routing files and seam modules,
+  demo (but `@sssb/kit/demo-static/tour/start-tour` and `@sssb/kit/demo-static/tour/running-tour`, which that check
+  allows there): the conformance suite's `simulated-only` check follows the imports of your routing files and seam modules,
   every one but an `import()`, which must sit behind `isSimulated`.
 
 ## Where simulated mode differs

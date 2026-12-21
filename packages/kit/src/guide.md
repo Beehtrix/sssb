@@ -21,7 +21,7 @@ touch what a row names, read its topic in full**: each rule there has bitten som
 | a personal API token, a service key, a machine upload, inbound email, a grant by email address                                   | `callers-and-tokens`      |
 | team management, member roles, anything that shows or records audit events                                                       | `teams-and-audit`         |
 | sign-in, the security page, the second-factor setting, an action that asks for a recent second factor                            | `second-factor`           |
-| a screen, a page's look, copy, the theme, the page frame, times, legal text                                                      | `ui`                      |
+| a screen, a page's look, copy, the theme, the page frame, times, legal text, a guided tour, the static demo's world              | `ui`                      |
 | a notification kind, a channel, notification emails, the preferences grid                                                        | `notifications`           |
 | tests, the dev server, the dev ticker, ports                                                                                     | `tests-and-dev-loop`      |
 | the Simulator, the world clock, a hosted demo, a secret field's demo fill, where simulated mode differs from a deployment        | `simulator`               |
