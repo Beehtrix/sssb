@@ -35,12 +35,15 @@ export function endpointRegistrationRoutes(scan: Pick<AppScan, 'routes'>): strin
         .map((route) => route.rel)
 }
 
+/** The app's own kinds, read as a list of strings whatever its seam's literal type (an empty tuple, say). */
+const appKinds: readonly string[] = appWebhookEventKinds
+
 export const webhookEndpointsCheck: CheckImpl = {
     tests: {
         'an app that registers event kinds of its own offers its teams endpoints': () => {
             expect(
-                appWebhookEventKinds.length === 0 || WEBHOOK_ENDPOINTS_OFFERED,
-                `src/app-config/webhooks.ts registers event kinds (${appWebhookEventKinds.join(', ')}) and exports ` +
+                appKinds.length === 0 || WEBHOOK_ENDPOINTS_OFFERED,
+                `src/app-config/webhooks.ts registers event kinds (${appKinds.join(', ')}) and exports ` +
                     'webhookEndpoints = false, so no team can register an endpoint to receive them: remove that export ' +
                     "and mount SSSB's endpoint handlers (@sssb/kit/server-lib/webhook-endpoint-handlers, as " +
                     '/sssb:new-webhook-event says), take the kinds out, or opt this check out with a reason',

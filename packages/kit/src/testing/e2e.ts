@@ -25,3 +25,9 @@ export {
     walkTour,
     watchTour,
 } from './tour-walk'
+export {
+    pickWebhookEventKinds,
+    registerWebhookEndpoint,
+    type WebhookCardLocator,
+    type WebhookCardPage,
+} from './webhook-card'

@@ -2,7 +2,7 @@ import { auth, db } from '@sssb/kit/adapters/index'
 import { authorize } from '@sssb/kit/authz/authorize'
 import { recordAuditEventIn } from '@sssb/kit/db/audit'
 import { escalationForActiveOrg, transitionEscalation } from '@/domain/db/escalations'
-import { enqueueWebhookEvent } from '@sssb/kit/db/webhooks'
+import { enqueueWebhookEventIn } from '@sssb/kit/db/webhooks'
 import { ForbiddenError, NotFoundError } from '@sssb/kit/ports/errors'
 import { resolveOrgContext } from '../../../org-context'
 import { readJsonObject, requireUuidParam, withPortErrors } from '../../../respond'
@@ -45,27 +45,27 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
         }
 
         const next = decision === 'accept' ? 'accepted' : 'rejected'
-        await transitionEscalation(db, tenantId, id, next, { byUserId: user.id }, (trx) =>
+        await transitionEscalation(db, tenantId, id, next, { byUserId: user.id }, async (trx) => {
             // Audit trail: recorded against the responder (active) side — the org that decided.
-            recordAuditEventIn(db, trx, {
+            await recordAuditEventIn(db, trx, {
                 orgId: activeOrgId,
                 actorUserId: user.id,
                 action: decision === 'accept' ? 'escalation.accepted' : 'escalation.rejected',
                 subjectType: 'Escalation',
                 subjectId: id,
-            }),
-        )
-        // Outbound webhook: emit to the responder (active) org's endpoints — the org that decided.
-        await enqueueWebhookEvent(db, {
-            tenantId,
-            orgId: activeOrgId,
-            kind: 'escalation.decided',
-            payload: {
-                escalationId: id,
-                decision: next,
-                requesterOrgId: found.requesterOrgId,
-                responderOrgId: found.responderOrgId,
-            },
+            })
+            // Outbound webhook: queued to the responder (active) org's endpoints, the org that decided, in the
+            // transaction that makes the change (safeinsights/sssb#1116).
+            await enqueueWebhookEventIn(db, trx, {
+                orgId: activeOrgId,
+                kind: 'escalation.decided',
+                payload: {
+                    escalationId: id,
+                    decision: next,
+                    requesterOrgId: found.requesterOrgId,
+                    responderOrgId: found.responderOrgId,
+                },
+            })
         })
         return Response.json({ id, status: next })
     })

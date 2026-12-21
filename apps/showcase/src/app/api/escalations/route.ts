@@ -3,7 +3,7 @@ import { authorize } from '@sssb/kit/authz/authorize'
 import { recordAuditEventIn } from '@sssb/kit/db/audit'
 import { createEscalation, listEscalations } from '@/domain/db/escalations'
 import { listOrgsInTenant, orgForId, orgIdForSlug } from '@sssb/kit/db/org-lookup'
-import { enqueueWebhookEvent } from '@sssb/kit/db/webhooks'
+import { enqueueWebhookEventIn } from '@sssb/kit/db/webhooks'
 import { notifyAdmins } from '@sssb/kit/server-lib/notify'
 import { makeNotifyDeps } from '@sssb/kit/server-lib/notify-deps'
 import { resolveOrgContext } from '../org-context'
@@ -76,23 +76,25 @@ export async function POST(request: Request): Promise<Response> {
                 subject: subject.trim(),
                 body: body.trim(),
             },
-            (trx, escalation) =>
+            async (trx, escalation) => {
                 // Audit trail: recorded against the requester side — the org that took the action.
-                recordAuditEventIn(db, trx, {
+                await recordAuditEventIn(db, trx, {
                     orgId: requesterOrgId,
                     actorUserId: user.id,
                     action: 'escalation.created',
                     subjectType: 'Escalation',
                     subjectId: escalation.id,
-                }),
+                })
+                // Outbound webhook: queued to the requester org's endpoints, the org that acted, in the transaction that
+                // creates the escalation (safeinsights/sssb#1116): a failed enqueue rolls the creation back, so a retry
+                // cannot make it twice.
+                await enqueueWebhookEventIn(db, trx, {
+                    orgId: requesterOrgId,
+                    kind: 'escalation.created',
+                    payload: { escalationId: escalation.id, subject: subject.trim(), requesterOrgId, responderOrgId },
+                })
+            },
         )
-        // Outbound webhook: emit to the requester org's endpoints — the org that acted.
-        await enqueueWebhookEvent(db, {
-            tenantId,
-            orgId: requesterOrgId,
-            kind: 'escalation.created',
-            payload: { escalationId: id, subject: subject.trim(), requesterOrgId, responderOrgId },
-        })
         // Notification fan-out: tell the TARGET (responder) team's admins a request landed —
         // the demo's headline flow (the other team's bell rises). Notification is org-scoped to the
         // responder org (the recipients' team); after-commit, beside the audit + webhook emissions.
