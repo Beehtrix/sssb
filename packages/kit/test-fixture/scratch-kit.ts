@@ -12,7 +12,8 @@ import path from 'node:path'
  * ../src/authz/route-scan.ts): the ports' registry and the simulated identity provider, published, and the command-line
  * login's redeeming module, the device login's module and the simulated download's serving module, NOT published, as in
  * the kit, so only the published handlers that import them relatively (`cliLoginTokenPOST`, `startDeviceLoginPOST`,
- * `deviceLoginTokenPOST`, `simulatedDownloadGET`) reach them.
+ * `deviceLoginTokenPOST`, `simulatedDownloadGET`) reach them. And the webhook endpoints' store and the handler that
+ * registers one, which the `webhook-endpoints` conformance check knows by the store's file (safeinsights/sssb#1115).
  */
 export function installScratchKit(dir: string): void {
     const kit = path.join(dir, 'node_modules/@sssb/kit')
@@ -42,6 +43,11 @@ export function installScratchKit(dir: string): void {
             'export async function deviceLoginTokenPOST(request: Request): Promise<Response> {\n' +
             '    const refused = refuseCrossSite(request)\n    if (refused) return refused\n' +
             '    return Response.json(await pollDeviceLogin(await request.json()))\n}\n',
+        './db/webhooks': "export async function createEndpoint(..._args: unknown[]) { return { id: 'e' } }\n",
+        './server-lib/webhook-endpoint-handlers':
+            "import { createEndpoint } from '../db/webhooks'\n" +
+            'export async function createWebhookEndpointPOST(_request: Request): Promise<Response> {\n' +
+            '    return Response.json(await createEndpoint(), { status: 201 })\n}\n',
         './adapters/fake/storage':
             'export function refuseUnsignedDownload(..._args: unknown[]): Response | null { return null }\n',
         './server-lib/simulated-storage-handlers':

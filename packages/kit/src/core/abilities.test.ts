@@ -395,14 +395,21 @@ describe('defineAbilitiesFor', () => {
     })
 
     describe('WebhookEndpoint (org-admin only)', () => {
-        test('only org managers may create/update/delete an endpoint; any member may read', () => {
-            const manager = defineAbilitiesFor(actor({ role: 'admin' }))
-            for (const action of ['create', 'update', 'delete'] as const) {
-                expect(manager.can(action, { type: 'WebhookEndpoint', orgId: ORG_A })).toBe(true)
+        test('only org managers may read, create, update or delete an endpoint (safeinsights/sssb#1115)', () => {
+            for (const role of ['admin', 'staff'] as const) {
+                const manager = defineAbilitiesFor(actor({ role }))
+                for (const action of ['read', 'create', 'update', 'delete'] as const) {
+                    expect(manager.can(action, { type: 'WebhookEndpoint', orgId: ORG_A }), `${role} ${action}`).toBe(
+                        true,
+                    )
+                    expect(manager.can(action, { type: 'WebhookEndpoint', orgId: 'org-other' }), action).toBe(false)
+                }
             }
+            // A plain member reads no endpoint: its URL may carry the receiver's credential.
             const plain = defineAbilitiesFor(actor({ role: 'member' }))
-            expect(plain.can('read', { type: 'WebhookEndpoint', orgId: ORG_A })).toBe(true)
-            expect(plain.can('create', { type: 'WebhookEndpoint', orgId: ORG_A })).toBe(false)
+            for (const action of ['read', 'create', 'update', 'delete'] as const) {
+                expect(plain.can(action, { type: 'WebhookEndpoint', orgId: ORG_A }), action).toBe(false)
+            }
         })
     })
 

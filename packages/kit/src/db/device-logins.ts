@@ -2,6 +2,7 @@ import type { Transaction } from 'kysely'
 import type { DbPort } from '../ports/db'
 import { recordAuditEventIn } from './audit'
 import { currentInstant, family } from './family'
+import { personalTokenLockKey } from './personal-token-lock'
 import type { DB } from './schema'
 
 /**
@@ -137,6 +138,10 @@ export type DeviceLoginDecision =
  * Decides the waiting request whose user code's hash is `userHash` in the tenant, once, with its audit row
  * (`device-login.approved` or `device-login.denied`, by the person, through their session) in the same transaction.
  * False when there is none waiting (unknown, expired, already decided): one answer.
+ *
+ * An approval first takes the person's lock (`personalTokenLockKey`, as their mints do), which orders it with
+ * `revokePersonalTokensIn`: an approval committed before it is cancelled by it, and one that waited for it is made
+ * after the app's change.
  */
 export async function decideDeviceLogin(
     db: DbPort,
@@ -145,6 +150,7 @@ export async function decideDeviceLogin(
     decision: DeviceLoginDecision,
 ): Promise<boolean> {
     return db.withTenant(tenantId, async (trx) => {
+        if (decision.approve) await family.lockKey(trx, personalTokenLockKey(tenantId, decision.userId))
         const set = decision.approve
             ? {
                   approved_at: family.currentTime(),
@@ -380,17 +386,44 @@ export async function pollDeviceLoginRow(db: DbPort, tenantId: string, deviceHas
 
 /**
  * Takes an approved request, ONCE: deletes it and answers true, or false when another poll took it first. The device
- * code collects once: of two polls that both saw the approval, one claims it.
+ * code collects once: of two polls that both saw the approval, one claims it. A poll whose person is no longer in the
+ * team claims it here; a poll that issues a token claims it in the token's own transaction ({@link claimDeviceLoginIn}).
  */
 export async function claimDeviceLogin(db: DbPort, tenantId: string, id: string): Promise<boolean> {
-    return db.withTenant(tenantId, async (trx) => {
-        const row = await trx
-            .deleteFrom('device_logins')
-            .where('tenant_id', '=', tenantId)
-            .where('id', '=', id)
-            .where('approved_at', 'is not', null)
-            .returning('id')
-            .executeTakeFirst()
-        return row !== undefined
-    })
+    return db.withTenant(tenantId, (trx) => claimDeviceLoginIn(trx, tenantId, id))
+}
+
+/**
+ * Takes an approved request, ONCE, on `trx` (the transaction that makes its token): deletes it and answers true, or
+ * false when it is gone: another poll took it first, or `revokePersonalTokensIn` cancelled it.
+ */
+export async function claimDeviceLoginIn(trx: Transaction<DB>, tenantId: string, id: string): Promise<boolean> {
+    const row = await trx
+        .deleteFrom('device_logins')
+        .where('tenant_id', '=', tenantId)
+        .where('id', '=', id)
+        .where('approved_at', 'is not', null)
+        .returning('id')
+        .executeTakeFirst()
+    return row !== undefined
+}
+
+/**
+ * Deletes every request `userId` approved in the tenant `trx` is scoped to (one team's, with `orgId`) whose token has
+ * not been collected yet: `revokePersonalTokensIn`'s, under the person's lock, so no login approved before it mints
+ * after it. A decision is final (0043's trigger), so the request goes rather than turning denied: the CLI's next poll
+ * names no request, and gets `invalid_grant`.
+ */
+export async function deleteApprovedDeviceLoginsOfIn(
+    trx: Transaction<DB>,
+    userId: string,
+    orgId?: string,
+): Promise<void> {
+    await trx
+        .deleteFrom('device_logins')
+        .where('tenant_id', '=', family.scopedTenant())
+        .where('user_id', '=', userId)
+        .$if(orgId !== undefined, (query) => query.where('org_id', '=', orgId!))
+        .where('approved_at', 'is not', null)
+        .execute()
 }
