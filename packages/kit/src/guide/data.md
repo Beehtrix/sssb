@@ -12,7 +12,8 @@ Read this before writing a query, a migration, a table, a database role or funct
   Where SSSB makes the change for you (`submitJob`, the webhook endpoints' functions, `recordAcceptance`), pass the
   audit row as its last argument, `(trx, row) => recordAuditEventIn(db, trx, {...})`. A change a provider makes (a
   role at the identity provider) has no transaction to share: record it with `recordAuditEvent(db, {...})` once the
-  call has returned.
+  call has returned. An outbound webhook event for the change is queued the same way, in its transaction:
+  `await enqueueWebhookEventIn(db, trx, { orgId, kind, payload })` (`@sssb/kit/db/webhooks`), never after the commit.
 - Inside `withTenant`, use only the `trx` you are handed. A second `withTenant`, a `recordAuditEvent`, or any function
   that takes `db` and opens a transaction commits apart from yours on real Postgres; the simulated database, which has
   one connection, throws.

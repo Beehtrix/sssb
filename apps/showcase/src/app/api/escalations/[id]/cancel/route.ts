@@ -2,7 +2,7 @@ import { auth, db } from '@sssb/kit/adapters/index'
 import { authorize } from '@sssb/kit/authz/authorize'
 import { recordAuditEventIn } from '@sssb/kit/db/audit'
 import { escalationForActiveOrg, transitionEscalation } from '@/domain/db/escalations'
-import { enqueueWebhookEvent } from '@sssb/kit/db/webhooks'
+import { enqueueWebhookEventIn } from '@sssb/kit/db/webhooks'
 import { ForbiddenError, NotFoundError } from '@sssb/kit/ports/errors'
 import { resolveOrgContext } from '../../../org-context'
 import { requireUuidParam, withPortErrors } from '../../../respond'
@@ -42,27 +42,27 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
             throw error instanceof ForbiddenError ? new NotFoundError() : error
         }
 
-        await transitionEscalation(db, tenantId, id, 'cancelled', { byUserId: user.id }, (trx) =>
+        await transitionEscalation(db, tenantId, id, 'cancelled', { byUserId: user.id }, async (trx) => {
             // Audit trail: recorded against the requester (active) side — the org that withdrew.
-            recordAuditEventIn(db, trx, {
+            await recordAuditEventIn(db, trx, {
                 orgId: activeOrgId,
                 actorUserId: user.id,
                 action: 'escalation.cancelled',
                 subjectType: 'Escalation',
                 subjectId: id,
-            }),
-        )
-        // Outbound webhook: emit to the requester (active) org's endpoints — the org that withdrew.
-        await enqueueWebhookEvent(db, {
-            tenantId,
-            orgId: activeOrgId,
-            kind: 'escalation.decided',
-            payload: {
-                escalationId: id,
-                decision: 'cancelled',
-                requesterOrgId: found.requesterOrgId,
-                responderOrgId: found.responderOrgId,
-            },
+            })
+            // Outbound webhook: queued to the requester (active) org's endpoints, the org that withdrew, in the
+            // transaction that makes the change (safeinsights/sssb#1116): the change and its event commit together.
+            await enqueueWebhookEventIn(db, trx, {
+                orgId: activeOrgId,
+                kind: 'escalation.decided',
+                payload: {
+                    escalationId: id,
+                    decision: 'cancelled',
+                    requesterOrgId: found.requesterOrgId,
+                    responderOrgId: found.responderOrgId,
+                },
+            })
         })
         return Response.json({ id, status: 'cancelled' })
     })

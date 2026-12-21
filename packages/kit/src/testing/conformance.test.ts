@@ -6,13 +6,14 @@ import { conformanceSuite } from './index'
 
 /**
  * The conformance suite, run against the framework's OWN seam (packages/kit/test-fixture), exactly as every app runs
- * it against its own from `src/sssb.conformance.test.ts`. The fixture opts out of six checks, which also keeps the
+ * it against its own from `src/sssb.conformance.test.ts`. The fixture opts out of seven checks, which also keeps the
  * opt-out path exercised: its routes are a reference tree under `test-fixture/api`, not an app's `src/app`, and the
  * kit's own scan (packages/kit/src/authz/authorized-mutations.test.ts) is what walks them; and with no `src/app` it
  * renders no page to hold to `real-auth-provider`, `second-factor-page`, `simulated-only` or `theme-provider`, which
  * ./conformance/auth-provider.test.ts, ./conformance/second-factor-page.test.ts, ./conformance/simulated-only.test.ts and
  * ./conformance/theme-provider.test.ts run on scratch apps; nor any `src` for `org-id-sources` to read, which ./conformance/org-id-sources.test.ts runs on
- * scratch apps too.
+ * scratch apps too; nor a `src/app` route registering a webhook endpoint for `webhook-endpoints`, which
+ * ./conformance/webhook-endpoints.test.ts runs on scratch apps.
  */
 registerConformanceSuite({
     appDir: path.resolve(import.meta.dirname, '../../test-fixture'),
@@ -30,6 +31,8 @@ registerConformanceSuite({
             'the fixture has no src and renders no theme; theme-provider.test.ts runs the check on scratch apps',
         'org-id-sources':
             'the fixture has no src for the check to read; org-id-sources.test.ts runs it on scratch apps',
+        'webhook-endpoints':
+            "the fixture's routes live under test-fixture/api, not src/app; webhook-endpoints.test.ts runs the check on scratch apps",
     },
 })
 
