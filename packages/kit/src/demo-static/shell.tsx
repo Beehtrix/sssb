@@ -267,6 +267,16 @@ export interface DemoShellProps {
 const KIT_ROUTES = ['dashboard', 'profile', 'security', 'org', 'personal-data', AUDIT_ROUTE, 'personal-data/held/:id']
 
 /** A route as `routes` gives it, without a leading `#/` or `/` (anchored, so it removes one prefix at most). */
+/**
+ * Moves to `route` in place of the current history entry, where `go` adds one. `history.replaceState` fires no
+ * `hashchange`, so this fires it, as a browser's `location.replace` of the hash would, for the router to hear.
+ */
+function replaceRoute(route: string) {
+    const oldURL = window.location.href
+    window.history.replaceState(window.history.state, '', `#/${route}`)
+    window.dispatchEvent(new HashChangeEvent('hashchange', { oldURL, newURL: window.location.href }))
+}
+
 const routeOf = (given: string | undefined, fallback: string) => given?.replace(/^#?\/?/, '') || fallback
 
 /** Whether `route` is the page at `address`: its path, and each query value the address names (an account tab, say). */
@@ -454,10 +464,11 @@ export function DemoShell({
     }
     // A reload that ended a tour (this world lives in the page, so the engine ends it rather than resume it into a world
     // that is gone) lands on the welcome page, not the tour's address, which would ask a signed-out viewer to sign in.
-    // Read while this first renders: the engine's first effect clears the marker it is read from.
+    // Read while this first renders: the engine's first effect clears the marker it is read from. The landing takes the
+    // tour's address's place in the history, so Back does not return to the page the tour had reached.
     const [reloadEnded] = useState(reloadEndedATour)
     useEffect(() => {
-        if (reloadEnded) go('')
+        if (reloadEnded) replaceRoute('')
     }, [reloadEnded])
 
     const tours = useTours({

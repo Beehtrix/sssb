@@ -162,7 +162,7 @@ async function mount(
         window.localStorage.removeItem('app-simulator-tour-fast')
         setDriverSpeed(1)
     })
-    return { handle, buttonClicks, linkClicks, itemClicks, mantineItemClicks, readings }
+    return { handle, buttonClicks, linkClicks, itemClicks, mantineItemClicks, readings, root }
 }
 
 /** A viewer's click at the point of `at`: it lands on the shield, with the app's elements under it. */
@@ -502,6 +502,20 @@ describe('useTours, the running tour and its end (safeinsights/sssb#1133)', () =
             byTestId('tour-exit')!.click()
         })
         await until(() => readings.at(-1) === null)
+        await act(() => sleep(100))
+        expect(onTourEnd).toHaveBeenCalledTimes(1)
+        expect(onTourEnd).toHaveBeenCalledWith({ tourId: 'shown', finished: false })
+    })
+
+    it('tells an Exit whose commit also unmounts the engine, once', async () => {
+        const onTourEnd = vi.fn()
+        const { handle, root } = await mount({ onTourEnd })
+        await startAndSettle(handle, 'shown')
+        // The app takes the engine's host away in the same commit as the Exit: no commit of the engine follows the end.
+        await act(async () => {
+            byTestId('tour-exit')!.click()
+            root.unmount()
+        })
         await act(() => sleep(100))
         expect(onTourEnd).toHaveBeenCalledTimes(1)
         expect(onTourEnd).toHaveBeenCalledWith({ tourId: 'shown', finished: false })

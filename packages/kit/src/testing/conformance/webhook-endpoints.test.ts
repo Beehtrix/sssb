@@ -49,6 +49,23 @@ describe('endpointRegistrationRoutes', () => {
         ).toEqual(['hooks/route.ts'])
     })
 
+    it("finds a route of the app's own that reaches the store inside its own withPortErrors, as real apps write one", async () => {
+        expect(
+            await routesOf(
+                app({
+                    'api/respond.ts':
+                        GUARD +
+                        'export async function withPortErrors(request: Request, work: () => Promise<Response>): Promise<Response> {\n' +
+                        `    ${GUARDED}\n    return await work()\n}\n`,
+                    'api/hooks/route.ts':
+                        "import { createEndpoint } from '@sssb/kit/db/webhooks'\nimport { withPortErrors } from '../respond'\n" +
+                        'export async function POST(request: Request) {\n' +
+                        '    return withPortErrors(request, async () => Response.json(await createEndpoint(), { status: 201 }))\n}\n',
+                }),
+            ),
+        ).toEqual(['hooks/route.ts'])
+    })
+
     it('finds none in an app with no such route, a look-alike of its own, a GET, or a call left in a comment', async () => {
         const cases: Record<string, string>[] = [
             {},

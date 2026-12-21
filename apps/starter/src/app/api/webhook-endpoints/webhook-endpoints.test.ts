@@ -10,10 +10,11 @@ import { GET as listDeliveries } from '../webhook-deliveries/route'
  * Outbound webhooks, from a registered endpoint to a verified delivery, over the simulated world: the real routes, the
  * fake auth port and the fake database, nothing mocked but the cookie jar, the server translator and the registry that hands them over.
  *
- * It proves that a team's admin can register an endpoint, that an event queued in the transaction that makes a change
- * is delivered signed (and is never queued when the change rolls back), that another tenant's admin sees none of it,
- * and that removing the endpoint stops it showing. It is the pattern to copy when the app adds an event kind: swap
- * `job.status_changed` for the kind (registered in the webhooks seam) and the payload for the kind's own.
+ * It proves that a team's admin can register an endpoint and a plain member cannot, that an event queued in the
+ * transaction that makes a change is delivered signed (and is never queued when the change rolls back), that another
+ * tenant's admin sees none of it, and that removing the endpoint stops it showing. It is the pattern to copy when the
+ * app adds an event kind: swap `job.status_changed` for the kind (registered in the webhooks seam) and the payload for
+ * the kind's own.
  */
 const tmp = makeTestTmpDir('app-webhook-endpoints-')
 beforeAll(async () => {
@@ -201,6 +202,16 @@ describe('outbound webhooks, from a registered endpoint to a verified delivery',
         await signInAs(seedPeople.otherTenantAdmin.id)
         expect(((await (await list()).json()) as { endpoints: unknown[] }).endpoints).toEqual([])
         expect(await deliveryRows()).toEqual([])
+    })
+
+    test('a plain member of the team is refused the endpoints, a registration and the deliveries', async () => {
+        await signInAs(seedPeople.member.id)
+        expect((await list()).status).toBe(403)
+        expect((await register()).status).toBe(403)
+        expect((await deliveries()).status).toBe(403)
+        // Nothing was registered by the refused attempt.
+        await signInAs(seedPeople.teamAdmin.id)
+        expect(((await (await list()).json()) as { endpoints: unknown[] }).endpoints).toEqual([])
     })
 
     test('the admin removes the endpoint, and the list no longer shows it', async () => {

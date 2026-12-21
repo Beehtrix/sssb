@@ -79,7 +79,11 @@ export interface DbFamily {
      * policies compare `tenant_id` with. NULL outside such a transaction, which a NOT NULL `tenant_id` refuses.
      */
     scopedTenant(): RawBuilder<string>
-    /** The tenant `trx` is scoped to, read from the database, or null outside a tenant's transaction. */
+    /**
+     * The tenant `trx` is scoped to, read from the database, or null outside a tenant's transaction: the uuid in its
+     * canonical text (lower case, hyphenated), however the scope spelled it, since the isolation policies read it through
+     * the same `::uuid` cast. A scope that is no uuid throws, as every query those policies guard would.
+     */
     tenantInScope(trx: Transaction<DB>): Promise<string | null>
     /**
      * One page of a keyset read: `query`'s rows after `after` (or the first page), newest first by `orderColumn` then
@@ -216,7 +220,7 @@ const postgresFamily: DbFamily = {
     scopedTenant: () => sql<string>`NULLIF(current_setting('app.current_tenant', true), '')::uuid`,
     tenantInScope: async (trx) => {
         const { rows } = await sql<{ tenant: string | null }>`
-            SELECT NULLIF(current_setting('app.current_tenant', true), '') AS tenant
+            SELECT NULLIF(current_setting('app.current_tenant', true), '')::uuid::text AS tenant
         `.execute(trx)
         return rows[0]?.tenant ?? null
     },

@@ -858,9 +858,14 @@ async function approvedDeviceLogin(context: RlsProofContext, orgId: string, user
 }
 
 /** The app's change: `revokePersonalTokensIn` for `personId` in the alpha tenant, committed. */
-function revokeAll(context: RlsProofContext, personId: string, orgId?: string): Promise<number> {
+function revokeAll(
+    context: RlsProofContext,
+    personId: string,
+    orgId?: string,
+    tenantScope = context.alphaTenantId,
+): Promise<number> {
     const by = { actorUserId: `${personId}-admin`, credential: { kind: 'session' as const, id: null } }
-    return context.dbPort.withTenant(context.alphaTenantId, (trx) =>
+    return context.dbPort.withTenant(tenantScope, (trx) =>
         revokePersonalTokensIn(context.dbPort, trx, {
             personId,
             code: 'role-removed',
@@ -1055,6 +1060,37 @@ async function proveRevokeInRaces(context: RlsProofContext, orgId: string, stamp
     await holding
     expect(await revokingStored).toBe(1)
     expect(JSON.stringify(await liveLabels(context, stored))).toBe(JSON.stringify([]))
+
+    // the same, with the revocation's transaction scoped by another spelling of the tenant's uuid (braces, upper case,
+    // no hyphens), which the isolation policies' `::uuid` cast reads as the same tenant: it takes the mint's lock
+    const spelled = `tok-in-race-spelled-${stamp}`
+    const spelledInserted = gate()
+    const spelledCommit = gate()
+    const spelledHolding = dbPort.withTenant(alphaTenantId, async (trx) => {
+        await family.lockKey(trx, personalTokenLockKey(alphaTenantId, spelled))
+        await trx
+            .insertInto('personal_tokens')
+            .values({
+                tenant_id: alphaTenantId,
+                org_id: orgId,
+                user_id: spelled,
+                label: 'uncommitted',
+                token_hash: hashOf(`race-spelled-${stamp}`),
+            })
+            .execute()
+        spelledInserted.open()
+        await spelledCommit.opened
+    })
+    await spelledInserted.opened
+    const otherSpelling = `{${alphaTenantId.replaceAll('-', '').toUpperCase()}}`
+    const revokingSpelled = revokeAll(context, spelled, undefined, otherSpelling)
+    expect(await settledOrWaiting(context, revokingSpelled, personalTokenLockKey(alphaTenantId, spelled))).toBe(
+        'waiting',
+    )
+    spelledCommit.open()
+    await spelledHolding
+    expect(await revokingSpelled).toBe(1)
+    expect(JSON.stringify(await liveLabels(context, spelled))).toBe(JSON.stringify([]))
 
     // approvals that reach the person's lock while the app's transaction is open wait for it to end, so they come
     // after the app's change and stand, as an approval made later would; neither is stored while it runs
