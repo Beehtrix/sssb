@@ -878,7 +878,7 @@ index f31e8c06..296c185d 100644
  import { WelcomeScreen } from '@/components/welcome-screen'
  
  /**
-@@ -18,53 +13,22 @@ import { WelcomeScreen } from '@/components/welcome-screen'
+@@ -18,55 +13,22 @@ import { WelcomeScreen } from '@/components/welcome-screen'
   * take the framework's simulated world (@sssb/kit/demo-static/world), add THIS app's own rows, hand the
   * shell its screens, and get out of the way.
   *
@@ -931,6 +931,8 @@ index f31e8c06..296c185d 100644
 -                    onAdd={async (title) => {
 -                        const id = crypto.randomUUID()
 -                        setItems((prev) => [{ id, title, tenantSlug: tenant.slug, orgSlug: activeOrgSlug }, ...prev])
+-                        // The audit row the server's route writes, on the demo's activity page.
+-                        world.logAudit('item.created', 'Item', id)
 -                    }}
 -                />
 -            </DashboardScreen>
