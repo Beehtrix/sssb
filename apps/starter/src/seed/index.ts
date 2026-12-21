@@ -43,7 +43,7 @@ export const tenants: SeedTenant[] = [
 /**
  * A customer team in each tenant, and one operator team, `platform`, apart from them (`staffOrgSlug` in
  * ../app-config/abilities.ts names it: the two slugs must agree, and this is the whole of that agreement). A member of
- * the operator team with standing may manage everything in its tenant, past every per-subject rule, so it is never a
+ * the operator team with standing may manage everything in its tenant, past the per-subject rules, so it is never a
  * customer's team; a customer placed in it would be an operator, and no rule's denial could be seen from there. Its
  * powers stop at its tenant: here `platform` is Northwind's, and nobody in it acts in Westgate.
  */
