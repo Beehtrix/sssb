@@ -1,5 +1,13 @@
 # @sssb/tools
 
+## 0.38.0
+
+### Patch Changes
+
+- `sssb check-gitleaks --range` reads a history of any size
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.38.0/docs/releases/v0.38.0.md
+
 ## 0.37.0
 
 ### Minor Changes
