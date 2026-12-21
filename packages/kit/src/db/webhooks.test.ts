@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest'
 import { makeTestTmpDir } from '../testing/tmp-dir'
 import { orgIdForSlug } from './org-lookup'
 import { tenantIdForSlug } from './tenant-lookup'
@@ -440,5 +440,132 @@ describe('the delivery drain and the database (safeinsights/sssb#394)', () => {
         await expect(runDueDeliveries(fakeDb, at, throttled)).rejects.toBeInstanceOf(DatabaseUnavailableError)
         expect(dispatched, 'the deliveries after it are not attempted').toBe(1)
         expect(endpointId).toBeTruthy()
+    })
+})
+
+describe('enqueueWebhookEventIn and listDeliveriesForOrg', () => {
+    // Earlier tests leave endpoints in both teams; each test here starts with none (their deliveries go with them).
+    beforeEach(async () => {
+        const { fakeDb } = await import('../adapters/fake/db')
+        const { listEndpointsForOrg, deleteEndpoint } = await import('./webhooks')
+        for (const orgSlug of ['depot', 'annex']) {
+            const team = await ids('harbor', orgSlug)
+            for (const e of await listEndpointsForOrg(fakeDb, team.tenantId, team.orgId)) {
+                await deleteEndpoint(fakeDb, team.tenantId, e.id)
+            }
+        }
+    })
+
+    async function deliveriesOf(endpointId: string): Promise<{ status: string }[]> {
+        const { fakeDb } = await import('../adapters/fake/db')
+        return fakeDb
+            .getDb()
+            .selectFrom('webhook_deliveries')
+            .select(['status'])
+            .where('endpoint_id', '=', endpointId)
+            .execute()
+    }
+
+    async function makeEndpoint(
+        orgSlug: string,
+        eventKinds: ('docket.filed' | 'job.status_changed')[] = ['docket.filed'],
+    ) {
+        const { fakeDb } = await import('../adapters/fake/db')
+        const { createEndpoint } = await import('./webhooks')
+        const team = await ids('harbor', orgSlug)
+        const { id } = await createEndpoint(fakeDb, {
+            ...team,
+            url: `https://${orgSlug}.in-tx.example.test/hook`,
+            eventKinds,
+            secret: 'whsec_in_tx',
+            createdBy: 'test',
+        })
+        return { id, ...team }
+    }
+
+    const filed = (orgId: string, label: string) =>
+        ({ orgId, kind: 'docket.filed', payload: { docketId: label, label, orgId } }) as const
+
+    test('a failure after the enqueue rolls the deliveries back with the change they belong to', async () => {
+        const { fakeDb } = await import('../adapters/fake/db')
+        const { enqueueWebhookEventIn } = await import('./webhooks')
+        const { recordAuditEventIn } = await import('./audit')
+        const endpoint = await makeEndpoint('depot')
+        await expect(
+            fakeDb.withTenant(endpoint.tenantId, async (trx) => {
+                await recordAuditEventIn(fakeDb, trx, {
+                    orgId: endpoint.orgId,
+                    actorUserId: 'test',
+                    action: 'docket.filed' as never,
+                    subjectType: 'Docket' as never,
+                    subjectId: 'rolled-back-docket',
+                })
+                expect(await enqueueWebhookEventIn(fakeDb, trx, filed(endpoint.orgId, 'rb'))).toBe(1)
+                throw new Error('boom')
+            }),
+        ).rejects.toThrow('boom')
+        expect(await deliveriesOf(endpoint.id)).toEqual([])
+        expect(await auditOf('rolled-back-docket')).toEqual([])
+    })
+
+    test('committed, it leaves a pending delivery and returns the count, skipping disabled endpoints and other kinds and orgs', async () => {
+        const { fakeDb } = await import('../adapters/fake/db')
+        const { enqueueWebhookEventIn, setEndpointEnabled } = await import('./webhooks')
+        const live = await makeEndpoint('depot')
+        const disabled = await makeEndpoint('depot')
+        await setEndpointEnabled(fakeDb, disabled.tenantId, disabled.id, false)
+        const otherKind = await makeEndpoint('depot', ['job.status_changed'])
+        const otherOrg = await makeEndpoint('annex')
+        const count = await fakeDb.withTenant(live.tenantId, (trx) =>
+            enqueueWebhookEventIn(fakeDb, trx, filed(live.orgId, 'ok')),
+        )
+        expect(count).toBe(1)
+        expect(await deliveriesOf(live.id)).toEqual([expect.objectContaining({ status: 'pending' })])
+        expect(await deliveriesOf(disabled.id)).toEqual([])
+        expect(await deliveriesOf(otherKind.id)).toEqual([])
+        expect(await deliveriesOf(otherOrg.id)).toEqual([])
+    })
+
+    test('an input that names a tenantId is refused', async () => {
+        const { fakeDb } = await import('../adapters/fake/db')
+        const { enqueueWebhookEventIn } = await import('./webhooks')
+        const team = await ids('harbor', 'depot')
+        await expect(
+            fakeDb.withTenant(team.tenantId, (trx) =>
+                enqueueWebhookEventIn(fakeDb, trx, { tenantId: team.tenantId, ...filed(team.orgId, 'x') } as never),
+            ),
+        ).rejects.toThrow(/takes no tenantId/)
+    })
+
+    test("listDeliveriesForOrg pages only the org's deliveries, newest first, clamps the limit and drops a deleted endpoint's", async () => {
+        const { fakeDb } = await import('../adapters/fake/db')
+        const { enqueueWebhookEvent, listDeliveriesForOrg, listEndpointsForOrg, deleteEndpoint, DELIVERY_PAGE_LIMIT } =
+            await import('./webhooks')
+        const depot = await ids('harbor', 'depot')
+        // Start from a clean team, so the page holds exactly this test's deliveries.
+        for (const e of await listEndpointsForOrg(fakeDb, depot.tenantId, depot.orgId)) {
+            await deleteEndpoint(fakeDb, depot.tenantId, e.id)
+        }
+        const mine = await makeEndpoint('depot')
+        const theirs = await makeEndpoint('annex')
+        for (let i = 0; i < 52; i += 1) {
+            await enqueueWebhookEvent(fakeDb, { tenantId: mine.tenantId, ...filed(mine.orgId, `m${i}`) })
+        }
+        await enqueueWebhookEvent(fakeDb, { tenantId: theirs.tenantId, ...filed(theirs.orgId, 'other') })
+
+        const page = await listDeliveriesForOrg(fakeDb, { ...depot, after: null, limit: 1000 })
+        expect(DELIVERY_PAGE_LIMIT).toBe(50)
+        expect(page.rows).toHaveLength(50)
+        expect(page.nextCursor).not.toBeNull()
+        expect(page.rows.every((r) => r.endpointId === mine.id)).toBe(true)
+        const times = page.rows.map((r) => r.createdAt)
+        expect(times).toEqual([...times].sort().reverse())
+
+        const annex = await listDeliveriesForOrg(fakeDb, { ...theirs, after: null, limit: 10 })
+        expect(annex.rows.map((r) => r.endpointId)).toEqual([theirs.id])
+
+        await deleteEndpoint(fakeDb, mine.tenantId, mine.id)
+        const after = await listDeliveriesForOrg(fakeDb, { ...depot, after: null, limit: 10 })
+        expect(after.rows).toEqual([])
     })
 })
