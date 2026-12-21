@@ -698,7 +698,7 @@ const CODE = /^[a-z][a-z0-9-]{0,31}$/
  * commits first and its token is revoked here, and one that has not reached the lock yet waits for the app's
  * transaction to end, and so mints after the app's change, as a mint the person starts later would. In the same scope
  * it cancels the person's logins approved and not yet traded, deleting their command-line codes and their approved
- * device logins (the CLI's trade, or its next poll, then gets `invalid_grant`). A login's trade spends its approval
+ * device logins (the command-line trade then answers `invalid-grant`, and the device poll `invalid_grant`). A login's trade spends its approval
  * and makes the token in one transaction under the same lock, so none falls between. It writes no audit row for a
  * cancelled login.
  *

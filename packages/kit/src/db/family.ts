@@ -49,7 +49,9 @@ export interface DbFamily {
      * within seconds. Take it before the transaction locks or writes anything another request could wait on.
      *
      * With `{ boundIdle: false }` it takes the lock alone and leaves the transaction's idle timeout as it was: for a
-     * transaction SSSB does not own (an app's, handed to a function of SSSB's), whose pace is the app's to set.
+     * transaction SSSB does not own (an app's, handed to a function of SSSB's), whose pace is the app's to set, and
+     * which may already hold locks of its own; the function that takes it there says why that cannot hang
+     * (`revokePersonalTokensIn`, ./personal-tokens.ts).
      */
     lockKey(trx: Transaction<DB>, key: string, options?: { boundIdle?: boolean }): Promise<void>
     /**

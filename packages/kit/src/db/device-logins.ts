@@ -386,8 +386,8 @@ export async function pollDeviceLoginRow(db: DbPort, tenantId: string, deviceHas
 
 /**
  * Takes an approved request, ONCE: deletes it and answers true, or false when another poll took it first. The device
- * code collects once: of two polls that both saw the approval, one claims it. For a poll whose person is no longer in
- * the team: the poll that issues a token claims it in the token's own transaction ({@link claimDeviceLoginIn}).
+ * code collects once: of two polls that both saw the approval, one claims it. A poll whose person is no longer in the
+ * team claims it here; a poll that issues a token claims it in the token's own transaction ({@link claimDeviceLoginIn}).
  */
 export async function claimDeviceLogin(db: DbPort, tenantId: string, id: string): Promise<boolean> {
     return db.withTenant(tenantId, (trx) => claimDeviceLoginIn(trx, tenantId, id))
