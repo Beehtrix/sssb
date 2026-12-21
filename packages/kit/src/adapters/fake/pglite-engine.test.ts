@@ -10,6 +10,11 @@ import {
     PgliteEngineMismatchError,
     pgliteReady,
 } from './pglite-dialect'
+import { setPgliteTemplate } from './pglite-template'
+
+// What this file proves is about a pglite that runs its own `initdb`, so it opens none from the test run's template
+// (./pglite-template.ts; pglite-template.test.ts proves that path).
+setPgliteTemplate(undefined)
 
 /**
  * A data directory written by another PostgreSQL major than the installed pglite runs (safeinsights/sssb#328): the
