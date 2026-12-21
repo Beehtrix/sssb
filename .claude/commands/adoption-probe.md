@@ -65,7 +65,7 @@ claude -p --model opus --permission-mode auto --plugin-dir <scratch>/sssb-plugin
 `<scratch>/sssb-repo` is a read-only copy of this commit (`git archive HEAD | tar -x -C <scratch>/sssb-repo`, then
 `chmod -R a-w`), the checkout the brief points at. Check `claude auth status` first: a desktop app's sessions are signed
 in by the app, not by the CLI's own login, so on a machine where `claude auth status` says `"loggedIn": false` every
-headless run ends in its first second with "OAuth session expired". Without it, start each as an interactive session in its workspace from your own turn (the desktop
+headless run ends within seconds, before any work, with "OAuth session expired". Without it, start each as an interactive session in its workspace from your own turn (the desktop
 app's New session, or `claude` in a terminal there); its transcript is then the session's own,
 `~/.claude/projects/<the workspace's path, slashes as dashes>/<session id>.jsonl`, which the tally reads the same way. The
 desktop app lets a session start another session only on a turn its person began, so a session working on another
