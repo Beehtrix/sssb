@@ -381,7 +381,7 @@ describe('useTours, a click on a show-only light (safeinsights/sssb#1133)', () =
         expect(byTestId('tour-guard')).not.toBeNull()
     })
 
-    it('never takes a shared portal node a forwarded click created for a layer: only what it held then', async () => {
+    it('never takes a shared portal node a forwarded click created for a layer: only what it gains within the second', async () => {
         const { handle } = await mount()
         await startAndSettle(handle, 'shown')
         const itemClicks = vi.fn()

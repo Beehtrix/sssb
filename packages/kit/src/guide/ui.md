@@ -62,8 +62,8 @@ Read this before writing a screen, a page, copy, the theme, the page frame, time
   other control inside the light gets the click, as the tour's own presses do (a `click` event, not a pointer press,
   so a control that acts on `pointerdown` or checks `isTrusted` does nothing), and so does one in a menu or dialog
   that the click opens within a second; a field asks, since the tour holds the keyboard. A move the control makes
-  within the page takes it off the tour's path, and the bar offers the way back; one to another document is a reload,
-  which ends a static demo's tour.
+  within the page takes it off the tour's path, and the bar offers the way back; one that leaves the page is asked
+  about first, as a reload is.
 - Screens are router-agnostic: they live in `src/components`, and the files under `src/app` are thin wrappers with no
   logic, so the `file://` static demo still builds.
 - The signed-in page frame (the header, a sidebar, whatever surrounds the page) is one component,
