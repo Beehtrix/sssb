@@ -435,6 +435,18 @@ async function waitUntil(done: () => boolean, ms: number): Promise<void> {
     while (!done() && Date.now() < until) await nextLook()
 }
 
+/**
+ * Whether this page load began under a tour that another page load left, which a host whose world lives in the page
+ * (`worldSurvivesReload: false`) ends rather than resumes. Read it before the engine's first effect, which clears the
+ * marker: `DemoShell` lands on its welcome page then (safeinsights/sssb#1139).
+ */
+export function reloadEndedATour(): boolean {
+    const marker = readResumeMarker()
+    // As the engine reads it: a marker of a tour the app no longer registers is no tour to end.
+    if (marker === null || !appTours.some((candidate) => candidate.id === marker.tourId)) return false
+    return marker.pageLoad !== PAGE_LOAD_ID
+}
+
 function readResumeMarker(): ResumeMarker | null {
     try {
         const raw = window.sessionStorage.getItem(RESUME_KEY)

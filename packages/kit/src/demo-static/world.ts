@@ -347,6 +347,9 @@ export class DemoWebhookEndpointRefused extends Error {
     }
 }
 
+/** What a settled reset answers, whatever the app's own reset did: the app reports its own failure. */
+const noop = (): void => undefined
+
 export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     const {
         inboundHandlers = {},
@@ -370,6 +373,9 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     const tRoot = useTranslations()
 
     const [person, setPerson] = useState<SeedPerson | null>(null)
+    // Who signed out last, by id: read only while nobody is signed in (`signedOutPerson` below), so a sign-in needs no
+    // clearing, and looked up each render, so a person erased or removed since is nobody to offer back.
+    const [lastSignedOut, setLastSignedOut] = useState<string | null>(null)
     // Each person's second factor, in memory (the twin of the simulated provider's store): a change re-renders the world.
     const [secondFactors] = useState(() => createDemoSecondFactors())
     const [, secondFactorsChanged] = useReducer((version: number) => version + 1, 0)
@@ -2204,6 +2210,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
 
     function signOut() {
         if (person) secondFactors.endSession(person.id)
+        if (person) setLastSignedOut(person.id)
         setPerson(null)
         setInvitedViewpoint(null)
         go('')
@@ -2346,10 +2353,18 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
      * "reset the world" just means setting every piece of in-memory state back to its initial value and
      * navigating to the welcome route — no save/restore here, there's no server to snapshot against
      * (SnapshotsApp hides that half of the UI when `snapshots` is undefined). The composition root's own rows
-     * go back through `onReset`, since this world can't see them.
+     * go back through `onReset`, since this world can't see them. When that answers a promise, so does this, settled
+     * once the app's rows are back (a rejection too: the app reports its own), so a caller that awaits it starts from
+     * the whole world; otherwise it answers nothing, as it always did, and the reset is done when it returns.
      */
-    function resetWorld() {
+    function resetWorld(): void | Promise<void> {
+        return resetAll() ?? undefined
+    }
+
+    /** The reset itself: the app's own reset still under way, when its `onReset` answered a promise, else `null`. */
+    function resetAll(): Promise<void> | null {
         setPerson(null)
+        setLastSignedOut(null)
         secondFactors.reset()
         setActiveOrgSlug(DEFAULT_ACTIVE_ORG)
         setDisplayNames({})
@@ -2395,10 +2410,14 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         replayDone.current?.(false)
         replayDone.current = null
         presetRefs.current.clear()
-        onReset?.()
+        const appReset = onReset?.()
         setNotices([])
         go('')
         pushNotice(tSimulator('noticeWorldReset'))
+        // Any thenable, not only this realm's Promise: an app's world may come from another (an iframe's, a worker's).
+        return typeof (appReset as PromiseLike<void> | undefined)?.then === 'function'
+            ? Promise.resolve(appReset).then(noop, noop)
+            : null
     }
 
     /**
@@ -2421,14 +2440,20 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         const expanded = expandPreset(id, presets)
         if (!registered || !expanded) return Promise.resolve(false)
         // Also clears the named results (presetRefs): a name means a step of THIS replay, never the last.
-        resetWorld()
+        const appResetting = resetAll()
         const steps: ReplayStep[] = expanded.operations.map((operation) => ({ step: 'operation', operation }))
         if (expanded.viewpoint !== undefined) steps.push({ step: 'viewpoint', personId: expanded.viewpoint })
         // The notice names the preset that was asked for, not a base it happened to build on.
         steps.push({ step: 'loaded', title: tRoot(registered.titleKey) })
-        setReplay(steps)
         return new Promise((resolve) => {
             replayDone.current = resolve
+            // The replay starts from the app's rows as well as the kit's, so it waits for the app's reset, unless a reset
+            // or another load came meanwhile, which settled this one (false) and took the replay over.
+            if (appResetting === null) setReplay(steps)
+            else
+                void appResetting.then(() => {
+                    if (replayDone.current === resolve) setReplay(steps)
+                })
         })
     }
 
@@ -2589,6 +2614,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         authenticatorCode,
         demoFillSources,
         signOut,
+        signedOutPerson: person === null ? (allPeople.find((p) => p.id === lastSignedOut) ?? null) : null,
+        awaitsCode: (personId: string) => secondFactors.signInChallenge(personId) !== null,
         saveProfile,
 
         blockingAgreement,
@@ -2628,10 +2655,10 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
 
         notifications,
         notifPrefs,
-        markNotificationsRead: () =>
+        markNotificationsRead: (ids?: readonly string[]) =>
             setNotifications((prev) =>
                 prev.map((n) =>
-                    n.recipientPersonId === person?.id && n.readAt === null
+                    n.recipientPersonId === person?.id && n.readAt === null && (ids === undefined || ids.includes(n.id))
                         ? { ...n, readAt: new Date().toISOString() }
                         : n,
                 ),

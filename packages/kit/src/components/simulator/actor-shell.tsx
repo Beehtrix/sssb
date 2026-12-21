@@ -5,7 +5,7 @@ import { useLocale, useTranslations } from 'next-intl'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ActorId } from '@sssb/app-config/actors'
 import { heldByTour, publishActorLog, watchTourHold } from './actor-log-bus'
-import type { ActorLog, ActorLogEntry } from './actor-runtime'
+import type { ActorLog, ActorLogEntry, ActorTickContext } from './actor-runtime'
 import { formatTimeShort } from './format-when'
 import { useDisplayTimeZone } from '../time-zone'
 
@@ -41,9 +41,20 @@ function stateColor(state: ActorState): string {
 export interface ActorShellProps {
     actor: ActorId
     /** One iteration of the actor's work. The shell supplies the log sink; the caller closes over
-     *  its driver + memory. A throw triggers the error note + exponential backoff. */
-    tick: (log: ActorLog) => Promise<void>
-    startPaused: boolean
+     *  its driver + memory. A throw triggers the error note + exponential backoff. `context.manual` says
+     *  whether a Step ran it. */
+    tick: (log: ActorLog, context: ActorTickContext) => Promise<void>
+    /** Whether the loop starts paused, when the app does not hold the pause itself (`paused`). Default false. */
+    startPaused?: boolean
+    /**
+     * The pause, held by the app (a world-wide pause of every shell, say): given, the shell is paused exactly while it is
+     * true and shows it so ("Paused", with Step), and Pause and Resume ask `onPausedChange` rather than toggling it
+     * themselves. Left out, the shell keeps its own, from `startPaused`. Unlike `held`, which skips the loop's ticks
+     * and shows "Held", it stops the loop.
+     */
+    paused?: boolean
+    /** Asked by Pause (`true`) and Resume (`false`): with `paused` given, set it; without, told of the shell's own. */
+    onPausedChange?: (paused: boolean) => void
     /** The WORLD's hold on its counterparties (e.g. a Simulator flag), asked before every AUTONOMOUS
      *  tick: while it answers true the loop keeps its schedule but does nothing. A manual Step is an
      *  explicit operator act and ignores it. Omit for an actor the world never holds. A running guided
@@ -64,18 +75,29 @@ export interface ActorShellProps {
  * 15s), reset on the next success. Dark-skinned to match the Simulator panel — it reads as "not the
  * product". Router- and transport-agnostic: the `tick` closure owns all I/O.
  */
-export function ActorShell({ actor, tick, startPaused, held, intervalMs, inline = false }: ActorShellProps) {
+export function ActorShell({
+    actor,
+    tick,
+    startPaused = false,
+    paused: pausedProp,
+    onPausedChange,
+    held,
+    intervalMs,
+    inline = false,
+}: ActorShellProps) {
     const t = useTranslations('simulator')
     const locale = useLocale()
     const timeZone = useDisplayTimeZone()
     const baseInterval = intervalMs ?? DEFAULT_INTERVAL_MS
 
-    const [paused, setPaused] = useState(startPaused)
+    const controlled = pausedProp !== undefined
+    const [ownPaused, setOwnPaused] = useState(startPaused)
+    const paused = controlled ? pausedProp : ownPaused
     const [ticking, setTicking] = useState(false)
     const [entries, setEntries] = useState<ActorLogEntry[]>([])
     const [worldHeld, setWorldHeld] = useState(false)
 
-    const pausedRef = useRef(startPaused)
+    const pausedRef = useRef(paused)
     const tickingRef = useRef(false)
     const intervalRef = useRef(baseInterval)
     const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -100,22 +122,25 @@ export function ActorShell({ actor, tick, startPaused, held, intervalMs, inline 
         [actor],
     )
 
-    const runTick = useCallback(async () => {
-        if (tickingRef.current) return
-        tickingRef.current = true
-        setTicking(true)
-        try {
-            await tick(log)
-            intervalRef.current = baseInterval // success resets the backoff
-        } catch (error) {
-            const message = error instanceof Error ? error.message : String(error)
-            log({ line: `tick error → ${message}`, note: t('actorNoteError', { message }) })
-            intervalRef.current = Math.min(intervalRef.current * 2, MAX_BACKOFF_MS)
-        } finally {
-            tickingRef.current = false
-            setTicking(false)
-        }
-    }, [tick, log, t, baseInterval])
+    const runTick = useCallback(
+        async (manual: boolean) => {
+            if (tickingRef.current) return
+            tickingRef.current = true
+            setTicking(true)
+            try {
+                await tick(log, { manual })
+                intervalRef.current = baseInterval // success resets the backoff
+            } catch (error) {
+                const message = error instanceof Error ? error.message : String(error)
+                log({ line: `tick error → ${message}`, note: t('actorNoteError', { message }) })
+                intervalRef.current = Math.min(intervalRef.current * 2, MAX_BACKOFF_MS)
+            } finally {
+                tickingRef.current = false
+                setTicking(false)
+            }
+        },
+        [tick, log, t, baseInterval],
+    )
 
     // Keep the scheduler pointed at the latest runTick without re-creating the (stable) scheduler.
     const runTickRef = useRef(runTick)
@@ -136,11 +161,12 @@ export function ActorShell({ actor, tick, startPaused, held, intervalMs, inline 
         try {
             // An async wrapper turns a synchronous throw into a rejection, so both count as "not held".
             const isHeld = await (async () => (await heldRef.current?.()) ?? false)().catch(() => false)
-            if (!mountedRef.current) return
+            // Paused while the world answered (a server host's `held` is a request): the loop's tick is not run then.
+            if (!mountedRef.current || pausedRef.current) return
             // A running tour that will show this actor holds it until its card is up, so the card sees the work begin.
             const tourHeld = heldByTour(actor)
             setWorldHeld(isHeld || tourHeld)
-            if (!isHeld && !tourHeld) await runTickRef.current()
+            if (!isHeld && !tourHeld) await runTickRef.current(false)
         } finally {
             autonomousRef.current = false
         }
@@ -192,23 +218,44 @@ export function ActorShell({ actor, tick, startPaused, held, intervalMs, inline 
         })
     }, [actor, autonomousTick])
 
-    function toggle() {
-        const next = !pausedRef.current
-        pausedRef.current = next
-        setPaused(next)
-        if (next) {
-            if (timeoutRef.current) {
-                clearTimeout(timeoutRef.current)
-                timeoutRef.current = null
+    /** Stops or restarts the loop for a pause that has changed: the shell's own, or the app's. */
+    const applyPause = useCallback(
+        (next: boolean) => {
+            if (pausedRef.current === next) return
+            pausedRef.current = next
+            if (next) {
+                if (timeoutRef.current) {
+                    clearTimeout(timeoutRef.current)
+                    timeoutRef.current = null
+                }
+            } else if (!autonomousRef.current) {
+                // A loop tick still under way (asking `held()`, say) re-arms as it ends: arming here too would run two loops.
+                arm()
             }
-        } else {
-            arm()
+        },
+        [arm],
+    )
+
+    // The pause as it is rendered, the app's or the shell's own: applied as it changes, after the mount has armed the loop
+    // for the first one. One effect for both, so an app that stops holding the pause leaves the loop as the shell shows it.
+    useEffect(() => {
+        applyPause(paused)
+    }, [paused, applyPause])
+
+    function toggle() {
+        // The app's pause as rendered (the loop's own can lag its change by an effect); the shell's own as it stands, so two
+        // presses in one task toggle twice.
+        const next = controlled ? !paused : !pausedRef.current
+        if (!controlled) {
+            setOwnPaused(next)
+            applyPause(next)
         }
+        onPausedChange?.(next)
     }
 
     function step() {
         if (!pausedRef.current || tickingRef.current) return
-        void runTickRef.current()
+        void runTickRef.current(true)
     }
 
     const state: ActorState = ticking ? 'ticking' : paused ? 'paused' : worldHeld ? 'held' : 'running'
