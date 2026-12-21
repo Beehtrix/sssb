@@ -116,8 +116,11 @@ node scripts/probe-tally.mjs --workspace <scratch>/fieldlog --sssb <scratch>/sss
 
 It lists the files read in SSSB's repository and in the installed `@sssb/*` packages (the API index apart), every gate
 run with its wall time and whether it failed, the plugin commands used, and a headless run's turns, minutes and cost.
-Those are the table's measured rows; whether a failure's message named the fix, what would ship and whose red it was
-are judged from the friction logs, each read against the transcript.
+Those are the table's measured rows, once you have read its lists: a file read through the shell is found by reading the
+command the way the shell would, which a variable it cannot know, a `bash -c` or a path only an `echo` names can still
+fool, so strike what is not a read and add what the agent's log names and the list does not. A gate sent to the
+background shows no outcome there; take it from the agent's log. Whether a failure's message named the fix, what would
+ship and whose red it was are judged from the friction logs, each read against the transcript.
 
 Then write `docs/adoption-probes/<YYYY-MM-DD>.md` (a dated record, never edited later): the commit, the feature brief,
 how it was run, and this table. The previous column is the newest earlier record's "This probe" column, copied as it

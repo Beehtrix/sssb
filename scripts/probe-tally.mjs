@@ -38,11 +38,18 @@ const GATE_SCRIPTS = {
     lint: 'lint',
     'lint:fix': 'lint',
     knip: 'knip',
+    'sssb:doctor': 'sssb',
+    'check:fences': 'sssb',
+    'check:e2e': 'sssb',
+    'check:demo-size': 'sssb',
+    jscpd: 'jscpd',
+    synth: 'synth',
+    'e2e:demo-static': 'test:e2e',
 }
 
 /** What a gate prints when it fails or never ran, for a run whose exit code a pipe hid (`pnpm verify | tail`). */
 const FAILED_OUTPUT =
-    /\b\d+ failed\b|\berror TS\d+|✖ \d+ problems?|\bELIFECYCLE\b|exited with code [1-9]|\bTimed out \d+ms\b|^Unused (?:files|exports|exported types|dependencies)\b|: command not found$/m
+    /\b[1-9]\d* failed\b|\berror TS\d+|✖ \d+ problems?|\bELIFECYCLE\b|exited with code [1-9]|\bTimed out \d+ms\b|^Unused (?:files|exports|exported types|dependencies)\b|: command not found$/m
 
 /** What the Bash tool answers for a command it sent to the background. */
 const BACKGROUND_ANSWER = /^Command running in background with ID:/m
@@ -108,7 +115,8 @@ export function shellCommands(command) {
             let text = ''
             while (j < s.length && s[j] !== '"') {
                 if (s[j] === '\\' && j + 1 < s.length) {
-                    text += s[j + 1]
+                    // inside double quotes a backslash escapes only these; before anything else it stays
+                    text += '$`"\\\n'.includes(s[j + 1]) ? s[j + 1] : s[j] + s[j + 1]
                     j += 2
                 } else {
                     text += s[j]
@@ -128,12 +136,22 @@ export function shellCommands(command) {
             endWord()
             i += s[i + 2] === '-' ? 3 : 2
             while (s[i] === ' ' || s[i] === '\t') i += 1
-            const delimiter = /^(['"]?)([^\s'"<>;&|()]+)\1/.exec(s.slice(i))
+            const delimiter = /^\\?(['"]?)([^\s'"<>;&|()]+)\1/.exec(s.slice(i))
             if (delimiter) {
                 heredocs.push(delimiter[2])
                 i += delimiter[0].length
             }
-        } else if (c === '>' || (c === '<' && s[i + 1] !== '(')) {
+        } else if ((c === '<' || c === '>') && s[i + 1] === '(') {
+            // process substitution: a command of its own, not a redirection
+            endCommand()
+            skipNext = false
+            out.push({ open: true })
+            i += 2
+        } else if (c === '$' && s.startsWith('$((', i)) {
+            // arithmetic: no command, no heredoc, no path
+            const end = s.indexOf('))', i + 3)
+            i = end === -1 ? s.length : end + 2
+        } else if (c === '>' || c === '<') {
             if (word !== null && /^\d+$/.test(word)) word = null // a file descriptor (`2>&1`), not a word
             endWord()
             const output = c === '>'
@@ -151,6 +169,7 @@ export function shellCommands(command) {
             i += 1
         } else if (c === ')') {
             endCommand()
+            skipNext = false
             out.push({ close: true })
             i += 1
         } else if (c === ';' || c === '|' || c === '&' || c === '`') {
@@ -165,6 +184,39 @@ export function shellCommands(command) {
     return out
 }
 
+/** Options whose value is a pattern, not a file. */
+const PATTERN_OPTIONS = new Set([
+    '-name',
+    '-iname',
+    '-path',
+    '-ipath',
+    '-regex',
+    '-e',
+    '--regexp',
+    '--include',
+    '--exclude',
+    '-g',
+    '--glob',
+])
+
+/** Words before a command's head that are not the command: shell keywords, and runners of another command. */
+const SHELL_PREFIXES = new Set([
+    'if',
+    'then',
+    'elif',
+    'else',
+    'do',
+    'while',
+    'until',
+    '!',
+    '{',
+    '}',
+    'env',
+    'time',
+    'nice',
+    'exec',
+])
+
 /**
  * The gate a simple command runs, if any, read from its head: past variable assignments, `env`, `time`, `nice`,
  * `timeout <duration>`, and pnpm's own options (`--filter <x>`, `-C <dir>`, `-r`), so `cat vitest.config.ts` or a
@@ -177,9 +229,12 @@ export function gateOfWords(words) {
     const assignment = /^[A-Za-z_]\w*=/
     for (;;) {
         if (w.length && assignment.test(w[0])) w = w.slice(1)
-        else if (w[0] === 'env' || w[0] === 'time' || w[0] === 'nice') w = w.slice(1)
-        else if (w[0] === 'timeout') w = w.slice(2)
-        else break
+        else if (SHELL_PREFIXES.has(w[0])) w = w.slice(1)
+        else if (w[0] === 'timeout') {
+            w = w.slice(1)
+            while (w[0]?.startsWith('-')) w = w.slice(w[0] === '-s' || w[0] === '-k' ? 2 : 1)
+            w = w.slice(1)
+        } else break
     }
     let script = false
     if (w[0] === 'pnpm' || w[0] === 'npm' || w[0] === 'yarn') {
@@ -195,8 +250,10 @@ export function gateOfWords(words) {
         }
     } else if (w[0] === 'npx') {
         w = w.slice(1)
+        while (w[0]?.startsWith('-')) w = w.slice(1)
     }
-    const head = w[0] ?? ''
+    // a bin named by its path (`./node_modules/.bin/vitest`) is the bin
+    const head = script ? (w[0] ?? '') : path.basename(w[0] ?? '')
     if (script && Object.hasOwn(GATE_SCRIPTS, head)) return GATE_SCRIPTS[head]
     // a bin, run directly, by `pnpm exec`, `npx`, or by pnpm itself, which runs a bin no script names
     if (head === 'vitest') return 'test:unit'
@@ -220,29 +277,58 @@ export function gateOfWords(words) {
 export function readCommand(command, cwd) {
     const gates = []
     const paths = new Set()
+    /** @type {(string | null)[]} null: a directory the reader cannot know (a `cd "$X"`) */
     const dirs = [cwd]
+    /** @type {Map<string, string>} the call's own variables, `X=value` and `export X=value` */
+    const vars = new Map()
+    const expand = (word) =>
+        word.replace(/\$\{(\w+)\}|\$(\w+)/g, (all, braced, bare) => vars.get(braced ?? bare) ?? all)
+    let lastIsGate = false
     for (const item of shellCommands(command)) {
         if ('open' in item) dirs.push(dirs[dirs.length - 1])
         else if ('close' in item) {
             if (dirs.length > 1) dirs.pop()
         } else {
-            const { words } = item
+            let words = item.words.map(expand)
+            while (words.length && SHELL_PREFIXES.has(words[0]) && words[0] !== 'env' && words[0] !== 'exec') {
+                words = words.slice(1)
+            }
+            if (words[0] === 'export') words = words.slice(1)
+            const assignment = /^([A-Za-z_]\w*)=(.*)$/s
+            if (words.length && words.every((w) => assignment.test(w))) {
+                for (const w of words) {
+                    const [, name, value] = assignment.exec(w) ?? []
+                    vars.set(name, value)
+                }
+                lastIsGate = false
+                continue
+            }
             const dir = dirs[dirs.length - 1]
-            if (words[0] === 'cd') {
-                if (words[1] && words[1] !== '-') dirs[dirs.length - 1] = path.resolve(dir, words[1])
+            if (words[0] === 'cd' || words[0] === 'pushd') {
+                const target = words[1]
+                if (target === undefined || target === '-' || /[$`]|^~/.test(target)) dirs[dirs.length - 1] = null
+                else
+                    dirs[dirs.length - 1] =
+                        dir === null && !path.isAbsolute(target) ? null : path.resolve(dir ?? '/', target)
+                lastIsGate = false
                 continue
             }
             const gate = gateOfWords(words)
+            lastIsGate = gate !== null
             if (gate) gates.push({ gate, command: words.join(' ') })
-            for (const token of words.slice(1)) {
-                if (token.startsWith('-') || token.includes('://') || /[*?$]/.test(token)) continue
+            for (const [n, token] of words.entries()) {
+                // a pattern after `find -name` or `grep -e` names no file
+                if (n === 0 || PATTERN_OPTIONS.has(words[n - 1])) continue
+                if (token.startsWith('-') || token.includes('://') || /[*?$\s`]/.test(token)) continue
                 const last = token.split('/').pop() ?? ''
                 if (!/^[^.].*\.[A-Za-z0-9]+$/.test(last)) continue
-                paths.add(path.resolve(dir, token))
+                if (dir === null && !path.isAbsolute(token)) continue
+                paths.add(path.resolve(dir ?? '/', token))
             }
         }
     }
-    return { gates, paths: [...paths], cwd: dirs[0] }
+    // the exit code is the last command's: it speaks for a gate only when the gate came last, unpiped
+    return { gates, paths: [...paths], cwd: dirs[0], exitIsGates: lastIsGate }
 }
 
 /**
@@ -274,8 +360,9 @@ export function tallyTranscript(text, roots) {
     const sssbForms = spellings(sssb)
     const inside = (file, root) => file === root || file.startsWith(root + path.sep)
     // the directory an agent's shell is in, which carries from one command to the next
+    /** @type {string | null} */
     let shellDir = workspace
-    /** @type {Map<string, { gate: string, startedAt: number | null, command: string, background: boolean }>} */
+    /** @type {Map<string, { gate: string, startedAt: number | null, command: string, background: boolean, exitIsGates: boolean }>} */
     const pending = new Map()
     const sssbFiles = new Set()
     const kitFiles = new Set()
@@ -318,10 +405,11 @@ export function tallyTranscript(text, roots) {
             if (event.type === 'assistant' && part?.type === 'tool_use') {
                 const input = part.input ?? {}
                 if (part.name === 'Read' && typeof input.file_path === 'string') {
-                    noteFile(path.resolve(shellDir, input.file_path))
+                    noteFile(path.resolve(shellDir ?? workspace, input.file_path))
                 } else if (part.name === 'Bash' && typeof input.command === 'string') {
                     const read = readCommand(input.command, shellDir)
-                    shellDir = read.cwd
+                    // a command sent to the background changes no directory of the agent's shell
+                    if (input.run_in_background !== true) shellDir = read.cwd
                     for (const file of read.paths) noteFile(file)
                     if (read.gates.length) {
                         // one tool call is one run: its gates share its time and its verdict
@@ -330,6 +418,7 @@ export function tallyTranscript(text, roots) {
                             startedAt: at,
                             command: read.gates.map((g) => g.command).join(' && '),
                             background: input.run_in_background === true,
+                            exitIsGates: read.exitIsGates,
                         })
                     }
                 } else if (
@@ -339,12 +428,16 @@ export function tallyTranscript(text, roots) {
                 ) {
                     pluginCommands.push(input.skill)
                 }
-            } else if (event.type === 'user' && part?.type === 'tool_result' && pending.has(part.tool_use_id)) {
-                const started = pending.get(part.tool_use_id)
-                pending.delete(part.tool_use_id)
+            } else if (event.type === 'user' && part?.type === 'tool_result') {
                 const body = Array.isArray(part.content)
                     ? part.content.map((c) => (typeof c?.text === 'string' ? c.text : '')).join('\n')
                     : String(part.content ?? '')
+                // Claude Code says when it put the shell back where it was
+                const reset = /Shell cwd was reset to (\S+)/.exec(body)
+                if (reset) shellDir = reset[1]
+                const started = pending.get(part.tool_use_id)
+                if (!started) continue
+                pending.delete(part.tool_use_id)
                 // a run sent to the background answers at once: its time and outcome are in its own output, not here
                 const background = started.background || BACKGROUND_ANSWER.test(body)
                 gateRuns.push({
@@ -356,7 +449,8 @@ export function tallyTranscript(text, roots) {
                             : Math.round(at - started.startedAt),
                     failed: background
                         ? null
-                        : part.is_error === true || /^Exit code [1-9]/m.test(body) || FAILED_OUTPUT.test(body),
+                        : FAILED_OUTPUT.test(body) ||
+                          (started.exitIsGates && (part.is_error === true || /^Exit code [1-9]/m.test(body))),
                 })
             }
         }

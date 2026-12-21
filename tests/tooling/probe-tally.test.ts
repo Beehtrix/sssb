@@ -54,7 +54,7 @@ describe('probe-tally', () => {
     })
 
     it('times each gate run from the stamped transcript and marks the failed ones', () => {
-        const verify = toolUse('Bash', { command: 'pnpm verify 2>&1 | tail -40' }, 100)
+        const verify = toolUse('Bash', { command: 'pnpm verify' }, 100)
         const lint = toolUse('Bash', { command: 'pnpm lint:fix' }, 300)
         const ls = toolUse('Bash', { command: 'ls apps' }, 400)
         const lines = [
@@ -172,7 +172,7 @@ describe('probe-tally', () => {
 
     it('counts a call that runs several gates once, and reads each failure signal on its own', () => {
         const verdict = (body: string, isError: boolean) => {
-            const call = toolUse('Bash', { command: 'pnpm typecheck && pnpm lint 2>&1 | tail -20' })
+            const call = toolUse('Bash', { command: 'pnpm typecheck && pnpm lint' })
             return tallyTranscript([call.line, result(call.id, body, isError)].join('\n'), roots).gateRuns
         }
         expect(verdict('ok', false)).toEqual([
@@ -188,6 +188,88 @@ describe('probe-tally', () => {
             expect(verdict(body, isError)[0].failed, body).toBe(true)
         }
         expect(verdict('server log: worker running in background', false)[0].failed).toBe(false)
+        expect(verdict('Tests  12 passed | 0 failed', false)[0].failed).toBe(false)
+        // a pipe or a later command owns the exit code: only the gate's own output can say it failed
+        for (const command of ['pnpm verify 2>&1 | grep -E "FAIL|error TS"', 'pnpm lint && cat missing.md']) {
+            const call = toolUse('Bash', { command })
+            const run = tallyTranscript([call.line, result(call.id, 'Exit code 1', true)].join('\n'), roots).gateRuns
+            expect(run[0].failed, command).toBe(false)
+        }
+    })
+
+    it('reads variables, shell keywords and every way a gate is started', () => {
+        const read = readCommand(
+            'API=apps/x/node_modules/@sssb/kit/dist/api-index.md; export S=/scratch/sssb-repo; grep x $API ${S}/docs/a.md',
+            '/w',
+        )
+        expect(read.paths).toEqual([
+            '/w/apps/x/node_modules/@sssb/kit/dist/api-index.md',
+            '/scratch/sssb-repo/docs/a.md',
+        ])
+        const gates = (command: string) => readCommand(command, '/w').gates.map((g) => g.gate)
+        expect(gates('if pnpm verify; then echo ok; fi; for f in a; do pnpm test; done; ! pnpm lint')).toEqual([
+            'verify',
+            'test:unit',
+            'lint',
+        ])
+        expect(gates('pnpm sssb:doctor && pnpm check:fences && pnpm run-script typecheck')).toEqual([
+            'sssb',
+            'sssb',
+            'typecheck',
+        ])
+        expect(
+            gates(
+                'timeout -s KILL 400 npx --yes vitest run; ./node_modules/.bin/playwright test; pnpm exec sssb check-e2e',
+            ),
+        ).toEqual(['test:unit', 'test:e2e', 'sssb'])
+        expect(gates('pnpm -F x --dir y knip')).toEqual(['knip'])
+    })
+
+    it('loses the directory where it cannot know it, and follows what Claude Code reports', () => {
+        expect(readCommand('cd "$(git rev-parse --show-toplevel)" && cat a.md', '/w').paths).toEqual([])
+        expect(readCommand('cd ~/x && cat a.md && cd /s && cat b.md', '/w').paths).toEqual(['/s/b.md'])
+        expect(readCommand('{ cd ../s && cat a.md; }', '/w/ws').paths).toEqual(['/w/s/a.md'])
+        expect(readCommand('cd /s && cd - && cat a.md', '/w').paths).toEqual([])
+        expect(readCommand("find . -name 'start.md' -print; grep -e x.ts -rn src/a.ts", '/w').paths).toEqual([
+            '/w/src/a.ts',
+        ])
+        const steps = [
+            toolUse('Bash', { command: 'cd /scratch/sssb-repo && ls' }),
+            toolUse('Bash', { command: 'cat package.json' }),
+            toolUse('Bash', { command: 'cd /scratch/sssb-repo && pnpm verify', run_in_background: true }),
+            toolUse('Bash', { command: 'cat docs/z.md' }),
+        ]
+        const lines = [
+            steps[0].line,
+            result(steps[0].id, 'x\nShell cwd was reset to /scratch/fieldlog', false),
+            steps[1].line,
+            steps[2].line,
+            result(steps[2].id, 'Command running in background with ID: b2', false),
+            steps[3].line,
+        ]
+        expect(tallyTranscript(lines.join('\n'), roots).sssbFiles).toEqual([])
+    })
+
+    it('reads the shell’s rarer forms without losing what follows them', () => {
+        const words = (command: string) =>
+            shellCommands(command).flatMap((item) => ('words' in item ? [item.words.join(' ')] : []))
+        expect(words('cat <<\\EOF > f\nbody\nEOF\nls')).toEqual(['cat', 'ls'])
+        expect(words('cat <<-"END"\n\tpnpm verify\n\tEND\nls')).toEqual(['cat', 'ls'])
+        expect(words('echo $((1<<2)) && pnpm lint\ncat a.md')).toEqual(['echo', 'pnpm lint', 'cat a.md'])
+        expect(words('diff <(cat a.ts) b.ts; tee >(grep x) c.ts')).toEqual([
+            'diff',
+            'cat a.ts',
+            'b.ts',
+            'tee',
+            'grep x',
+            'c.ts',
+        ])
+        expect(words('grep "keyset\\.ts" docs; echo a#b # note\nls')).toEqual([
+            'grep keyset\\.ts docs',
+            'echo a#b',
+            'ls',
+        ])
+        expect(words('cat a >| b 2>&1 >&2; x || y')).toEqual(['cat a', 'x', 'y'])
     })
 
     it('carries the shell’s directory between commands, and matches either spelling of a temporary root', () => {
