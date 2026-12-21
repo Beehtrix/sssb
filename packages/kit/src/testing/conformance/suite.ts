@@ -25,6 +25,7 @@ import { themeProvider } from './theme-provider'
 import { simulatedPorts } from './simulated-ports'
 import { smsChannel } from './sms-channel'
 import { themeTokens } from './theme-tokens'
+import { webhookEndpointsCheck } from './webhook-endpoints'
 import type { CheckContext, CheckImpl } from './types'
 import { registerTestTmpDirCleanup } from '../tmp-dir'
 
@@ -60,6 +61,7 @@ const IMPLEMENTATIONS: Readonly<Record<string, CheckImpl>> = {
     'i18n-parity': i18nParity,
     'notification-copy': notificationCopyCheck,
     'sms-channel': smsChannel,
+    'webhook-endpoints': webhookEndpointsCheck,
     'rls-pglite': rlsPglite,
     'migration-order': migrationOrder,
     'app-roles': appRolesCheck,

@@ -25,3 +25,4 @@ export {
     walkTour,
     watchTour,
 } from './tour-walk'
+export { registerWebhookEndpoint } from './webhook-card'

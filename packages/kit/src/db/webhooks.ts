@@ -12,6 +12,7 @@ import {
     WEBHOOK_SIGNATURE_HEADER,
     webhookSignatureHeader,
 } from '../core/webhook-signing'
+import type { Transaction } from 'kysely'
 import type { Alongside, DbPort } from '../ports/db'
 import { DatabaseUnavailableError } from '../ports/errors'
 // TYPE-ONLY import (erased): keeps packages/kit/src/db free of a runtime @/adapters dependency — see WebhookDispatch.
@@ -26,6 +27,9 @@ import {
     resolveDrainBudget,
 } from './drain-budget'
 import { family } from './family'
+import { keysetPage, type KeysetPage } from './keyset'
+import type { KeysetPosition } from '../core/keyset'
+import type { DB } from './schema'
 import { allTenantIds } from './tenant-lookup'
 
 /** timestamptz comes back from both engines as a Date; local (avoids a jobs.ts import cycle since
@@ -36,45 +40,84 @@ function iso(value: unknown): string {
 
 // ---------------------------------------------------------------------------
 // Emission — cheap: enqueue a delivery row per matching enabled endpoint. NO dispatch here; the drain
-// (runDueDeliveries) does the network effect on the next tick. Called from the existing mutation
-// choke points (recordJobStatus, the app's own mutation routes) after their own write commits.
+// (runDueDeliveries) does the network effect on the next tick. An app's route queues its event in the transaction
+// that makes the change (enqueueWebhookEventIn, safeinsights/sssb#1116), as it records its audit row there.
 // ---------------------------------------------------------------------------
 
+/** What an event is, for the transaction that makes the change: its tenant is the transaction's. */
+export interface WebhookEventInTransaction {
+    orgId: string
+    kind: WebhookEventKind
+    payload: WebhookEventPayload
+}
+
 /**
- * Fan an event out to durable delivery rows: one per enabled endpoint in `orgId` subscribed to `kind`.
- * Endpoints are few per org, so the subscription filter is a JS `.includes` over the parsed
- * `event_kinds` array rather than a jsonb-operator predicate (portable across pglite/pg without the
- * `?`/`@>` operator-vs-placeholder ambiguity). `next_attempt_at` is `now`, so the very next drain
- * attempts delivery immediately. Returns how many deliveries were enqueued (0 = no matching endpoint).
+ * Fan an event out to durable delivery rows on the caller's transaction (safeinsights/sssb#1116): one per enabled
+ * endpoint in `orgId` subscribed to `kind`, in the tenant `trx` is scoped to (`db.withTenant`'s), never one the caller
+ * names. Call it inside the `withTenant` that makes the change, beside its `recordAuditEventIn`, so the change, its
+ * audit row and its deliveries commit together or not at all: a failed enqueue rolls the change back, and a client's
+ * retry cannot make the record twice. Outside a tenant's transaction it throws before it reads anything, whether or
+ * not an endpoint would match, since a deployment's row-level security would show it none and lose the event.
+ *
+ * Endpoints are few per org, so the subscription filter is a JS `.includes` over the parsed `event_kinds` array rather
+ * than a jsonb-operator predicate (portable across pglite/pg without the `?`/`@>` operator-vs-placeholder ambiguity).
+ * `next_attempt_at` is `now` (the world clock's instant where there is one, else the server's), so the next drain
+ * attempts delivery at once. Returns how many deliveries were enqueued (0 = no matching endpoint). Delivery is
+ * at-least-once once the transaction commits; the envelope carries the delivery id for consumers to dedupe on.
+ */
+export async function enqueueWebhookEventIn(
+    db: DbPort,
+    trx: Transaction<DB>,
+    input: WebhookEventInTransaction,
+    now: Date = db.now?.() ?? new Date(),
+): Promise<number> {
+    if ('tenantId' in input) {
+        throw new Error(
+            'SSSB: enqueueWebhookEventIn takes no tenantId: the event is queued in the tenant its transaction is scoped to',
+        )
+    }
+    // Outside a tenant's transaction a deployment's row-level security shows no endpoint and the event would be lost
+    // without a word, where the simulated database (which bypasses it) would fail the insert instead: refuse it alike.
+    if ((await family.tenantInScope(trx)) === null) {
+        throw new Error('SSSB: enqueueWebhookEventIn runs inside db.withTenant(), on the transaction it hands you')
+    }
+    const endpoints = await trx
+        .selectFrom('webhook_endpoints')
+        .select(['id', 'event_kinds'])
+        .where('org_id', '=', input.orgId)
+        .where('enabled', '=', true)
+        .execute()
+    const matching = endpoints.filter((e) => (e.event_kinds as string[]).includes(input.kind))
+    if (matching.length === 0) return 0
+    await trx
+        .insertInto('webhook_deliveries')
+        .values(
+            matching.map((endpoint) => ({
+                tenant_id: family.scopedTenant(),
+                endpoint_id: endpoint.id,
+                event_kind: input.kind,
+                payload: family.json(input.payload),
+                next_attempt_at: now,
+            })),
+        )
+        .execute()
+    return matching.length
+}
+
+/**
+ * {@link enqueueWebhookEventIn} in a transaction of its own, for a caller with no change to share it with. A route
+ * that changes a record queues its event in that change's transaction instead: queued after the commit, an event a
+ * failed enqueue loses leaves the record without it. The framework's own `job.status_changed` is queued this way,
+ * after the status commits, on purpose: a job's status must stand whether or not its event could be queued
+ * (`recordJobStatus`, ./jobs.ts).
  */
 export async function enqueueWebhookEvent(
     db: DbPort,
     input: { tenantId: string; orgId: string; kind: WebhookEventKind; payload: WebhookEventPayload },
-    now: Date = new Date(),
+    now: Date = db.now?.() ?? new Date(),
 ): Promise<number> {
-    return db.withTenant(input.tenantId, async (trx) => {
-        const endpoints = await trx
-            .selectFrom('webhook_endpoints')
-            .select(['id', 'event_kinds'])
-            .where('org_id', '=', input.orgId)
-            .where('enabled', '=', true)
-            .execute()
-        const matching = endpoints.filter((e) => (e.event_kinds as string[]).includes(input.kind))
-        if (matching.length === 0) return 0
-        await trx
-            .insertInto('webhook_deliveries')
-            .values(
-                matching.map((endpoint) => ({
-                    tenant_id: input.tenantId,
-                    endpoint_id: endpoint.id,
-                    event_kind: input.kind,
-                    payload: family.json(input.payload),
-                    next_attempt_at: now,
-                })),
-            )
-            .execute()
-        return matching.length
-    })
+    const { tenantId, ...event } = input
+    return db.withTenant(tenantId, (trx) => enqueueWebhookEventIn(db, trx, event, now))
 }
 
 // ---------------------------------------------------------------------------
@@ -375,6 +418,86 @@ export async function listEndpointsForOrg(db: DbPort, tenantId: string, orgId: s
             createdAt: iso(r.created_at),
         }))
     })
+}
+
+/** One delivery of a team's endpoints, as its admins see it (`listDeliveriesForOrg`). Never its payload or secret. */
+export interface DeliveryView {
+    id: string
+    endpointId: string
+    /** The endpoint's URL, as the endpoints list shows it to the same admins. */
+    endpointUrl: string
+    eventKind: string
+    status: 'pending' | 'delivered' | 'failed' | 'dead'
+    attemptCount: number
+    nextAttemptAt: string
+    /** What the last attempt answered: a status, `timed out`, `connection failed`; never an address. */
+    lastError: string | null
+    createdAt: string
+    deliveredAt: string | null
+}
+
+/** The most deliveries one page of `listDeliveriesForOrg` holds, whatever the route asks (the route's own clamp is 100). */
+export const DELIVERY_PAGE_LIMIT = 50
+
+/**
+ * One page of the deliveries of `orgId`'s endpoints, newest first (safeinsights/sssb#1115), through the keyset pager
+ * (`./keyset.ts`), so every page is the same tenant- and team-scoped query. A delivery carries no team of its own: it is
+ * the team's when its endpoint is, which the query asks of every row (`endpoint_id IN (the team's endpoints)`), so a
+ * delivery of another team's endpoint is never on the page, and neither is one of an endpoint since deleted (its
+ * deliveries go with it). `after` is the parsed cursor (`parseDbKeysetCursor`), `limit` is clamped to
+ * {@link DELIVERY_PAGE_LIMIT}. The route authorizes before it calls this.
+ */
+export async function listDeliveriesForOrg(
+    db: DbPort,
+    request: { tenantId: string; orgId: string; after: KeysetPosition | null; limit: number },
+): Promise<KeysetPage<DeliveryView>> {
+    const page = await keysetPage(
+        db,
+        {
+            tenantId: request.tenantId,
+            after: request.after,
+            limit: Math.max(1, Math.min(Math.floor(request.limit) || DELIVERY_PAGE_LIMIT, DELIVERY_PAGE_LIMIT)),
+        },
+        // The pager names `created_at` and `id` unqualified, so the endpoint is reached by subqueries, never a join that
+        // would bring a second `id` and `created_at` into the query.
+        (trx: Transaction<DB>) =>
+            trx
+                .selectFrom('webhook_deliveries')
+                .select((eb) => [
+                    'id',
+                    'endpoint_id',
+                    'event_kind',
+                    'status',
+                    'attempt_count',
+                    'next_attempt_at',
+                    'last_error',
+                    'created_at',
+                    'delivered_at',
+                    eb
+                        .selectFrom('webhook_endpoints as e')
+                        .select('e.url')
+                        .whereRef('e.id', '=', 'webhook_deliveries.endpoint_id')
+                        .as('endpoint_url'),
+                ])
+                .where('endpoint_id', 'in', (eb) =>
+                    eb.selectFrom('webhook_endpoints as e').select('e.id').where('e.org_id', '=', request.orgId),
+                ),
+    )
+    return {
+        nextCursor: page.nextCursor,
+        rows: page.rows.map((r) => ({
+            id: r.id,
+            endpointId: r.endpoint_id,
+            endpointUrl: r.endpoint_url ?? '',
+            eventKind: r.event_kind,
+            status: r.status as DeliveryView['status'],
+            attemptCount: r.attempt_count,
+            nextAttemptAt: iso(r.next_attempt_at),
+            lastError: r.last_error,
+            createdAt: iso(r.created_at),
+            deliveredAt: r.delivered_at ? iso(r.delivered_at) : null,
+        })),
+    }
 }
 
 /**
