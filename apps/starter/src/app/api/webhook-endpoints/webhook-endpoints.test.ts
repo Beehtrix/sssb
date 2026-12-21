@@ -11,8 +11,8 @@ import { GET as listDeliveries } from '../webhook-deliveries/route'
  * fake auth port and the fake database, nothing mocked but the cookie jar and the registry that hands them over.
  *
  * It proves that a team's admin can register an endpoint, that an event queued in the transaction that makes a change
- * is delivered signed (and is never queued when the change rolls back), that a plain member can do none of it, and
- * that removing the endpoint stops it showing. It is the pattern to copy when the app adds an event kind: swap
+ * is delivered signed (and is never queued when the change rolls back), that another tenant's admin sees none of it,
+ * and that removing the endpoint stops it showing. It is the pattern to copy when the app adds an event kind: swap
  * `job.status_changed` for the kind (registered in the webhooks seam) and the payload for the kind's own.
  */
 const tmp = makeTestTmpDir('app-webhook-endpoints-')
