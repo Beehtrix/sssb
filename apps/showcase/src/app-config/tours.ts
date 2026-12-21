@@ -90,7 +90,9 @@ export const tours: TourDefinition[] = [
             },
             {
                 textKey: 'tours.ticketStep2',
-                spotlight: '[data-testid="tickets-card"]',
+                // The card's heading, never the card: a click in a show-only step's light reaches the control under it,
+                // and the card holds each ticket's Delete and the create form, which would change the world mid-tour.
+                spotlight: '[data-testid="tickets-heading"]',
                 script: [['expectText', '[data-testid="tickets-list"]', 'NW-1028']],
             },
             {
@@ -238,7 +240,8 @@ export const tours: TourDefinition[] = [
         steps: [
             {
                 textKey: 'tours.inviteStep1',
-                spotlight: '[data-testid="tickets-card"]',
+                // The heading, not the card, as the ticket tour's second step lights it.
+                spotlight: '[data-testid="tickets-heading"]',
                 script: [['expectText', '[data-testid="tickets-list"]', 'Refund stuck in pending']],
             },
             {
