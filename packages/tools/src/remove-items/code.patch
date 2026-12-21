@@ -1,8 +1,8 @@
 diff --git a/messages/en.json b/messages/en.json
-index 8f41ddff..7b7e85d0 100644
+index 85fe8f54..7b7e85d0 100644
 --- a/messages/en.json
 +++ b/messages/en.json
-@@ -13,21 +13,5 @@
+@@ -13,26 +13,5 @@
      "dashboard": {
          "title": "Dashboard",
          "signedInAs": "Signed in as {name} ({role})."
@@ -17,6 +17,11 @@ index 8f41ddff..7b7e85d0 100644
 -        "readOnlyHint": "You have read-only access to items in this team.",
 -        "loadMore": "Show older items"
 -    },
+-    "auditActions": {
+-        "item": {
+-            "created": "added an item"
+-        }
+-    },
 -    "personalDataSections": {
 -        "items": {
 -            "title": "Items",
@@ -25,10 +30,10 @@ index 8f41ddff..7b7e85d0 100644
      }
  }
 diff --git a/messages/es.json b/messages/es.json
-index b06b9421..beb90bcf 100644
+index 7a41132e..beb90bcf 100644
 --- a/messages/es.json
 +++ b/messages/es.json
-@@ -13,21 +13,5 @@
+@@ -13,26 +13,5 @@
      "dashboard": {
          "title": "Panel",
          "signedInAs": "Sesión iniciada como {name} ({role})."
@@ -42,6 +47,11 @@ index b06b9421..beb90bcf 100644
 -        "addButton": "Añadir elemento",
 -        "readOnlyHint": "Tienes acceso de solo lectura a los elementos de este equipo.",
 -        "loadMore": "Ver elementos anteriores"
+-    },
+-    "auditActions": {
+-        "item": {
+-            "created": "añadió un elemento"
+-        }
 -    },
 -    "personalDataSections": {
 -        "items": {
@@ -64,7 +74,7 @@ index b8589e41..b904a9ed 100644
      // warm-up pass to inherit, so the budget is raised rather than left to flake.
      timeout: 60_000,
 diff --git a/src/app-config/abilities.ts b/src/app-config/abilities.ts
-index 959f628e..d37ccda1 100644
+index e53cf551..0aca7068 100644
 --- a/src/app-config/abilities.ts
 +++ b/src/app-config/abilities.ts
 @@ -2,12 +2,12 @@ import type { AbilityAction, AbilityActor, AbilitySubject, NonSessionAdministrat
@@ -84,7 +94,7 @@ index 959f628e..d37ccda1 100644
  
  /**
   * App-specific fields merged into the framework's AbilitySubject (`AbilitySubject = AppSubjectFields & { … }`).
-@@ -45,27 +45,18 @@ export function anchorSubjectExtras(anchor: string): AppSubjectFields {
+@@ -46,27 +46,18 @@ export function anchorSubjectExtras(anchor: string): AppSubjectFields {
  
  /**
   * The app's per-subject rules, invoked by @sssb/kit/core/abilities.ts's `default:` case (deny by default).
@@ -118,6 +128,26 @@ index 959f628e..d37ccda1 100644
  }
  
  /**
+diff --git a/src/app-config/audit.ts b/src/app-config/audit.ts
+index 3ffca8a1..34394c92 100644
+--- a/src/app-config/audit.ts
++++ b/src/app-config/audit.ts
+@@ -1,10 +1,11 @@
+ /**
+- * The APP's audit-action vocabulary (the seam side of @sssb/kit/db/audit.ts). The framework records its own verbs
+- * (invites, agreement acceptances, webhook lifecycle) whatever this union holds; `item.created` is the app's, written
+- * by the Items route in the transaction that adds the row.
++ * The APP's audit-action vocabulary (the seam side of @sssb/kit/db/audit.ts).
+  *
++ * EMPTY REGISTRATION. This app records no audit verbs of its own, so the union it contributes is
++ * `never` and `AuditAction` collapses to the framework's own verbs. The audit trail still works —
++ * framework mutations (invites, agreement acceptances, webhook lifecycle) record as they always did.
+  * Adding a verb is one union member here plus the `recordAuditEventIn` call in the transaction that makes the change,
+  * and its label in every catalog, nested by its dots: `visit.created` is `auditActions.visit.created`, as
+  * `{ "auditActions": { "visit": { "created": "…" } } }` (the conformance suite fails a verb with none).
+  */
+-export type AppAuditAction = 'item.created'
++export type AppAuditAction = never
 diff --git a/src/app-config/db/rls-proofs.ts b/src/app-config/db/rls-proofs.ts
 index 55a063f6..5f9f27c7 100644
 --- a/src/app-config/db/rls-proofs.ts
@@ -247,14 +277,14 @@ index 55a063f6..5f9f27c7 100644
 -    expect(crafted.items.every((item) => item.title.startsWith(`KP-${stamp}-`))).toBe(true)
  }
 diff --git a/src/app-config/messages.ts b/src/app-config/messages.ts
-index f20afc2b..7e96bb76 100644
+index 8efa9f82..7e96bb76 100644
 --- a/src/app-config/messages.ts
 +++ b/src/app-config/messages.ts
 @@ -7,7 +7,7 @@ import type { MessageTree } from '@sssb/kit/i18n/messages'
   * (disjoint + exhaustive), enforced by the conformance suite's `i18n-partition` check (@sssb/kit/testing), which
   * this app runs against these registrations from src/sssb.conformance.test.ts.
   */
--export const APP_NAMESPACES = ['welcome', 'nav', 'dashboard', 'items', 'personalDataSections'] as const
+-export const APP_NAMESPACES = ['welcome', 'nav', 'dashboard', 'items', 'auditActions', 'personalDataSections'] as const
 +export const APP_NAMESPACES = ['welcome', 'nav', 'dashboard'] as const
  
  /**
@@ -391,10 +421,10 @@ index 1794523d..9fba9ebb 100644
  }
 diff --git a/src/app/api/items/route.test.ts b/src/app/api/items/route.test.ts
 deleted file mode 100644
-index 2d7cd28b..00000000
+index 5dc326fb..00000000
 --- a/src/app/api/items/route.test.ts
 +++ /dev/null
-@@ -1,109 +0,0 @@
+@@ -1,149 +0,0 @@
 -import { beforeEach, describe, expect, test, vi } from 'vitest'
 -import type { AuthUser } from '@sssb/kit/ports/auth'
 -import { noteSessionOrg } from '@sssb/kit/testing/session-org'
@@ -409,11 +439,13 @@ index 2d7cd28b..00000000
 -    orgIdForSlug: vi.fn(),
 -    listItems: vi.fn(),
 -    withTenant: vi.fn(),
+-    recordAuditEventIn: vi.fn(),
 -}))
 -vi.mock('@sssb/kit/adapters/index', () => ({ auth: { requireUser: h.requireUser }, db: { withTenant: h.withTenant } }))
 -vi.mock('@sssb/kit/db/tenant-lookup', () => ({ tenantIdForSlug: h.tenantIdForSlug }))
 -vi.mock('@sssb/kit/db/org-lookup', () => ({ orgIdForSlug: h.orgIdForSlug }))
 -vi.mock('@/domain/db/items', () => ({ listItems: h.listItems }))
+-vi.mock('@sssb/kit/db/audit', () => ({ recordAuditEventIn: h.recordAuditEventIn }))
 -
 -function user(overrides: Partial<AuthUser> = {}): AuthUser {
 -    return {
@@ -504,15 +536,54 @@ index 2d7cd28b..00000000
 -        },
 -    )
 -})
+-
+-describe('POST /api/items', () => {
+-    /** A transaction that answers the insert with a row, as `db.withTenant` hands one to the route. */
+-    const trx = {
+-        insertInto: () => ({
+-            values: () => ({
+-                returning: () => ({ executeTakeFirstOrThrow: () => Promise.resolve({ id: 'item-new', title: 'Fog' }) }),
+-            }),
+-        }),
+-    }
+-
+-    beforeEach(() => {
+-        h.withTenant.mockImplementation((_tenantId: string, work: (t: unknown) => unknown) => work(trx))
+-    })
+-
+-    test('writes the audit row on the transaction that adds the item', async () => {
+-        const response = await post(JSON.stringify({ title: 'Fog' }))
+-
+-        expect(response.status).toBe(200)
+-        expect(await response.json()).toEqual({ item: { id: 'item-new', title: 'Fog' } })
+-        expect(h.recordAuditEventIn).toHaveBeenCalledWith(expect.anything(), trx, {
+-            orgId: 'org-frontline',
+-            actorUserId: 'user-ada',
+-            credential: { kind: 'session', id: null },
+-            action: 'item.created',
+-            subjectType: 'Item',
+-            subjectId: 'item-new',
+-        })
+-    })
+-
+-    test('403 for a restricted member, who may read the items but not add one', async () => {
+-        h.requireUser.mockResolvedValue(user({ role: 'restricted', restricted: true }))
+-
+-        expect((await post(JSON.stringify({ title: 'Fog' }))).status).toBe(403)
+-        expect(h.withTenant).not.toHaveBeenCalled()
+-        expect(h.recordAuditEventIn).not.toHaveBeenCalled()
+-    })
+-})
 diff --git a/src/app/api/items/route.ts b/src/app/api/items/route.ts
 deleted file mode 100644
-index ffb7974a..00000000
+index 963779bd..00000000
 --- a/src/app/api/items/route.ts
 +++ /dev/null
-@@ -1,63 +0,0 @@
+@@ -1,75 +0,0 @@
 -import { auth, db } from '@sssb/kit/adapters/index'
 -import { authorize } from '@sssb/kit/authz/authorize'
 -import { clampKeysetLimit } from '@sssb/kit/core/keyset'
+-import { recordAuditEventIn } from '@sssb/kit/db/audit'
 -import { parseDbKeysetCursor } from '@sssb/kit/db/keyset'
 -import { orgIdForSlug } from '@sssb/kit/db/org-lookup'
 -import { tenantIdForSlug } from '@sssb/kit/db/tenant-lookup'
@@ -563,13 +634,24 @@ index ffb7974a..00000000
 -        // The authorization choke point: restricted members may read items but not author them.
 -        // Throws ForbiddenError → 403 via withPortErrors.
 -        authorize(user, orgId, 'create', { type: 'Item', orgId })
--        const item = await db.withTenant(tenantId, (trx) =>
--            trx
+-        const item = await db.withTenant(tenantId, async (trx) => {
+-            const created = await trx
 -                .insertInto('items')
 -                .values({ tenant_id: tenantId, org_id: orgId, title: title.trim(), created_by_user_id: user.id })
 -                .returning(['id', 'title'])
--                .executeTakeFirstOrThrow(),
--        )
+-                .executeTakeFirstOrThrow()
+-            // The audit row, in the transaction that makes the change: both commit or neither does. A code and an id,
+-            // never what the person typed.
+-            await recordAuditEventIn(db, trx, {
+-                orgId,
+-                actorUserId: user.id,
+-                credential: { kind: 'session', id: null },
+-                action: 'item.created',
+-                subjectType: 'Item',
+-                subjectId: created.id,
+-            })
+-            return created
+-        })
 -        return Response.json({ item })
 -    })
 -}

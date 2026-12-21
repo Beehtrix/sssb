@@ -655,8 +655,8 @@ Then:
 - \`/sssb:upgrade\`: move to a new release; \`/sssb:verify\` and \`/sssb:pre-pr\`: before you push.
 
 Where the plugin is not installed (a headless or cloud agent, say), each command is a file of plain instructions in
-SSSB's repository, at the commit \`.claude/settings.json\` pins:
-\`https://github.com/safeinsights/sssb/blob/<ref>/plugins/sssb/commands/<name>.md\`, \`<ref>\` being that pin.
+SSSB's repository: \`https://github.com/<repo>/blob/<ref>/plugins/sssb/commands/<name>.md\`, with \`<repo>\` and
+\`<ref>\` as \`.claude/settings.json\` declares them for the \`sssb\` marketplace.
 
 ## This workspace
 
