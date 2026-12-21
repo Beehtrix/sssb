@@ -156,7 +156,8 @@ ends as the signal asked.
   retargeted later was already read in full), and over a push to `main`'s whole history, never every branch
   (`.github/scripts/secret-scan-range.sh` picks the range; a pull request's scan fails unless your default branch is
   one the workflow's `on.push.branches` names, which the step's `PUSH_BRANCHES` repeats. If your default branch is not
-  `main`, name it in both: named in `PUSH_BRANCHES` alone, pull requests pass while its pushes go unscanned), then
+  `main`, name it in both: named in `PUSH_BRANCHES` alone, pull requests pass while its pushes go unscanned;
+  `sssb doctor` reports the two lists differing), then
   `sssb check-gitleaks`
   (fetched from the registry at the version range your root `package.json` gives `@sssb/tools`, so no pnpm command runs
   after the scan), which fails a `.gitleaks.toml` holding anything but `[extend]` and entries scoped to
@@ -1714,6 +1715,12 @@ the home org whatever it names).
   that name in every tenant), `roles` (their role in a team, never the restricted flag alone) or `people: true`
   (the app's `secondFactorRequiredFor`, on its abilities seam). Standing in the operator org always covers. Under a
   fixed org source only `people` means anything.
+
+Before go-live, `pnpm exec sssb check-real-env --network`, run from the app with the server's environment, asks the
+Clerk instance itself after the environment's checks pass (safeinsights/sssb#1141). Where a second factor is required
+(`AUTH_SECOND_FACTOR`, or `params.auth.secondFactor` in `apps/<app>/config/params.ts`) it fails when the instance has no
+authenticator-app strategy, since nobody covered could set one up, or when it cannot read the instance; it reports
+`reverification: false` either way. Without `--network` the command reaches no network.
 
 Turning it on needs the Clerk instance's authenticator-app and backup-code strategies, and, in an app generated before
 this setting, the security page out of `(protected)`, the sign-in redirect, the `respond.ts` mapping and the screens'

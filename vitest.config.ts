@@ -51,8 +51,20 @@ const TEST_TIMEOUT_MS = 20_000
 // Locally neither changes (`--silent=false` brings the output back on CI).
 const ON_CI = Boolean(process.env['CI']) && process.env['CI'] !== 'false'
 
+/**
+ * THE PGLITE TEMPLATE (safeinsights/sssb#1111): one `initdb` per run and project (none for `vitest list`), in the global
+ * setup, dumped to a file the setup file hands to `openPglite`, so every pglite a test opens on nothing loads it rather than running `initdb`
+ * itself. Every project that opens pglite takes both: the apps' (their conformance suites open many) and the kit's two.
+ * It is this repository's, not the app preset's (@sssb/tools/vitest).
+ */
+const PGLITE_TEMPLATE = {
+    globalSetup: at('./tests/pglite-template.global.ts'),
+    setupFile: at('./tests/pglite-template.setup.ts'),
+}
+
 const appOptions = (appDir: string) => ({
     alias: { '@sssb/kit': at('./packages/kit/src') },
+    setupFiles: [PGLITE_TEMPLATE.setupFile],
     // The fake LLM adapter resolves fixtures from the working directory, which for `next dev` is the app, but
     // this suite runs from the REPO ROOT, so every project points the adapter at its OWN fixtures (same
     // override shape as APP_DATA_DIR). An app with no fixtures dir simply never asks for one.
@@ -87,7 +99,8 @@ const kitProject = {
         include: ['packages/*/src/**/*.test.{ts,tsx}'],
         // Real-Postgres proofs belong to `pnpm test:contract` (vitest.contract.config.ts), not the unit run.
         exclude: [...configDefaults.exclude, '**/*.contract.test.ts'],
-        setupFiles: [at('./tests/vitest.setup.ts')],
+        setupFiles: [at('./tests/vitest.setup.ts'), PGLITE_TEMPLATE.setupFile],
+        globalSetup: [PGLITE_TEMPLATE.globalSetup],
         // The fake LLM adapter resolves fixtures from the working directory, which for `next dev` is
         // the app — but this suite runs from the REPO ROOT, so it points the adapter at the fixture's
         // own fixtures (same override shape as APP_DATA_DIR).
@@ -119,6 +132,7 @@ const kitPglite05Project = {
         env: { ...kitProject.test.env, PGLITE_POSTGRES_MAJOR: '18' },
         include: [
             'packages/kit/src/adapters/fake/pglite-engine.test.ts',
+            'packages/kit/src/adapters/fake/pglite-template.test.ts',
             'packages/kit/src/adapters/fake/fake-adapters.test.ts',
             'packages/kit/src/db/migrate.test.ts',
             'packages/kit/src/db/rls-coverage.test.ts',
@@ -132,7 +146,13 @@ export default defineConfig(async (): Promise<ViteUserConfig> => ({
         silent: ON_CI ? 'passed-only' : false,
         slowTestThreshold: ON_CI ? 5_000 : 300,
         projects: [
-            ...(await workspaceAppProjects({ root: at('.'), options: appOptions })),
+            ...(await workspaceAppProjects({ root: at('.'), options: appOptions })).map((project) => ({
+                ...project,
+                test: {
+                    ...project.test,
+                    globalSetup: [...[project.test?.globalSetup ?? []].flat(), PGLITE_TEMPLATE.globalSetup],
+                },
+            })),
             kitProject,
             kitPglite05Project,
             {
