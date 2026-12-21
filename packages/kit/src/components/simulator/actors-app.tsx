@@ -15,15 +15,31 @@ import { chipStyle } from './people-app'
  * hands over an already-mounted ActorShell node running inline. A discriminated union keeps the two
  * shapes mutually exclusive rather than an always-both-optional prop bag.
  */
-export type ActorSlot = { id: ActorId; title: string; description: string } & (
-    { iframeSrc: string } | { node: ReactNode }
-)
+export type ActorSlot = {
+    id: ActorId
+    title: string
+    description: string
+    /**
+     * The actor's work, the app's: what it is doing or has done (a list of its jobs, a control per job), shown in its
+     * card below the process UI. Left out, the card holds the process UI alone.
+     */
+    work?: ReactNode
+} & ({ iframeSrc: string } | { node: ReactNode })
 
 export interface ActorsWorldCounts {
     queued: number
     running: number
     completed: number
 }
+
+/**
+ * The world strip above the cards: whether the world holds its counterparties, and what it says of their work. By
+ * default that is the jobs' counts (`counts`, "Queued · Running · Completed"); an app whose actors' work is not those
+ * jobs says it itself, in finished words (`summary`), and may name the hold its own way (`heldLabel`).
+ */
+export type ActorsWorld = { held: boolean; heldLabel?: ReactNode } & (
+    { counts: ActorsWorldCounts; summary?: undefined } | { summary: ReactNode; counts?: undefined }
+)
 
 /**
  * Router-agnostic Simulator Actors tab (ADR-0006 twin lives in @sssb/kit/demo-static): two labeled cards,
@@ -36,9 +52,12 @@ export interface ActorsWorldCounts {
 export function ActorsApp({
     slots,
     world,
+    header,
 }: {
     slots: ActorSlot[]
-    world: { held: boolean; counts: ActorsWorldCounts }
+    world: ActorsWorld
+    /** The app's own header, above the world strip (a world-wide pause, its pace, a word on what the actors stand for). */
+    header?: ReactNode
 }) {
     const t = useTranslations('simulator')
 
@@ -47,6 +66,7 @@ export function ActorsApp({
             <Text size="xs" c="gray.5">
                 {t('actorsHint')}
             </Text>
+            {header === undefined ? null : <Box data-testid="simulator-actors-header">{header}</Box>}
             <Group
                 justify="space-between"
                 wrap="nowrap"
@@ -61,17 +81,19 @@ export function ActorsApp({
                         data-testid="actors-world-held"
                         style={{ background: '#5c3d00', color: '#ffd43b', borderRadius: 999, padding: '2px 10px' }}
                     >
-                        {t('actorsWorldHeld')}
+                        {world.heldLabel ?? t('actorsWorldHeld')}
                     </Text>
                 ) : (
                     <span />
                 )}
-                <Text size="xs" c="gray.3" style={chipStyle}>
-                    {t('actorsWorldCounts', {
-                        queued: world.counts.queued,
-                        running: world.counts.running,
-                        completed: world.counts.completed,
-                    })}
+                <Text size="xs" c="gray.3" style={chipStyle} data-testid="actors-world-summary">
+                    {world.counts === undefined
+                        ? world.summary
+                        : t('actorsWorldCounts', {
+                              queued: world.counts.queued,
+                              running: world.counts.running,
+                              completed: world.counts.completed,
+                          })}
                 </Text>
             </Group>
             {slots.map((slot) => (
@@ -111,6 +133,7 @@ export function ActorsApp({
                                 style={{ width: '100%', height: 320, border: 0, borderRadius: 6, background: '#111' }}
                             />
                         )}
+                        {slot.work === undefined ? null : <Box data-testid={`actor-work-${slot.id}`}>{slot.work}</Box>}
                     </Stack>
                 </Box>
             ))}

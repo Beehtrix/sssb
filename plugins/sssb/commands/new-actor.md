@@ -37,8 +37,9 @@ but an actor there needs routes and a page of the app's own, as the reference ap
 3. **The tick, in the static composition root** `src/demo-static/app.tsx`, modelled on the reference's
    (`https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/src/demo-static/app.tsx`, from `serviceTickFn`
    to `extraTabs`), with `tSimulator = useTranslations('simulator')` and `tActors = useTranslations('actors')`:
-    - **A tick per actor**, `(log: ActorLog) => Promise<void>`, with `ActorLog`, `builderTick` and `serviceTick` from
-      `@sssb/kit/components/simulator/actor-runtime`. Over the jobs subsystem, use the framework's shapes:
+    - **A tick per actor**, `(log: ActorLog, context: ActorTickContext) => Promise<void>`, with `ActorLog`,
+      `ActorTickContext`, `builderTick` and `serviceTick` from `@sssb/kit/components/simulator/actor-runtime`:
+      `context.manual` is true for a Step the operator pressed, false for the loop's own tick, which asked `held` first. Over the jobs subsystem, use the framework's shapes:
       `builderTick(world.builderDriver(serviceManagedOrgSlugs, log), log, tSimulator)` completes queued jobs as a
       build service would (`serviceManagedOrgSlugs` is in `src/app-config/jobs.ts`), and `serviceTick` over
       `world.serviceDriver(...)` claims one team's jobs, keeping a `ServiceMemory` ref you clear in
@@ -46,12 +47,16 @@ but an actor there needs routes and a page of the app's own, as the reference ap
       a surface SSSB doesn't own is a new twin beside it.
     - **The slots**: map `actors` to `ActorSlot` (`@sssb/kit/components/simulator/actors-app`), titled with
       `tActors(titleKey)`, whose `node` is an `ActorShell` (`@sssb/kit/components/simulator/actor-shell`) with
-      `key={id}`, `actor={id}`, `inline`, `startPaused={false}`, `held={() => world.actorHolds[id] ?? false}` and
-      `tick` set to the tick for THAT id (`actor`, `startPaused` and `tick` are required).
+      `key={id}`, `actor={id}`, `inline`, `held={() => world.actorHolds[id] ?? false}` and `tick` set to the tick for
+      THAT id (`actor` and `tick` are required; `startPaused` defaults to false). A pause your app holds over every
+      actor at once is `paused` and `onPausedChange` on each shell: the shells then show it as paused, with Step, rather
+      than held, and Pause and Resume ask your app. An actor's own work (its list, a control per job) is the slot's
+      `work`, shown in its card under the process UI.
     - **The tab's content**: map `tabs` to `SimulatorExtraTab` (`@sssb/kit/components/simulator/simulator-panel`),
       labelled `tSimulator(tab.labelKey)`, with `ActorsApp` (`@sssb/kit/components/simulator/actors-app`) as its
       content (`world={{ held: world.jobsHeld, counts: world.jobCounts }}`), and pass it to `DemoShell` instead of
-      `[]`.
+      `[]`. Actors whose work is not SSSB's jobs say it in your words, `world={{ held, summary }}` (and `heldLabel`), and
+      a header of yours above the strip (that world-wide pause, say) is `ActorsApp`'s `header`.
 
     **Pick each actor's tick by id, exhaustively.** The reference picks with a ternary, so an unrecognised id falls
     through to the other actor's behaviour; typecheck, lint, knip and the unit suite all stay green while a new actor

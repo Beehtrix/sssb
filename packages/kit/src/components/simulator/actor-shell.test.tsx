@@ -1,6 +1,6 @@
 import { MantineProvider } from '@mantine/core'
 import { NextIntlClientProvider } from 'next-intl'
-import { act } from 'react'
+import { act, type ComponentProps } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import enFramework from '../../i18n/messages/en.json'
@@ -86,5 +86,95 @@ describe('ActorShell, held by a tour', () => {
         await mount(tick, 100)
         await act(() => sleep(350))
         expect(tick).toHaveBeenCalled()
+    })
+})
+
+/** Mounts a shell with the props a test gives, and answers a way to render it again with others. */
+async function mountWith(
+    props: Partial<ComponentProps<typeof ActorShell>> & Pick<ComponentProps<typeof ActorShell>, 'tick'>,
+) {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+    const render = (next: typeof props) =>
+        act(async () => {
+            root.render(
+                <NextIntlClientProvider locale="en" messages={enFramework}>
+                    <MantineProvider>
+                        <ActorShell actor="fixture-tug" intervalMs={100} inline {...next} />
+                    </MantineProvider>
+                </NextIntlClientProvider>,
+            )
+        })
+    await render(props)
+    unmounts.push(() => {
+        root.unmount()
+        container.remove()
+    })
+    const press = (testId: string) =>
+        act(async () => document.querySelector<HTMLElement>(`[data-testid="${testId}"]`)!.click())
+    return { render, press }
+}
+
+describe('ActorShell, a tick told how it came', () => {
+    it("is told manual for a Step, and not for the loop's own", async () => {
+        const told: boolean[] = []
+        const tick = vi.fn(async (_log: unknown, context: { manual: boolean }) => void told.push(context.manual))
+        const { press } = await mountWith({ tick, startPaused: false })
+        await act(() => sleep(250))
+        expect(told.length).toBeGreaterThan(0)
+        expect(told.every((manual) => !manual)).toBe(true)
+        await press('actor-toggle')
+        told.length = 0
+        await press('actor-step')
+        await act(() => sleep(20))
+        expect(told).toEqual([true])
+    })
+})
+
+describe("ActorShell, the app's pause", () => {
+    it('follows paused as the app sets it, says Paused, and asks the app on Pause and Resume', async () => {
+        const tick = vi.fn(async () => undefined)
+        const asked: boolean[] = []
+        const onPausedChange = (next: boolean) => void asked.push(next)
+        const { render, press } = await mountWith({ tick, paused: true, onPausedChange })
+        await act(() => sleep(250))
+        expect(tick).not.toHaveBeenCalled()
+        expect(state()).toBe('paused')
+
+        // Resume asks; the app has not let go yet, so the shell stays paused.
+        await press('actor-toggle')
+        expect(asked).toEqual([false])
+        await act(() => sleep(250))
+        expect(tick).not.toHaveBeenCalled()
+
+        // The app lets go: the loop runs.
+        await render({ tick, paused: false, onPausedChange })
+        await act(() => sleep(250))
+        expect(tick).toHaveBeenCalled()
+        expect(state()).not.toBe('paused')
+
+        // The app pauses every shell at once: the loop stops, and Step works, as under the shell's own pause.
+        await render({ tick, paused: true, onPausedChange })
+        const before = tick.mock.calls.length
+        await act(() => sleep(250))
+        expect(tick.mock.calls.length).toBe(before)
+        expect(state()).toBe('paused')
+        await press('actor-step')
+        await act(() => sleep(20))
+        expect(tick.mock.calls.length).toBe(before + 1)
+    })
+
+    it("tells the app of the shell's own pause, without the app holding it", async () => {
+        const asked: boolean[] = []
+        const { press } = await mountWith({
+            tick: async () => undefined,
+            startPaused: false,
+            onPausedChange: (next) => void asked.push(next),
+        })
+        await press('actor-toggle')
+        expect(state()).toBe('paused')
+        expect(asked).toEqual([true])
     })
 })

@@ -157,8 +157,13 @@ export interface DemoWorldOptions {
      * than a physics one. Restored on reset, like every other seeded thing.
      */
     initialMail?: { to: string; subject: string; html: string }[]
-    /** Clears the composition root's OWN rows when the world resets — the twin of wiping `.data/`. */
-    onReset?: () => void
+    /**
+     * Clears the composition root's OWN rows when the world resets — the twin of wiping `.data/`. It may answer a promise
+     * (an app's world of its own that takes a while to rebuild): `resetWorld`, a preset's load and a tour that starts
+     * from a reset wait for it, and the Snapshots tab shows the world busy meanwhile. A rejection is the app's to
+     * report: the world counts the reset done.
+     */
+    onReset?: () => void | Promise<void>
     /**
      * Twin of the seam's optional `jobNotify` export (`@sssb/app-config/jobs`): when each app job kind's terminal
      * state notifies its team's admins. Supplied here, as `inboundHandlers` are, because the seam module imports
@@ -327,6 +332,11 @@ export interface DemoWorld {
      */
     demoFillSources: DemoFillSources
     signOut: () => void
+    /**
+     * The person who signed out last, while nobody is signed in: `null` once anybody signs in, after a reset, and before
+     * anybody has signed out. `DemoShell` hands it to the app's `welcome` and `signedOut` screens, for a "back as …".
+     */
+    signedOutPerson: SeedPerson | null
     saveProfile: (values: { name: string }) => void
 
     // Access gates (the twin of the protected layout's gate evaluation).
@@ -390,7 +400,11 @@ export interface DemoWorld {
     // Notifications.
     notifications: DemoNotification[]
     notifPrefs: Record<string, NotificationPrefRow[]>
-    markNotificationsRead: () => void
+    /**
+     * Marks the signed-in person's unread notifications read: those whose ids `ids` names, or, without it, all of them
+     * (the bell's open). An id of somebody else's notification, or of none, is passed over.
+     */
+    markNotificationsRead: (ids?: readonly string[]) => void
     toggleNotifPref: (kind: NotificationKind, channel: NotificationChannel, enabled: boolean) => void
 
     // Webhook endpoints (the org screen's card).
@@ -463,7 +477,12 @@ export interface DemoWorld {
     featureFlags: FeatureFlag[]
     setFeatureFlag: (flag: string, enabled: boolean) => void
     demoBannerOn: boolean
-    resetWorld: () => void
+    /**
+     * Back to the seed, as the Snapshots tab's reset does. When the app's `onReset` answers a promise, this answers one
+     * too, settled once the app's rows are back (as a preset's load waits for them), so a caller that awaits it starts
+     * from the whole world; otherwise it answers nothing, and the reset is done when it returns. `await` it either way.
+     */
+    resetWorld: () => void | Promise<void>
     /** Load a registered demo preset (@sssb/kit/core/presets.ts): reset, replay its operations, sit down as its
      *  viewpoint. Resolves true once the world is ready; false when no preset has that id, or when the
      *  replay was abandoned (a reset or another load mid-replay) or hit a step it could not perform. */

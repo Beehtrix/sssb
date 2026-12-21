@@ -42,7 +42,7 @@ import { getTenantTheme } from '../theme'
 import { AUDIT_ROUTE, AuditListRoute } from './audit-list-route'
 import { go, matchHashRoute } from './hash-route'
 import { PersonalDataHeldNoticeRoute, PersonalDataOperatorsRoute } from './personal-data-screens'
-import { useTours } from './tour/use-tours'
+import { reloadEndedATour, useTours } from './tour/use-tours'
 import type { DemoWorld } from './contracts'
 
 /**
@@ -113,12 +113,35 @@ export interface DemoShellAppRouteContext {
     kit: DemoShellKit
 }
 
+/** What the app's signed-out screens, `welcome` and `signedOut`, are told. */
+export interface DemoShellSignedOutContext {
+    /** The route, the hash without its `#/`, query included, as `appRoute` reads it: `''` on the welcome route. */
+    route: string
+    /**
+     * Signs that person in through the shell's own path: they land on `route` when SSSB or the app's `appRoute` can show
+     * it for them, and on the dashboard otherwise, as the server's `signin?returnTo=` does. A person with an
+     * authenticator app is not signed in by it: the shell's own code step takes the screen's place, on the same route,
+     * and the person lands once the code is taken (its back button returns to this screen).
+     */
+    signIn: (personId: string) => void
+    /**
+     * The person who just signed out (the world's `signedOutPerson`), for a "back as …": `null` before anybody has, after
+     * a reset, and for a signed-in person, whom the welcome screen is shown to as well.
+     */
+    signedOutPerson: SeedPerson | null
+}
+
 export interface DemoShellProps {
     world: DemoWorld
     locale: Locale
     onLocaleChange: (locale: Locale) => void
-    /** The app's signed-out landing screen — the welcome route, and the fallback for anything unknown. */
-    welcome: ReactNode
+    /**
+     * The app's signed-out landing screen — the welcome route, and the fallback for anything unknown. A function is
+     * rendered as a component (it may use hooks) and told who just signed out and how to sign somebody in
+     * (`DemoShellSignedOutContext`). A reload that ended a tour lands here, whatever route the tour had reached: the
+     * world the tour stood on is gone, and nobody is signed in.
+     */
+    welcome: ReactNode | ((at: DemoShellSignedOutContext) => ReactNode)
     /** The app's primary nav, slotted into the framework header. */
     nav: ReactNode
     /** The app's dashboard. Called ONLY once a person is signed in and no gate blocks them, so it
@@ -153,10 +176,11 @@ export interface DemoShellProps {
      * when SSSB or the app's `appRoute` can show it for them, and on the dashboard otherwise, as the server's
      * `signin?returnTo=` does. A person with an authenticator app is not signed in by it: the shell's own code step
      * takes the screen's place, on the same route, and the person lands on `route` once the code is taken (its back
-     * button returns to this screen). It is rendered as a component, so it may use hooks. The page's chrome is the
-     * app's: it is shown without the app's `frame`, which wraps only signed-in pages.
+     * button returns to this screen). `signedOutPerson` is who just signed out (`DemoShellSignedOutContext`). It is
+     * rendered as a component, so it may use hooks. The page's chrome is the app's: it is shown without the app's
+     * `frame`, which wraps only signed-in pages.
      */
-    signedOut?: (at: { route: string; signIn: (personId: string) => void }) => ReactNode
+    signedOut?: (at: DemoShellSignedOutContext) => ReactNode
     /**
      * The app's page frame, the same component its server's protected layout renders (`AppFrameProps`). Given one, the
      * shell renders it around every page of a signed-in person, SSSB's own screens included, the security page too, but
@@ -249,13 +273,13 @@ function isPage(address: string, route: string): boolean {
 /** The twin of the age the showcase's endpoint and invitation routes ask for. */
 const GRANT_STEP_UP_MINUTES = 10
 
-/** The app's signed-out screen, rendered as a component of its own so that it may use hooks. */
+/** The app's signed-out screen, or its welcome function, rendered as a component of its own so that it may use hooks. */
 function SignedOutSlot({
     render,
     at,
 }: {
-    render: NonNullable<DemoShellProps['signedOut']>
-    at: Parameters<NonNullable<DemoShellProps['signedOut']>>[0]
+    render: (at: DemoShellSignedOutContext) => ReactNode
+    at: DemoShellSignedOutContext
 }) {
     return <>{render(at)}</>
 }
@@ -390,20 +414,43 @@ export function DemoShell({
     const loadSeq = useRef(0)
     function loadPreset(id: string): Promise<boolean> {
         const mine = (loadSeq.current += 1)
+        setResetting(false)
         setBusyPreset(id)
         return world.applyPreset(id).finally(() => {
             if (loadSeq.current === mine) setBusyPreset(null)
         })
     }
+    // A reset whose app rows are still coming back (`onReset` answered a promise): the Snapshots tab shows the world busy,
+    // as for a preset's load, and a later load or reset takes the busy state over, as one load does another's.
+    const [resetting, setResetting] = useState(false)
+    function reset(): Promise<void> {
+        const mine = (loadSeq.current += 1)
+        setBusyPreset(null)
+        setResetting(true)
+        return Promise.resolve(world.resetWorld()).finally(() => {
+            if (loadSeq.current === mine) setResetting(false)
+        })
+    }
+    // A reload that ended a tour (this world lives in the page, so the engine ends it rather than resume it into a world
+    // that is gone) lands on the welcome page, not the tour's address, which would ask a signed-out viewer to sign in.
+    // Read while this first renders: the engine's first effect clears the marker it is read from.
+    const [reloadEnded] = useState(reloadEndedATour)
+    useEffect(() => {
+        if (reloadEnded) go('')
+    }, [reloadEnded])
 
     const tours = useTours({
         // This world lives in the page: a reload rebuilds it from nothing, so a tour must not resume into it (#619).
         worldSurvivesReload: false,
         onSnapshot: async (snapshot) => {
             const start = resolveWorldStart(snapshot, presets)
-            if (start.kind === 'reset') world.resetWorld()
+            // The tour starts once the app's own rows are back too, as from a preset.
+            if (start.kind === 'reset') {
+                await reset()
+                return true
+            }
             if (start.kind === 'preset') return loadPreset(start.preset.id)
-            return start.kind === 'reset'
+            return false
         },
         // The tour stage reads the People tab's own rows and switches through its own path, in memory here.
         stage: {
@@ -547,8 +594,59 @@ export function DemoShell({
         />
     )
 
+    /** The context the app's signed-out screens are given: signing in from them takes the code step's path. */
+    const signedOutAt: DemoShellSignedOutContext = {
+        route,
+        signIn: (pickedId) => {
+            const challenge = world.signIn(pickedId, returnTo(pickedId))
+            const [first, ...rest] = challenge ? challenge.secondFactor : []
+            if (first) setCodeStep({ personId: pickedId, route, factors: [first, ...rest] })
+        },
+        signedOutPerson: world.signedOutPerson,
+    }
+    // Built once a render, so a screen is known as the welcome screen by being this element.
+    const welcomeScreen =
+        typeof welcome === 'function' ? <SignedOutSlot key="welcome" render={welcome} at={signedOutAt} /> : welcome
+
+    const codeStepScreen =
+        codeStep === null ? null : (
+            <SignInScreen
+                legal={legal}
+                body={
+                    <Stack gap="sm">
+                        {codeStep.lockedOut ? (
+                            <Text size="sm" c="red.8" role="alert" data-testid="picker-too-many-attempts">
+                                {tAuth('pickerTooManyAttempts')}
+                            </Text>
+                        ) : null}
+                        <SecondFactorStep
+                            key={codeStep.personId}
+                            factors={codeStep.factors}
+                            // Whose code the demo fill types: the person being signed in, who has no session yet.
+                            person={codeStep.personId}
+                            // The simulated world offers an authenticator and backup codes, neither of which is sent.
+                            onSend={() => Promise.resolve(false)}
+                            onVerify={async (kind, code) => {
+                                const result = await world.verifySignIn(
+                                    codeStep.personId,
+                                    kind,
+                                    code,
+                                    returnTo(codeStep.personId),
+                                )
+                                // The step stays, with the notice the picker shows, and the person can go back.
+                                if (result === 'too-many-attempts') setCodeStep({ ...codeStep, lockedOut: true })
+                                return result === true
+                            }}
+                            onBack={() => setCodeStep(null)}
+                        />
+                    </Stack>
+                }
+            />
+        )
+
     const screen = (() => {
-        if (path === '') return welcome
+        // A sign-in the welcome screen began, for a person with an authenticator app: their code, on the same route.
+        if (path === '') return person === null && codeStepScreen !== null ? codeStepScreen : welcomeScreen
 
         const accepting = matchHashRoute('accept-invite/:id', route)
         if (accepting) {
@@ -581,56 +679,9 @@ export function DemoShell({
 
         if (!person) {
             if (!signedOut || path === 'signin') return signInScreen
-            if (codeStep) {
-                return (
-                    <SignInScreen
-                        legal={legal}
-                        body={
-                            <Stack gap="sm">
-                                {codeStep.lockedOut ? (
-                                    <Text size="sm" c="red.8" role="alert" data-testid="picker-too-many-attempts">
-                                        {tAuth('pickerTooManyAttempts')}
-                                    </Text>
-                                ) : null}
-                                <SecondFactorStep
-                                    key={codeStep.personId}
-                                    factors={codeStep.factors}
-                                    // Whose code the demo fill types: the person being signed in, who has no session yet.
-                                    person={codeStep.personId}
-                                    // The simulated world offers an authenticator and backup codes, neither of which is sent.
-                                    onSend={() => Promise.resolve(false)}
-                                    onVerify={async (kind, code) => {
-                                        const result = await world.verifySignIn(
-                                            codeStep.personId,
-                                            kind,
-                                            code,
-                                            returnTo(codeStep.personId),
-                                        )
-                                        // The step stays, with the notice the picker shows, and the person can go back.
-                                        if (result === 'too-many-attempts')
-                                            setCodeStep({ ...codeStep, lockedOut: true })
-                                        return result === true
-                                    }}
-                                    onBack={() => setCodeStep(null)}
-                                />
-                            </Stack>
-                        }
-                    />
-                )
-            }
-            return (
-                <SignedOutSlot
-                    render={signedOut}
-                    at={{
-                        route,
-                        signIn: (pickedId) => {
-                            const challenge = world.signIn(pickedId, returnTo(pickedId))
-                            const [first, ...rest] = challenge ? challenge.secondFactor : []
-                            if (first) setCodeStep({ personId: pickedId, route, factors: [first, ...rest] })
-                        },
-                    }}
-                />
-            )
+            if (codeStepScreen !== null) return codeStepScreen
+            // Keyed apart from the welcome function's slot: the two are different components, each with its own hooks.
+            return <SignedOutSlot key="signed-out" render={signedOut} at={signedOutAt} />
         }
         // Before the gates and every screen of the app's: nothing but the security screen is theirs yet.
         if (pending) {
@@ -694,7 +745,7 @@ export function DemoShell({
         const at = { activeOrg: activeOrgSlug, kit }
         switch (activity ? 'org' : path) {
             case 'signin':
-                return welcome
+                return welcomeScreen
             case 'dashboard':
                 return dashboard(person)
             // The app is asked first for the account pages, which its page may hold the shell's screen in.
@@ -778,7 +829,7 @@ export function DemoShell({
                 )
             }
             default:
-                return appRoute?.(route, person, at) ?? welcome
+                return appRoute?.(route, person, at) ?? welcomeScreen
         }
     })()
 
@@ -794,7 +845,7 @@ export function DemoShell({
     // serves outside its protected layout: the welcome screen (the welcome route, sign-in, and a route that is no page, as
     // the server's not-found page is) and accepting an invitation. The security page is framed once the session counts,
     // as the server's `(account)` layout frames it; a pending session gets it bare, never remounted while pending.
-    const outsideProtected = screen === welcome || matchHashRoute('accept-invite/:id', route) !== null
+    const outsideProtected = screen === welcomeScreen || matchHashRoute('accept-invite/:id', route) !== null
     const framed = person !== null && !pending && (frame === undefined || !outsideProtected)
     const demoBanner = world.demoBannerOn ? <DemoBanner /> : null
     const advisory =
@@ -998,7 +1049,8 @@ export function DemoShell({
                     runServerErrorScenario={runServerErrorScenario}
                     snapshots={{
                         snapshots: undefined,
-                        onReset: world.resetWorld,
+                        onReset: () => void reset(),
+                        busy: resetting,
                         flags: world.featureFlags,
                         onToggleFlag: world.setFeatureFlag,
                         agreements: world.agreements.map((a) => ({

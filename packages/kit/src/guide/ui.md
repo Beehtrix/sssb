@@ -51,6 +51,12 @@ Read this before writing a screen, a page, copy, the theme, the page frame, time
   node rendered inside its theme provider on every screen. Layers by z-index: Mantine's own at 100 to 400 (app, modal,
   popover, overlay); the Simulator (pill, panel, coachmark) and the demo badge at 1000; a running tour at 1100 to 1300.
   Keep yours below 1000, so the Simulator and a tour stay on top.
+- The static demo's world has seams for a demo of your own, so it needs no copy of its own state. `DemoShell`'s
+  `welcome` may be a function, rendered as a component, told who just signed out (`signedOutPerson`) and given a
+  `signIn`, as `signedOut` is, for a "back as …"; a reload that ended a tour lands on it. `useDemoWorld({ onReset })`
+  may answer a promise, for a world of yours that takes a while to rebuild: `resetWorld()` then answers one, and a
+  preset's load, a tour that starts from a reset and the Snapshots tab wait for it. `markNotificationsRead(ids)` reads
+  the notices it names, and every one without ids.
 - Screens are router-agnostic: they live in `src/components`, and the files under `src/app` are thin wrappers with no
   logic, so the `file://` static demo still builds.
 - The signed-in page frame (the header, a sidebar, whatever surrounds the page) is one component,
