@@ -321,7 +321,7 @@ E2E_WORKERS=<n>` gives each Playwright worker a server and a world of its own (`
   path, script, `sssb` command, `@sssb/kit` subpath or rule id one names that a generated workspace lacks. Maintainer-only, in `.claude/commands/`:
   `/new-kit-port` (a framework port in `packages/kit`), `/record-fixtures`, `/branch-review`, `/sub-review`,
   `/repo-health`, `/backlog-triage`, `/adoption-probe` (what adopting this commit costs a coding agent, before each
-  release: `.changeset/README.md`, "Before a release").
+  minor release: `.changeset/README.md`, "Before a release").
 - Record important lessons and unplanned decisions as a file each: `docs/build-notes/<yyyy-mm-dd>-<slug>.md` and
   `docs/decisions/<yyyy-mm-dd>-<slug>.md`, opening with the entry's `# Title`, then a line with its date, branch and
   issue (`tests/docs/records.test.ts` checks the name and the one heading). Never append to `docs/build-notes.md` or `docs/decision-log.md`:
