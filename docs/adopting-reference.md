@@ -785,6 +785,38 @@ would remount it, and with it every screen's state and the Simulator's tour engi
 remount resumes its step on the new mount, as after a reload, since only one engine drives the cursor on a page
 (safeinsights/sssb#516); the state the step's script had built on screen is gone.
 
+**A demo that has outgrown one file.** Find what grew first. Two cuts help when the weight is something you want:
+
+- **Ship only the icons you use.** SSSB depends on no icon set. One you add and look up by name (`icons[name]`, a JSON
+  collection) goes into the single file whole. Have a script write a module of just the icons your app names, commit
+  what it writes, and import that.
+- **Build a second, "lite" file** that leaves out one heavy part, for where size matters (a mail attachment, say). Put
+  the part behind a module of its own, import it everywhere by one `@/…` specifier, and swap that for a stand-in in a
+  second config, `apps/<app>/vite.demo-lite.config.ts`:
+
+    ```ts
+    import path from 'node:path'
+    import { staticDemoConfig } from '@sssb/tools/vite'
+
+    export default staticDemoConfig({ appDir: __dirname }).then((config) => ({
+        ...config,
+        resolve: {
+            ...config.resolve,
+            alias: {
+                '@/components/report-chart': path.join(__dirname, 'src/demo-static/report-chart-lite.tsx'),
+                ...config.resolve?.alias,
+            },
+        },
+        build: { ...config.build, outDir: path.join(__dirname, 'dist-demo-lite') },
+    }))
+    ```
+
+    The entry has to come **before** the preset's own, since its `@` alias answers for every `@/…` specifier: passed as
+    `staticDemoConfig`'s `alias` option, which is added after `@`, it does nothing and says nothing. Keep your demo
+    config's other options (`tours: false`, say), run it from a script of its own, and add `dist-demo-lite/` to
+    `.gitignore`. `check:demo-size` measures `dist-demo/index.html` alone: the full demo keeps its
+    budget, and nothing gates the lite file's size, so look at it when the heavy part changes.
+
 **Why the seam holds for an app SSSB has never seen**: in SSSB's repository, `apps/starter/tsconfig.json` includes
 the whole of `packages/kit/src` (minus tests and stories), so `pnpm typecheck` there compiles the ENTIRE framework
 against the starter's registrations — a framework module that assumed the showcase's tables or
