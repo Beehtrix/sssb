@@ -13,4 +13,6 @@ in `config/params.ts` as `params.auth.personalTokens`, and exports it from `src/
 `personalTokens`, which every mint and the static demo read.
 
 **To adopt.** Nothing, to keep SSSB's own cap. To set one, take the three changes from the starter at this release
-(the entry "A deployment cap on a person's live personal API tokens, and revoking them on your own transaction").
+(`apps/starter/config/personal-tokens.ts`, new, into `apps/<app>/config/`, and the `personalTokens` lines of
+`apps/starter/config/params.ts` and `apps/starter/src/app-config/identity.ts`), then set your values (the entry "A
+deployment cap on a person's live personal API tokens, and revoking them on your own transaction").
