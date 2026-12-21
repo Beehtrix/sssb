@@ -81,10 +81,15 @@ describe('secretScanBranchReport', () => {
         expect(result.text).toContain('on.push.branches names trunk, which PUSH_BRANCHES does not')
     })
 
-    it('reports an empty PUSH_BRANCHES', () => {
-        expect(said(workflow(push('branches: [main]'), '')).text).toContain(
-            'on.push.branches names main, which PUSH_BRANCHES does not',
-        )
+    it.each([
+        ['a branches list', push('branches: [main]'), ''],
+        ['every branch', 'on: push', ''],
+        ['every branch, an empty string', 'on: [push, pull_request]', '""'],
+        ['no push trigger', 'on: [pull_request]', ''],
+    ])('reports an empty PUSH_BRANCHES under %s: the range script fails every pull request on it', (_, on, value) => {
+        const result = said(workflow(on, value))
+        expect(result.status).toBe('report')
+        expect(result.text).toContain("PUSH_BRANCHES's first line names no branch, so every pull request's scan fails")
     })
 
     it.each([
@@ -215,6 +220,13 @@ describe('secretScanBranchReport', () => {
     it('prints no control character a workflow holds', () => {
         const result = said(workflow(push('branches: [main]'), '"main \\e[2Ktrunk"'))
         expect(result.text).toContain('?[2Ktrunk')
+        expect(result.text).not.toContain('\u001b')
+    })
+
+    it('prints no control character a job id holds', () => {
+        const text = workflow(push('branches: [main]'), 'main trunk').replace('    secret-scan:', '    "scan\\e[2K":')
+        const result = said(text)
+        expect(result.text).toContain('(job scan?[2K)')
         expect(result.text).not.toContain('\u001b')
     })
 

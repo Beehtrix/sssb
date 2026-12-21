@@ -129,7 +129,7 @@ function readWorkflow(file, text) {
     for (const why of skips) unread(why)
 
     for (const { where, value } of declared) {
-        const at = `${file} (${where})`
+        const at = `${file} (${shown([where])})`
         if (typeof value === 'string' && value.includes('${{')) {
             unread(`${VARIABLE} is an expression`)
             continue
@@ -142,10 +142,11 @@ function readWorkflow(file, text) {
         const problems = []
         if (rest.some((line) => line.trim() !== ''))
             problems.push(`${at}: ${VARIABLE} has a second line, and the scan reads only the first`)
-        if (trigger.kind === 'absent' || trigger.kind === 'none') {
-            problems.push(
-                `${at}: ${VARIABLE} names ${shown(named) || 'nothing'}, but no push to a branch runs this workflow`,
-            )
+        if (named.length === 0) {
+            // The range script fails a pull request's scan on an empty list, whatever pushes run the workflow.
+            problems.push(`${at}: ${VARIABLE}'s first line names no branch, so every pull request's scan fails`)
+        } else if (trigger.kind === 'absent' || trigger.kind === 'none') {
+            problems.push(`${at}: ${VARIABLE} names ${shown(named)}, but no push to a branch runs this workflow`)
         } else if (trigger.kind === 'branches') {
             const unscanned = named.filter((name) => !trigger.branches.includes(name))
             const unnamed = trigger.branches.filter((name) => !named.includes(name))
