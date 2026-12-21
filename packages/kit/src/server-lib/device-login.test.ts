@@ -36,6 +36,15 @@ vi.mock('./second-factor', () => ({
     },
 }))
 
+/** The identity seam's `personalTokens`, the deployment's cap: undefined declares none. */
+const capSeam = vi.hoisted(() => ({ value: undefined as unknown }))
+vi.mock('@sssb/app-config/identity', async (original) => ({
+    ...(await original<Record<string, unknown>>()),
+    get personalTokens() {
+        return capSeam.value
+    },
+}))
+
 const handlers = await import('./device-login-handlers')
 const { deviceNetworkKey } = await import('./device-login')
 const { requirePersonCaller } = await import('./person-caller')
@@ -62,6 +71,7 @@ beforeEach(async () => {
     h.covers = false
     h.stepUp = null
     h.member = { role: 'member', restricted: false } as MemberStanding
+    capSeam.value = undefined
 })
 
 function post(handler: (request: Request) => Promise<Response>, path: string, body: unknown, headers = {}) {
@@ -202,6 +212,25 @@ describe('the device login, end to end', () => {
             marks.push(stored.second_factor)
         }
         expect(marks).toEqual([false, false, true])
+    })
+
+    test("collecting applies the deployment's cap, under either policy (safeinsights/sssb#1075)", async () => {
+        const collect = async () => {
+            const started = await start()
+            const decision = { userCode: started.userCode, approve: true, label: 'sandbox', expiresInDays: 30 }
+            expect((await decide({ ...decision, team: 'depot' })).status).toBe(200)
+            await rewind(started.deviceCode)
+            return poll(started.deviceCode)
+        }
+        capSeam.value = { maxLivePerPerson: 1 }
+        expect((await collect()).status).toBe(200)
+        const refused = await collect()
+        expect(refused.status).toBe(409)
+        expect(await refused.json()).toEqual({ error: 'too-many' })
+        capSeam.value = { maxLivePerPerson: 1, onCap: 'revoke-least-recently-used' }
+        expect((await collect()).status).toBe(200)
+        const listed = await listOwnPersonalTokens(harbor, h.user!.id)
+        expect(listed.map((t) => t.revokedReason)).toEqual([null, 'cap'])
     })
 
     test('polling within the interval is slow_down', async () => {

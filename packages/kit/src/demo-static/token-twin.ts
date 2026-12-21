@@ -1,4 +1,5 @@
 import { exportRow } from '../core/personal-data-copy'
+import { DEFAULT_PERSONAL_TOKEN_CAP, type PersonalTokenCap } from '../core/personal-token-cap'
 import type { PersonalTokenRevokedReason, PersonalTokenRow } from '../db/personal-tokens'
 
 /**
@@ -105,21 +106,33 @@ export interface MintDemoToken {
     nowMs: number
     /** This mint's place in its world: 1 for the first. */
     seq: number
+    /**
+     * The deployment's cap on the person's live tokens in the team (the identity seam's `personalTokens`, the server's
+     * `issuePersonalToken`), at most {@link DEMO_TOKENS_MAX_LIVE}; absent, SSSB's own, refused past it.
+     */
+    cap?: PersonalTokenCap
 }
 
-/** The rows with a new token, its text (shown once), and the row. Throws {@link DemoTokenRefusedError}. */
+/**
+ * The rows with a new token, its text (shown once), the row, and the tokens the mint revoked to make room under the
+ * cap's `revoke-least-recently-used` (reason `cap`; the least recently used first, which in the demo, where no token is
+ * ever used, is the earliest made). Throws {@link DemoTokenRefusedError}.
+ */
 export function mintDemoToken(
     rows: readonly DemoToken[],
     input: MintDemoToken,
-): { rows: readonly DemoToken[]; text: string; row: DemoToken } {
+): { rows: readonly DemoToken[]; text: string; row: DemoToken; revoked: DemoToken[] } {
     const refused = checkDemoTokenInput(input.label, input.expiresInDays)
     if (refused) throw new DemoTokenRefusedError(refused)
     const label = demoTokenLabel(input.label)!
     const days = input.expiresInDays as number | null
+    const cap = input.cap ?? DEFAULT_PERSONAL_TOKEN_CAP
+    const maxLive = Math.min(cap.maxLive, DEMO_TOKENS_MAX_LIVE)
     const mine = rows.filter((row) => row.personId === input.personId && row.orgSlug === input.orgSlug)
     const dayAgo = input.nowMs - DAY_MS
+    const live = mine.filter((row) => isLive(row, input.nowMs))
     if (
-        mine.filter((row) => isLive(row, input.nowMs)).length >= DEMO_TOKENS_MAX_LIVE ||
+        (cap.onCap === 'refuse' && live.length >= maxLive) ||
         mine.filter((row) => new Date(row.createdAt).getTime() > dayAgo).length >= DEMO_TOKENS_MAX_DAILY
     ) {
         throw new DemoTokenRefusedError('too-many')
@@ -136,7 +149,25 @@ export function mintDemoToken(
         revokedAt: null,
         revokedReason: null,
     }
-    return { rows: [...rows, row], text: demoTokenText(input.seq), row }
+    // The most recently used first (the server's order: last use, else when it was made; then the later mint), so the
+    // ones past the cap, the new token holding its first place, are the least recently used.
+    const byRecency = [...live].sort(
+        (a, b) => recencyOf(b) - recencyOf(a) || b.createdAt.localeCompare(a.createdAt) || b.seq - a.seq,
+    )
+    const ending = new Set(cap.onCap === 'revoke-least-recently-used' ? byRecency.slice(maxLive - 1) : [])
+    const revoked: DemoToken[] = []
+    const next = rows.map((r) => {
+        if (!ending.has(r)) return r
+        const ended: DemoToken = { ...r, revokedAt: new Date(input.nowMs).toISOString(), revokedReason: 'cap' }
+        revoked.push(ended)
+        return ended
+    })
+    return { rows: [...next, row], text: demoTokenText(input.seq), row, revoked }
+}
+
+/** When a token was last used, or made if it never was, in milliseconds: what "least recently used" orders by. */
+function recencyOf(token: DemoToken): number {
+    return new Date(token.lastUsedAt ?? token.createdAt).getTime()
 }
 
 /** Revokes the person's own live-or-expired token `id` (reason `owner`); null for any other, as the server answers one way. */

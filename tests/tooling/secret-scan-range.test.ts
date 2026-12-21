@@ -44,8 +44,13 @@ function commit(dir: string, subject: string, file: string, text: string | null)
     return git(dir, 'rev-parse', 'HEAD')
 }
 
+/** The script's answer for `env`, run in `dir`; PUSH_BRANCHES is `main` unless `env` says otherwise. */
 function range(dir: string, env: Record<string, string>) {
-    const result = spawnSync('bash', [SCRIPT], { cwd: dir, encoding: 'utf8', env: { ...GIT_ENV, ...env } })
+    const result = spawnSync('bash', [SCRIPT], {
+        cwd: dir,
+        encoding: 'utf8',
+        env: { ...GIT_ENV, PUSH_BRANCHES: 'main', ...env },
+    })
     return { status: result.status, out: result.stdout, err: result.stderr }
 }
 
@@ -141,6 +146,52 @@ describe('secret-scan-range.sh', () => {
         expect(walk(dir, out.trim())).toEqual(['on top innocent', 'stacked base leaks'])
     })
 
+    // A default branch the push trigger does not name is never scanned on a push (safeinsights/sssb#902): a workspace
+    // whose default branch was renamed, with `on.push.branches` left at `main`, would see every pull request's scan green
+    // and its default branch's own pushes never scanned at all.
+    it('pull_request: fails, printing no range, unless the default branch is one whose pushes run the scan', () => {
+        const { dir, base, head } = repository()
+        git(dir, 'update-ref', 'refs/remotes/origin/trunk', base)
+        const cases: [string, string, string, string | undefined][] = [
+            ['the default branch named', 'main', 'main', undefined],
+            ['the default branch among others', 'main', 'integration int-* main', undefined],
+            ['extra spaces', 'main', '  main  ', undefined],
+            ['a renamed default branch', 'trunk', 'main', 'the default branch (trunk) is not one whose pushes'],
+            ['a pattern, never matched against it', 'trunk', 'tru* t*', 'the default branch (trunk) is not one'],
+            ['a name it only begins', 'main', 'main-x mai', 'the default branch (main) is not one'],
+            ['unset', 'main', '', 'PUSH_BRANCHES is unset'],
+            ['spaces only', 'main', '   ', 'PUSH_BRANCHES is unset'],
+        ]
+        for (const [label, defaultBranch, pushBranches, message] of cases) {
+            const { status, out, err } = range(dir, {
+                EVENT_NAME: 'pull_request',
+                DEFAULT_BRANCH: defaultBranch,
+                HEAD_SHA: head,
+                PUSH_BRANCHES: pushBranches,
+            })
+            if (message === undefined) {
+                expect(status, label).toBe(0)
+                expect(out, label).toBe(`${base}..${head}\n`)
+            } else {
+                expect(status, label).toBe(1)
+                expect(out, label).toBe('')
+                expect(err, label).toContain(message)
+            }
+        }
+        // a pattern is read as it is written, never globbed against the checkout's files: here `t*` would become `trunk`
+        writeFileSync(path.join(dir, 'trunk'), '')
+        const globbed = range(dir, {
+            EVENT_NAME: 'pull_request',
+            DEFAULT_BRANCH: 'trunk',
+            HEAD_SHA: head,
+            PUSH_BRANCHES: 'main t*',
+        })
+        expect(globbed.status).toBe(1)
+        expect(globbed.err).toContain('the default branch (trunk) is not one')
+        // a push is scanned whatever the variable says: the trigger, not the script, chose the branch
+        expect(range(dir, { EVENT_NAME: 'push', PUSH_BRANCHES: '' }).out).toBe('HEAD\n')
+    })
+
     it('fails, printing no range, for a head or default branch it cannot use', () => {
         const { dir, base, head } = repository()
         const missing = 'f'.repeat(40)
@@ -200,7 +251,15 @@ describe('the secret-scan step of checks.yml', () => {
             EVENT_NAME: '${{ github.event_name }}',
             DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}',
             HEAD_SHA: '${{ github.event.pull_request.head.sha }}',
+            PUSH_BRANCHES: 'main integration int-*',
         })
+    })
+
+    it('hands the script the branches its push trigger names, the default branch among them', () => {
+        const text = readFileSync(path.join(ROOT, '.github/workflows/checks.yml'), 'utf8')
+        const workflow = parseYaml(text) as { on: { push: { branches: string[] } } }
+        expect(step(text).env?.PUSH_BRANCHES).toBe(workflow.on.push.branches.join(' '))
+        expect(workflow.on.push.branches).toContain('main')
     })
 
     it('runs on the events the script has a range for, and no others', () => {

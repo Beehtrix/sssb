@@ -56,7 +56,9 @@ export const FRAMEWORK_AUDIT_ACTIONS = [
     // the token's id, in the team it acts in: minted (detail `owner`, the person it acts as, and `expires`, `set` or
     // `never`), and revoked (detail `owner` and `reason`: `owner`, the person revoked it; `standing`, they were no longer
     // a member of its team when it was next used, written by `system:personal-tokens`; `member-removed`, a manager took
-    // them out of the team). Never the token or its label.
+    // them out of the team; `restore`, a database restore was detected; `second-factor`, it was minted without a second
+    // factor the deployment now requires; `cap`, a mint past the deployment's cap made room; `app`, the app revoked it on
+    // its own transaction, with the app's `code` beside it). Never the token or its label.
     'personal-token.created',
     'personal-token.revoked',
     // A person approved a command-line login in the browser (safeinsights/sssb#108, ../server-lib/cli-login.ts): subject

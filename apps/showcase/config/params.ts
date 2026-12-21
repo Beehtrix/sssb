@@ -1,3 +1,4 @@
+import { personalTokens } from './personal-tokens'
 import { ports } from './ports'
 import { theme } from './theme'
 
@@ -68,6 +69,8 @@ export const params = {
         // `src/app-config/server.ts`, which may read these parameters, or from the abilities seam); 'off': nobody
         // is, for an app that names people from a table of its own.
         peopleDirectory: 'sign-in' as const,
+        // The cap on a person's live personal API tokens in a team, and what a mint at it does (./personal-tokens.ts).
+        personalTokens,
     },
     ui: {
         // The deployment's display time zone, an IANA name such as 'America/Chicago'; SssbApp sets DISPLAY_TIME_ZONE

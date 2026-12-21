@@ -154,7 +154,10 @@ ends as the signal asked.
   `secret-scan` runs gitleaks with your `.gitleaks.toml` over every commit a pull request would bring to your default
   branch (measured from that branch, not the pull request's base, so a pull request opened into another branch and
   retargeted later was already read in full), and over a push to `main`'s whole history, never every branch
-  (`.github/scripts/secret-scan-range.sh` picks the range), then `sssb check-gitleaks`
+  (`.github/scripts/secret-scan-range.sh` picks the range; a pull request's scan fails unless your default branch is
+  one the workflow's `on.push.branches` names, which the step's `PUSH_BRANCHES` repeats. If your default branch is not
+  `main`, name it in both: named in `PUSH_BRANCHES` alone, pull requests pass while its pushes go unscanned), then
+  `sssb check-gitleaks`
   (fetched from the registry at the version range your root `package.json` gives `@sssb/tools`, so no pnpm command runs
   after the scan), which fails a `.gitleaks.toml` holding anything but `[extend]` and entries scoped to
   one value and one rule, fails a `.gitleaksignore`, and proves each entry with gitleaks: the value is skipped and a
@@ -166,10 +169,13 @@ ends as the signal asked.
   font and `.bin` files, and more), so `sssb check-gitleaks --range` reads the same range again with the same rules,
   shipped in `@sssb/tools` without that path list, and your own entries: only your root `.gitleaks.toml` is skipped,
   whose regexes are the values it allows. It also pulls text stored as UTF-16 or UTF-32, which the scan cannot read as
-  committed, out of the same diff and reads it. Neither reads a compressed file (gzip; a stored zip or tar is read) or
-  a value in a file name, a commit message or an author. The range script and the
+  committed, out of the same diff and reads it. Neither reads a compressed file (gzip; a stored zip or tar is read),
+  a value in a file name, a commit message or an author, a Git LFS object (the diff holds only its pointer), a
+  submodule's contents, or an encoding gitleaks does not decode (a
+  reversed or rot13 string, say; base64 and hex are decoded). The range script and the
   workflow run as the pull request writes them, so review a change under `.github/` as you would the workflow itself:
-  `CODEOWNERS` is the place to require it.
+  `CODEOWNERS` is the place to require it (the generated one owns every path, and a ruleset or branch protection that
+  requires review from Code Owners enforces it).
 - **The owner files**, from `--repo` and `--owner`: `CODEOWNERS`, `SECURITY.md` (your own short policy, which
   points at SSSB only for a root cause in a shape SSSB gave the app), `CODE_OF_CONDUCT.md`, and under
   `.github/ISSUE_TEMPLATE/` a two-field bug form and a `config.yml` linking the security advisory form.
@@ -606,26 +612,26 @@ The framework never imports your code directly; it imports the registration seam
 a lint fence enforces the direction. Each module there is the app-side half of one capability. The
 "empty" column is what `apps/starter` registers — read it as the off switch for that capability:
 
-| Seam module                                   | You register                                                                                                        | Empty looks like                                    |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| `abilities.ts`                                | subject types + staff org + credential kinds + person and machine (`appMachineAbilityRules`) rules                  | (starter registers one)                             |
-| `db/schema.ts`, `db/migrations/`              | your tables (`AppTables`) + migrations named `NNNN_name`, four digits, numbered ≥ 1001                              | (starter registers one)                             |
-| `db/rls-proofs.ts`                            | tenant-isolation proofs for those tables                                                                            | an empty async body                                 |
-| `personal-data.ts`                            | the personal-data policy, and every table classified: what erasure does to the tables that name a person (required) | `tables: []`, `noPersonalData: [...]`, `covers: []` |
-| `jobs.ts`                                     | your background job kinds + handlers                                                                                | `[] as const`, `{}`                                 |
-| `digest.ts`                                   | the rows the framework's scheduled digest summarizes                                                                | `async () => []`                                    |
-| `actors.ts`                                   | your simulated counterparties for dev/demo                                                                          | `actors = []`, `type ActorId = never`               |
-| `simulator.ts`                                | your extra Simulator tabs + feature flags                                                                           | `flags = []`                                        |
-| `presets.ts`                                  | demo presets (`/sssb:new-preset`): starting worlds every host can load, and your own kinds' definitions             | `presets = []`, `appPresetOperations = []`          |
-| `preset-operations.ts`                        | server halves of your own preset operation kinds (`/sssb:new-preset-operation`)                                     | `{}`                                                |
-| `tours.ts`                                    | scripted Simulator walkthroughs of your product                                                                     | `tours = []` (no Tours tab)                         |
-| `notifications.ts`, `webhooks.ts`, `audit.ts` | your event vocabularies                                                                                             | `[] as const` / `never`                             |
-| `inbound-email.ts`                            | your `<tenant>.<org>+<slug>@domain` email handlers                                                                  | `{}`                                                |
-| `server.ts`                                   | what SSSB asks on the server alone, may read your parameters: `peopleDirectoryRecords`, `auditRetentionDays`        | `export {}`                                         |
-| `assistant.ts`                                | your LLM tools + system prompt                                                                                      | omit the module and its route                       |
-| `messages.ts`                                 | your i18n namespaces + catalog loader (partitioned)                                                                 | (every app registers some)                          |
-| `identity.ts`                                 | `APP_SLUG`, re-exported from the app's app config; optionally `themeTokens` ("The deployment's theme")              | (every app registers it)                            |
-| `seed.ts`                                     | your seed data re-export                                                                                            | (every app registers it)                            |
+| Seam module                                   | You register                                                                                                                                                                                                                  | Empty looks like                                    |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| `abilities.ts`                                | subject types + staff org + credential kinds + person and machine (`appMachineAbilityRules`) rules                                                                                                                            | (starter registers one)                             |
+| `db/schema.ts`, `db/migrations/`              | your tables (`AppTables`) + migrations named `NNNN_name`, four digits, numbered ≥ 1001                                                                                                                                        | (starter registers one)                             |
+| `db/rls-proofs.ts`                            | tenant-isolation proofs for those tables                                                                                                                                                                                      | an empty async body                                 |
+| `personal-data.ts`                            | the personal-data policy, and every table classified: what erasure does to the tables that name a person (required)                                                                                                           | `tables: []`, `noPersonalData: [...]`, `covers: []` |
+| `jobs.ts`                                     | your background job kinds + handlers                                                                                                                                                                                          | `[] as const`, `{}`                                 |
+| `digest.ts`                                   | the rows the framework's scheduled digest summarizes                                                                                                                                                                          | `async () => []`                                    |
+| `actors.ts`                                   | your simulated counterparties for dev/demo                                                                                                                                                                                    | `actors = []`, `type ActorId = never`               |
+| `simulator.ts`                                | your extra Simulator tabs + feature flags                                                                                                                                                                                     | `flags = []`                                        |
+| `presets.ts`                                  | demo presets (`/sssb:new-preset`): starting worlds every host can load, and your own kinds' definitions                                                                                                                       | `presets = []`, `appPresetOperations = []`          |
+| `preset-operations.ts`                        | server halves of your own preset operation kinds (`/sssb:new-preset-operation`)                                                                                                                                               | `{}`                                                |
+| `tours.ts`                                    | scripted Simulator walkthroughs of your product                                                                                                                                                                               | `tours = []` (no Tours tab)                         |
+| `notifications.ts`, `webhooks.ts`, `audit.ts` | your event vocabularies                                                                                                                                                                                                       | `[] as const` / `never`                             |
+| `inbound-email.ts`                            | your `<tenant>.<org>+<slug>@domain` email handlers                                                                                                                                                                            | `{}`                                                |
+| `server.ts`                                   | what SSSB asks on the server alone, may read your parameters: `peopleDirectoryRecords`, `auditRetentionDays`                                                                                                                  | `export {}`                                         |
+| `assistant.ts`                                | your LLM tools + system prompt                                                                                                                                                                                                | omit the module and its route                       |
+| `messages.ts`                                 | your i18n namespaces + catalog loader (partitioned)                                                                                                                                                                           | (every app registers some)                          |
+| `identity.ts`                                 | `APP_SLUG`, re-exported from the app's app config; `locales` and `defaultLocale`; optionally `themeTokens` ("The deployment's theme"), `ports` and `personalTokens`, each the same object `apps/<app>/config/params.ts` holds | (every app registers it)                            |
+| `seed.ts`                                     | your seed data re-export                                                                                                                                                                                                      | (every app registers it)                            |
 
 An app with no extra subject fields writes `export type AppSubjectFields = Record<never, never>` in `abilities.ts`, as
 `apps/starter` does: the framework's `AbilitySubject` intersects it, so it may be an interface, a type alias or a mapped type.
@@ -1196,6 +1202,10 @@ without a second factor once the deployment requires one of its person (`second-
 restore that undid a revocation, every live token of the tenant (`restore`): it keeps a counter of revocations beside
 the erasure log in storage, which a restore does not touch, so with storage `none` a restore brings revoked tokens back
 (safeinsights/sssb#991). Only a session lists and revokes a person's tokens.
+A person holds at most 25 live tokens in a team; a deployment may lower that in `params.auth.personalTokens`, and choose
+whether a mint at the cap is refused or revokes the person's tokens there past it, least recently used first (`cap`),
+on every mint path (safeinsights/sssb#1075). A change of your app's that a person's tokens should not outlive revokes
+them on its own transaction with `revokePersonalTokensIn` (`app`, safeinsights/sssb#1076). The guide's `callers-and-tokens` topic has both.
 A stopped token that is sent again is a 401 like any other, and SSSB's verifier writes `sign-in.failed` on its team's
 audit trail, as its owner, with the token as the credential and the reason (`revoked`, `expired` or `standing`), at
 most once per token, about 20 rows per person per team and about 500 per team, in 15 minutes (counted without a lock,
@@ -1606,6 +1616,12 @@ sets `AUTH_PEOPLE_DIRECTORY` from it.
   own (`appPeople`). Rows already recorded stay, for the person's erasure and their copy of their data.
 
 The guide's "Personal data" section has what a row holds and how long it stays.
+
+**The cap on a person's live personal API tokens: `personalTokens`** (safeinsights/sssb#1075). `{ maxLivePerPerson,
+onCap }`: a whole number from 1 to 25 (left out, SSSB's own 25), and `'refuse'` (the default) or
+`'revoke-least-recently-used'`. `SssbApp` checks it at synth and sets nothing in the environment from it: the server
+and the static demo read the same object from the identity seam's `personalTokens` export, and the conformance suite's
+`personal-tokens` check holds the two equal ("People who call with a personal API token").
 
 **Your routes must authorize reads.** A session's org says where a person is placed, not that they may read there: with
 a fixed org source, every user the provider signs in is placed in your home org. A route that lists the org's data by

@@ -24,6 +24,12 @@
  *   person from their own session as they use the app (under `orgSource: 'fixed'`, only those the app's
  *   `peopleDirectoryRecords` rule admits); `'off'` records nothing, for an app that names people from its own table.
  *
+ * - `personalTokens`, the cap on a person's live personal API tokens in one team (safeinsights/sssb#1075):
+ *   `{ maxLivePerPerson?, onCap? }`, a whole number from 1 to the framework's own cap of 25 and `'refuse'` (the
+ *   default) or `'revoke-least-recently-used'`. It sets nothing in the environment: the server reads it from the app's
+ *   identity seam (`personalTokens`), which the app's conformance suite holds equal to this; it is checked here so a
+ *   deployment never ships one the framework would refuse at its first mint.
+ *
  * And whether a session must have passed a second factor (safeinsights/sssb#421):
  * - `secondFactor`: `'off'` (the default), `'all'`, or `{ some: { orgs?, roles?, people? } }`, which requires it when
  *   any scope matches any of the person's teams: `orgs`, org slugs; `roles`, the person's role in a team;
@@ -41,6 +47,10 @@ export const FIXED_ORG_ROLES = ['none', 'restricted']
 export const AUTH_ACCOUNT_ERASURE_CHOICES = ['keep', 'delete']
 export const AUTH_PEOPLE_DIRECTORY_CHOICES = ['sign-in', 'off']
 export const AUTH_SECOND_FACTOR_CHOICES = ['off', 'all', 'some']
+/** What a mint at the token cap does (@sssb/kit's `core/personal-token-cap.ts`; this package's test checks they agree). */
+export const PERSONAL_TOKEN_CAP_POLICIES = ['refuse', 'revoke-least-recently-used']
+/** The framework's own cap on a person's live tokens in a team, which `maxLivePerPerson` can only lower. */
+export const PERSONAL_TOKENS_MAX_LIVE = 25
 /** The framework's roles (@sssb/kit's `core/roles.ts` `ROLES`; this package's test checks they agree). */
 export const ROLES = ['admin', 'staff', 'member', 'guest', 'restricted', 'none']
 
@@ -54,6 +64,7 @@ const KEYS = [
     'accountErasure',
     'secondFactor',
     'peopleDirectory',
+    'personalTokens',
 ]
 const SOME_KEYS = ['orgs', 'roles', 'people']
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
@@ -180,6 +191,41 @@ function secondFactorEnvironment(given, orgSource) {
 }
 
 /**
+ * Checks an app's `params.auth.personalTokens`, which sets nothing in the environment, or throws naming what is wrong.
+ * @param {unknown} value
+ */
+function personalTokenCap(value) {
+    if (value === undefined) return
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+        throw new Error(`SssbApp: params.auth.personalTokens must be an object (got ${JSON.stringify(value)})`)
+    }
+    const given = /** @type {Record<string, unknown>} */ (value)
+    const unknown = Object.keys(given).filter((key) => key !== 'maxLivePerPerson' && key !== 'onCap')
+    if (unknown.length > 0) {
+        throw new Error(
+            `SssbApp: params.auth.personalTokens has no ${unknown.join(', ')} (it takes maxLivePerPerson, onCap)`,
+        )
+    }
+    const max = given['maxLivePerPerson']
+    if (
+        max !== undefined &&
+        (typeof max !== 'number' || !Number.isInteger(max) || max < 1 || max > PERSONAL_TOKENS_MAX_LIVE)
+    ) {
+        throw new Error(
+            `SssbApp: params.auth.personalTokens.maxLivePerPerson must be a whole number from 1 to ` +
+                `${PERSONAL_TOKENS_MAX_LIVE}, the framework's own cap (got ${JSON.stringify(max)})`,
+        )
+    }
+    const onCap = given['onCap']
+    if (onCap !== undefined && (typeof onCap !== 'string' || !PERSONAL_TOKEN_CAP_POLICIES.includes(onCap))) {
+        throw new Error(
+            `SssbApp: params.auth.personalTokens.onCap must be ${PERSONAL_TOKEN_CAP_POLICIES.join(' or ')} ` +
+                `(got ${JSON.stringify(onCap)})`,
+        )
+    }
+}
+
+/**
  * The server's settings for an app's `params.auth`, or a thrown error naming what is wrong.
  * @param {unknown} auth
  * @returns {Record<string, string>}
@@ -217,6 +263,8 @@ export function authEnvironment(auth) {
     if (given['peopleDirectory'] !== undefined) {
         env['AUTH_PEOPLE_DIRECTORY'] = choiceOf(given, 'peopleDirectory', AUTH_PEOPLE_DIRECTORY_CHOICES)
     }
+
+    personalTokenCap(given['personalTokens'])
 
     if (tenancy === 'multi') refuseStrays(given, ['tenantSlug'], 'tenancy', 'single', 'multi')
     else env['AUTH_TENANT_SLUG'] = slugOf(given, 'tenantSlug', "tenancy 'single'")

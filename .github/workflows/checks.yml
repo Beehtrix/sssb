@@ -737,6 +737,9 @@ jobs:
                   EVENT_NAME: ${{ github.event_name }}
                   DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
                   HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+                  # The branches `on.push.branches` names, above: a pull request's scan fails unless the default branch
+                  # is one of them, so a renamed default branch cannot leave its pushes unscanned.
+                  PUSH_BRANCHES: main integration int-*
               run: |
                   tarball="$RUNNER_TEMP/gitleaks.tar.gz"
                   if ! { [ -f "$tarball" ] && echo "$GITLEAKS_SHA256  $tarball" | sha256sum -c -; }; then
@@ -764,11 +767,18 @@ jobs:
             # reported, and plants a near-miss of each allowlisted value (.gitleaks-probe.json's cases) in the file it
             # came from, which must be reported too. With the scan's range it also has gitleaks read the text the range's
             # commits add as UTF-16 or UTF-32, which the scan cannot (safeinsights/sssb#902). Run from the
-            # source tree: Node's own modules only, no install. Then the default rules `@sssb/tools` ships for its second
-            # pass are held to what this very binary embeds (scripts/gitleaks-defaults.mjs).
+            # source tree: Node's own modules only, no install. A pull request's run takes it, as this workflow and the
+            # range script, from the pull request itself, so CODEOWNERS owns every file the job runs, its config and
+            # cases, and the Node version file (tests/tooling/secret-scan-owners.test.ts): on a pull request into the
+            # default branch, owner review is what keeps one from switching the scan off for itself. Then the default
+            # rules `@sssb/tools` ships for its second pass are held to what this very binary embeds
+            # (scripts/gitleaks-defaults.mjs).
+            # No package-manager cache: setup-node turns one on when package.json's packageManager names npm, and runs npm
+            # in the checkout, between the scan and the check (the generated job sets the same).
             - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
               with:
                   node-version-file: .nvmrc
+                  package-manager-cache: false
             - name: secret-scan allowlist probe
               run: |
                   node packages/tools/bin/sssb.js check-gitleaks ./gitleaks --range "$SCAN_RANGE"

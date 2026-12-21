@@ -3,6 +3,7 @@ import { auth, db } from '../adapters/index'
 import { describeFailure } from '../adapters/people-directory'
 import { issuedBeforeMembership } from '../authz/authorize'
 import type { Credential } from '../core/abilities'
+import { declaredPersonalTokenCap } from '../core/personal-token-cap-seam'
 import { currentInstant } from '../db/family'
 import { orgIdentityForId } from '../db/org-lookup'
 import { tenantSlugForId } from '../db/personal-data-lookups'
@@ -21,7 +22,8 @@ import { noteUnmatchedToken, recordRefusedToken, withinRefusalBudget } from './f
 import type { PersonCredentialVerifier, VerifiedPersonCredential } from './person-caller'
 
 export type { PersonalTokenRow } from '../db/personal-tokens'
-export { PERSONAL_TOKENS_MAX_DAILY, PERSONAL_TOKENS_MAX_LIVE } from '../db/personal-tokens'
+export { PERSONAL_TOKENS_MAX_DAILY, PERSONAL_TOKENS_MAX_LIVE, revokePersonalTokensIn } from '../db/personal-tokens'
+export type { RevokePersonalTokensIn, RevokedBy } from '../db/personal-tokens'
 
 /**
  * Personal API tokens (safeinsights/sssb#108, phase 1): a secret a person mints from their own session, which a
@@ -52,8 +54,11 @@ export { PERSONAL_TOKENS_MAX_DAILY, PERSONAL_TOKENS_MAX_LIVE } from '../db/perso
  * current membership of the team began is refused and revoked too (`standing`; safeinsights/sssb#1009), and so is one
  * minted without a second factor once the deployment requires one of its owner (`second-factor`, #985). After a
  * database restore, the restore guard revokes every live token of the tenant (`restore`, #991,
- * ./personal-token-restore-guard.ts). It never wields an operator's `manageAll`, and reaches a session-only subject only where the app's
- * `nonSessionAdministration` widens that subject to `api-token`. It never mints, lists or revokes tokens: the
+ * ./personal-token-restore-guard.ts). Under the deployment's cap's `revoke-least-recently-used`, a mint past the cap
+ * revokes its owner's least recently used tokens in the team (`cap`, #1075, {@link issuePersonalToken}), and an app may
+ * revoke a person's tokens on its own transaction (`app`, #1076, `revokePersonalTokensIn`). It never wields an
+ * operator's `manageAll`, and reaches a session-only subject only where the app's `nonSessionAdministration` widens
+ * that subject to `api-token`. It never mints, lists or revokes tokens: the
  * `PersonalToken` subject takes a session for each (#1011).
  */
 
@@ -233,6 +238,12 @@ export interface IssuedPersonalToken {
  * Mints a personal API token for `userId` in the team `orgId` and returns its text, ONCE: only its hash is stored.
  * Records `personal-token.created` in the same transaction.
  *
+ * The deployment's cap on the person's live tokens in the team (`params.auth.personalTokens`, read from the identity
+ * seam's `personalTokens`; SSSB's own {@link PERSONAL_TOKENS_MAX_LIVE} where it declares none) is applied in that
+ * transaction, on every path that mints: under `refuse`, a mint at the cap is refused (`too-many`); under
+ * `revoke-least-recently-used`, it is stored, and the person's least recently used live tokens there (by last use, or
+ * when they were minted for one never used) are revoked to make room, reason `cap`, each with its audit row.
+ *
  * Call it ONLY for a person authorized from their own session, in the team that session is acting in:
  *
  *     const user = await auth.requireUser()
@@ -251,9 +262,11 @@ export interface IssuedPersonalToken {
  * that its caller did.
  *
  * @throws PersonalTokenRefusedError `invalid-label`, `invalid-expiry` (in the past, or more than a year away),
- *   `too-many` (the person already holds `PERSONAL_TOKENS_MAX_LIVE` live tokens in the team), `erasing` (an
- *   erasure of the person is running), or `late` (the mint ran past its deadline: ask again).
- * @throws Error (a programming error) for a tenant or org id that is not a uuid, or an empty or machine user id.
+ *   `too-many` (the person has minted `PERSONAL_TOKENS_MAX_DAILY` tokens in the team in a day, or, under the cap's
+ *   `refuse`, already holds as many live tokens there as it allows), `erasing` (an erasure of the person is running),
+ *   or `late` (the mint ran past its deadline: ask again).
+ * @throws Error (a programming error) for a tenant or org id that is not a uuid, an empty or machine user id, or an
+ *   identity seam whose `personalTokens` does not parse.
  */
 export async function issuePersonalToken(input: IssuePersonalTokenInput): Promise<IssuedPersonalToken> {
     const { tenantId, orgId, userId } = input
@@ -275,6 +288,7 @@ export async function issuePersonalToken(input: IssuePersonalTokenInput): Promis
             throw new PersonalTokenRefusedError('invalid-expiry')
         }
     }
+    const cap = declaredPersonalTokenCap()
     const token = `${PREFIX}${tenantId.replaceAll('-', '')}_${randomBytes(32).toString('hex')}`
     const stored = await insertPersonalToken(db, {
         tenantId,
@@ -284,6 +298,7 @@ export async function issuePersonalToken(input: IssuePersonalTokenInput): Promis
         hash: hashOf(token),
         expiresAt,
         secondFactor: input.secondFactor === true,
+        cap,
         audit: {
             actorUserId: userId,
             credential: input.credential ?? null,

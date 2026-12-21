@@ -44,6 +44,8 @@ export interface OptionalPorts {
  * - `peopleDirectory` (safeinsights/sssb#474): what fills the people directory. `'sign-in'` (the default) records each
  *   person from their own session as they use the app (under `orgSource: 'fixed'`, only those the app's
  *   `peopleDirectoryRecords` rule admits); `'off'` records nothing.
+ * - `personalTokens` (safeinsights/sssb#1075): the cap on a person's live personal API tokens in a team, and what a mint
+ *   at it does; checked here, read by the server from the app's identity seam.
  */
 export type AuthTenancyParams = (
     | { readonly tenancy?: 'multi'; readonly orgSource?: 'provider' }
@@ -59,6 +61,16 @@ export type AuthTenancyParams = (
     readonly tenantMetadataKey?: string
     readonly accountErasure?: 'keep' | 'delete'
     readonly peopleDirectory?: 'sign-in' | 'off'
+    /**
+     * The cap on a person's live personal API tokens in one team (safeinsights/sssb#1075): `maxLivePerPerson`, a whole
+     * number from 1 to the framework's own 25 (left out, 25), and what a mint at it does, `onCap`: `'refuse'` (the
+     * default) or `'revoke-least-recently-used'`. Checked at synth; it sets nothing in the environment, since the
+     * server reads it from the app's identity seam (`personalTokens`).
+     */
+    readonly personalTokens?: {
+        readonly maxLivePerPerson?: number | undefined
+        readonly onCap?: 'refuse' | 'revoke-least-recently-used' | undefined
+    }
     /**
      * Whether a session must have passed a second factor (safeinsights/sssb#421): `'off'` (the default), `'all'`, or
      * `some`, when any scope matches any of the person's teams: `orgs` (slugs), `roles` (the person's role in a

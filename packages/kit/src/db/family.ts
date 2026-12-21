@@ -42,6 +42,14 @@ export interface DbFamily {
     /** The selected rows, locked for the rest of the transaction (`FOR UPDATE` in Postgres). Use with `$call`. */
     lockRow<D, TB extends keyof D, O>(query: SelectQueryBuilder<D, TB, O>): SelectQueryBuilder<D, TB, O>
     /**
+     * Waits for, then takes, a lock on `key` held until `trx` ends, so transactions that take the same key run their
+     * work one after another (a transaction-scoped advisory lock on a 64-bit hash of `key` in Postgres; two keys that
+     * hash alike only wait on each other). The same statement bounds how long `trx` may then sit idle to ten seconds
+     * (`idle_in_transaction_session_timeout`), so a server frozen before its commit is cut off, and the lock released,
+     * within seconds. Take it before the transaction locks or writes anything another request could wait on.
+     */
+    lockKey(trx: Transaction<DB>, key: string): Promise<void>
+    /**
      * The clock every EXPIRY is judged on, as a value to compare or write: `now()` in Postgres, the transaction's start.
      * Under the simulated database it is the Simulator's world clock instead (`setWorldClock`), bound as a timestamp,
      * so advancing the clock expires a token or a login. An instant that is compared with it, an expiry a module sets,
@@ -66,6 +74,8 @@ export interface DbFamily {
      * policies compare `tenant_id` with. NULL outside such a transaction, which a NOT NULL `tenant_id` refuses.
      */
     scopedTenant(): RawBuilder<string>
+    /** The tenant `trx` is scoped to, read from the database, or null outside a tenant's transaction. */
+    tenantInScope(trx: Transaction<DB>): Promise<string | null>
     /**
      * One page of a keyset read: `query`'s rows after `after` (or the first page), newest first by `orderColumn` then
      * `id`, at most `take` of them, each with `keyset_at`, the ordering instant as an ISO-8601 UTC string to the
@@ -181,10 +191,23 @@ const postgresFamily: DbFamily = {
     isolation: 'rls',
     json: jsonb,
     lockRow: (query) => query.forUpdate(),
+    lockKey: async (trx, key) => {
+        // The key is a bound parameter; the timeout is set where the lock is taken, in one statement.
+        await sql`
+            SELECT pg_catalog.set_config('idle_in_transaction_session_timeout', '10s', true) AS timeout
+            FROM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(${key}, 0))
+        `.execute(trx)
+    },
     currentTime: () => (worldClock ? sql<string>`${worldClock().toISOString()}::timestamptz` : sql<string>`now()`),
     realTime: () => sql<string>`now()`,
     writeTime: () => sql<string>`clock_timestamp()`,
     scopedTenant: () => sql<string>`NULLIF(current_setting('app.current_tenant', true), '')::uuid`,
+    tenantInScope: async (trx) => {
+        const { rows } = await sql<{ tenant: string | null }>`
+            SELECT NULLIF(current_setting('app.current_tenant', true), '') AS tenant
+        `.execute(trx)
+        return rows[0]?.tenant ?? null
+    },
     keysetSlice: (query, { orderColumn, after, take }) => {
         // ONE reference to the ordering column, used by the comparison, the cursor rendering and the ORDER BY.
         // `sql.ref` quotes it as an identifier; `./keyset.ts`'s type restricted it to a real column of the table, and

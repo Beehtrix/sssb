@@ -123,6 +123,36 @@ describe('the demo twin of personal API tokens', () => {
         expect(mint(freed).rows).toHaveLength(DEMO_TOKENS_MAX_LIVE + 1)
     })
 
+    it("applies the deployment's lower cap under refuse, as the server does", () => {
+        const cap = { maxLive: 2, onCap: 'refuse' } as const
+        let rows: readonly DemoToken[] = []
+        rows = mint(rows, { cap }).rows
+        rows = mint(rows, { cap }).rows
+        expect(refusal(() => mint(rows, { cap }))).toBe('too-many')
+        expect(mint(rows, { cap, orgSlug: 'annex' }).revoked).toEqual([])
+    })
+
+    it('under revoke-least-recently-used, makes the token and revokes the least recently used past the cap', () => {
+        const cap = { maxLive: 2, onCap: 'revoke-least-recently-used' } as const
+        let rows: readonly DemoToken[] = []
+        rows = mint(rows, { cap, label: 'first', nowMs: NOW }).rows
+        rows = mint(rows, { cap, label: 'second', nowMs: NOW + 1000 }).rows
+        // Another team's and another person's tokens are not counted, nor revoked.
+        rows = mint(rows, { cap, label: 'elsewhere', orgSlug: 'annex', nowMs: NOW }).rows
+        rows = mint(rows, { cap, label: 'theirs', personId: 'p2', nowMs: NOW }).rows
+        const third = mint(rows, { cap, label: 'third', nowMs: NOW + 2000 })
+        expect(third.revoked.map((row) => [row.label, row.revokedReason])).toEqual([['first', 'cap']])
+        const live = third.rows.filter((row) => row.revokedAt === null).map((row) => row.label)
+        expect(live.sort()).toEqual(['elsewhere', 'second', 'theirs', 'third'])
+        // A cap lowered below what the person holds: one mint leaves the cap, the new token counted.
+        const lowered = mint(third.rows, { cap: { maxLive: 1, onCap: 'revoke-least-recently-used' }, label: 'fourth' })
+        expect(lowered.revoked.map((row) => row.label).sort()).toEqual(['second', 'third'])
+        // The day's mints still refuse: the policy makes room only among live tokens.
+        let many: readonly DemoToken[] = []
+        for (let i = 0; i < DEMO_TOKENS_MAX_DAILY; i++) many = mint(many, { cap, label: `t${i}` }).rows
+        expect(refusal(() => mint(many, { cap }))).toBe('too-many')
+    })
+
     it('refuses the 51st mint of a day, revoked ones counted, and allows it a day on', () => {
         let rows: readonly DemoToken[] = []
         for (let i = 0; i < DEMO_TOKENS_MAX_DAILY; i++) {

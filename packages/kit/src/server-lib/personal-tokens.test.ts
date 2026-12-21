@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vit
 import { makeTestTmpDir } from '../testing/tmp-dir'
 import type { MemberStanding, Membership } from '../ports/auth'
 import { AuthRequiredError } from '../ports/errors'
+import type { RevokedBy, RevokePersonalTokensIn } from './personal-tokens'
 
 // The token service and its verifier against the fake database (the fixture seam's world: tenant `harbor`, its org
 // `depot`; tenant `lakeside`), through `requirePersonCaller` as a route calls it, with the auth port's member standing
@@ -30,6 +31,15 @@ vi.mock('../adapters/index', async () => ({
     },
 }))
 
+/** The identity seam's `personalTokens`, the deployment's cap: undefined declares none. */
+const capSeam = vi.hoisted(() => ({ value: undefined as unknown }))
+vi.mock('@sssb/app-config/identity', async (original) => ({
+    ...(await original<Record<string, unknown>>()),
+    get personalTokens() {
+        return capSeam.value
+    },
+}))
+
 const tokens = await import('./personal-tokens')
 const { requirePersonCaller } = await import('./person-caller')
 const { fakeDb } = await import('../adapters/fake/db')
@@ -55,6 +65,7 @@ beforeEach(async () => {
     who = `tok-person-${++n}`
     coverage.asked = []
     coverage.answer = () => Promise.resolve(false)
+    capSeam.value = undefined
 })
 
 const DAY = 86_400_000
@@ -120,6 +131,45 @@ describe('issuing a token', () => {
     test('refuses past the live cap in a team', async () => {
         for (let i = 0; i < tokens.PERSONAL_TOKENS_MAX_LIVE; i++) await issue({ label: `t${i}` })
         expect(await refusal(() => issue())).toBe('too-many')
+    })
+
+    test("applies the deployment's lower cap, refused past it", async () => {
+        capSeam.value = { maxLivePerPerson: 2 }
+        await issue({ label: 'a' })
+        await issue({ label: 'b' })
+        expect(await refusal(() => issue({ label: 'c' }))).toBe('too-many')
+    })
+
+    test("under revoke-least-recently-used, mints and revokes the least recently used, audited as the cap's", async () => {
+        capSeam.value = { maxLivePerPerson: 2, onCap: 'revoke-least-recently-used' }
+        const first = await issue({ label: 'a', credential: { kind: 'session', id: null } })
+        await issue({ label: 'b' })
+        const third = await issue({ label: 'c', credential: { kind: 'session', id: null } })
+        const listed = await tokens.listOwnPersonalTokens(harbor, who)
+        expect(listed.filter((t) => t.revokedAt === null).map((t) => t.label)).toEqual(['c', 'b'])
+        expect(listed.find((t) => t.id === first.row.id)).toMatchObject({ revokedReason: 'cap' })
+        const audit = await fakeDb
+            .getDb()
+            .selectFrom('audit_events')
+            .select(['action', 'actor_user_id', 'credential_kind', 'detail'])
+            .where('subject_id', '=', first.row.id)
+            .where('action', '=', 'personal-token.revoked')
+            .execute()
+        expect(audit).toEqual([
+            {
+                action: 'personal-token.revoked',
+                actor_user_id: who,
+                credential_kind: 'session',
+                detail: { owner: who, reason: 'cap' },
+            },
+        ])
+        expect(third.row.revokedAt).toBeNull()
+    })
+
+    test('a cap the seam declares that SSSB cannot take is a programming error, and nothing is minted', async () => {
+        capSeam.value = { maxLivePerPerson: 26 }
+        await expect(issue()).rejects.toThrow(/maxLivePerPerson must be a whole number from 1 to 25/)
+        expect(await tokens.listOwnPersonalTokens(harbor, who)).toEqual([])
     })
 
     test("refuses past the day's mints in a team, revoked ones included", async () => {
@@ -632,6 +682,46 @@ describe('a refused token on the audit trail (sign-in.failed, safeinsights/sssb#
 })
 
 describe('revoking', () => {
+    test("revokePersonalTokensIn revokes on the app's own transaction, in its tenant, with the app's code", async () => {
+        await issue({ label: 'a' })
+        const other = await issuePersonalToken({
+            tenantId: lakeside,
+            orgId: (await orgIdForSlug(fakeDb, lakeside, 'wharf'))!,
+            userId: who,
+            label: 'elsewhere',
+            expiresAt: null,
+        })
+        // typed by the public subpath's own exports, as an app's change would be
+        const by: RevokedBy = { actorUserId: 'fixture-lead' }
+        const input: RevokePersonalTokensIn = { personId: who, code: 'role-removed', by }
+        // Rolled back with the app's change: nothing revoked, nothing audited.
+        await expect(
+            fakeDb.withTenant(harbor, async (trx) => {
+                expect(await tokens.revokePersonalTokensIn(fakeDb, trx, input)).toBe(1)
+                throw new Error('the app change failed')
+            }),
+        ).rejects.toThrow('the app change failed')
+        expect((await tokens.listOwnPersonalTokens(harbor, who))[0]).toMatchObject({ revokedAt: null })
+        // Committed with it: the tenant's token alone, under the app's actor, reason `app` with its code.
+        const revoked = await fakeDb.withTenant(harbor, (trx) => tokens.revokePersonalTokensIn(fakeDb, trx, input))
+        expect(revoked).toBe(1)
+        expect((await tokens.listOwnPersonalTokens(harbor, who))[0]).toMatchObject({ revokedReason: 'app' })
+        expect((await tokens.listOwnPersonalTokens(lakeside, who))[0]).toMatchObject({
+            id: other.row.id,
+            revokedAt: null,
+        })
+        const audit = await fakeDb
+            .getDb()
+            .selectFrom('audit_events')
+            .select(['actor_user_id', 'detail'])
+            .where('action', '=', 'personal-token.revoked')
+            .where('detail', '@>', JSON.stringify({ owner: who }) as never)
+            .execute()
+        expect(audit).toEqual([
+            { actor_user_id: 'fixture-lead', detail: { owner: who, reason: 'app', code: 'role-removed' } },
+        ])
+    })
+
     test("only the owner's own live token, once, and never another tenant's", async () => {
         const { row } = await issue()
         expect(await tokens.revokeOwnPersonalToken({ tenantId: harbor, userId: 'someone-else', id: row.id })).toBe(

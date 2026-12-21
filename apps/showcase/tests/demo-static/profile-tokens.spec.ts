@@ -34,3 +34,27 @@ test('a person mints a personal API token on the profile, sees it once, and revo
     await page.getByTestId('personal-tokens-revoke-yes').click()
     await expect(section.getByTestId('personal-tokens-row')).toHaveAttribute('data-state', 'revoked')
 })
+
+test("past the deployment's cap, a mint revokes the least recently used token to make room", async ({ page }) => {
+    // The showcase declares three live tokens a person in a team, the least recently used revoked past them
+    // (config/personal-tokens.ts); the demo's twin applies it as the server's mint does (safeinsights/sssb#1075).
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await page.goto(indexUrl)
+    await page.getByTestId('dashboard-link').click()
+    await page.getByTestId('person-person-admin').click()
+    await expect(page.getByTestId('signed-in-as')).toBeVisible()
+    await clickUserMenuItem(page, 'menu-profile')
+
+    const section = page.getByTestId('personal-tokens')
+    const rows = section.getByTestId('personal-tokens-row')
+    for (const label of ['first', 'second', 'third', 'fourth']) {
+        await page.getByTestId('personal-tokens-form').getByRole('textbox').fill(label)
+        await page.getByTestId('personal-tokens-create').click()
+        await expect(page.getByTestId('personal-tokens-secret-text')).toBeVisible()
+        await page.getByTestId('personal-tokens-done').click()
+    }
+    await expect(rows).toHaveCount(4)
+    await expect(rows.and(page.locator('[data-state="active"]'))).toHaveCount(3)
+    await expect(rows.and(page.locator('[data-state="revoked"]'))).toHaveCount(1)
+    await expect(rows.and(page.locator('[data-state="revoked"]'))).toContainText('first')
+})

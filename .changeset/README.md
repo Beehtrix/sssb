@@ -120,11 +120,16 @@ adopter's tree.
 
 ## Before a release
 
-Before an integration branch's pull request into `main` (`integration` or an `int-*` branch), run `/adoption-probe` (`.claude/commands/adoption-probe.md`)
-on its head. It generates a workspace from the packed packages, lets coding agents adopt it as an adopter's agent would,
-and records a tally in `docs/adoption-probes/` beside the previous one. A measure that got worse (more files an agent
-read outside the workspace, a gate failure whose message did not name the fix, a change that would ship broken) is a
-finding to fix or to file, labelled `adoption-friction`, before the release merges. It costs about two agent-hours.
+Before an integration branch's pull request into `main` (`integration` or an `int-*` branch) that releases a **minor**
+version, run `/adoption-probe` (`.claude/commands/adoption-probe.md`) on its head: `pnpm release:check` prints each package's
+move (`@sssb/kit: 0.37.0 -> 0.38.0 (minor)`), and the probe runs when that says `minor`, never for a patch. A run costs up to about two
+agent-hours, releases have come about daily, and a minor is the release that changes what adopters see.
+It generates a workspace from the packed packages, lets coding agents adopt it as an adopter's agent would,
+and records a tally in `docs/adoption-probes/<date>.md`, whose Previous column is the newest earlier record's own
+column copied as it stands, so the comparison is in the record. A measure that got worse (more files an agent read
+outside the workspace, a gate failure whose message did not name the fix, a change that would ship broken) is a
+finding to fix or to file, labelled `adoption-friction`, before the release merges. The measured rows are counted from
+the agents' transcripts (`scripts/probe-tally.mjs`).
 
 ## Release notes
 
