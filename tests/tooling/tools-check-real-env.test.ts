@@ -387,6 +387,22 @@ describe('sssb check-real-env', () => {
             expect(run.status).toBe(0)
         })
 
+        it('says the authenticator app was not checked where it finds no requirement, and why', () => {
+            const none = preflight(appN, {}, environment({ totp: false }))
+            expect(none.output).toContain('AUTH_SECOND_FACTOR is unset; no params.auth read from config/params.ts')
+            expect(none.output).toContain('the authenticator-app strategy was not checked')
+            // A params file of another shape is one it did not read, and it says so.
+            write(path.join(appN, 'config/params.ts'), "export default { auth: { secondFactor: 'all' } }\n")
+            const unread = preflight(appN, {}, environment({ totp: false }))
+            write(path.join(appN, 'config/params.ts'), "export const params = { auth: { secondFactor: 'off' } }\n")
+            const off = preflight(appN, { AUTH_SECOND_FACTOR: 'off' }, environment({ totp: false }))
+            rmSync(path.join(appN, 'config'), { recursive: true })
+            expect(unread.output).toContain('no params.auth read from config/params.ts')
+            expect(off.output).toContain(
+                "AUTH_SECOND_FACTOR is off; config/params.ts's params.auth.secondFactor is off",
+            )
+        })
+
         it('fails a required second factor it could not check', () => {
             const run = preflight(appN, { AUTH_SECOND_FACTOR: 'all' }, { status: 503 })
             expect(run.output).toContain('could not read the Clerk instance')

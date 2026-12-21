@@ -64,7 +64,7 @@ function networkEntry(appDir, realIndex) {
     return {
         imports: [
             `import { frontendApiOf, reverificationIn } from ${JSON.stringify(assertAppsKitFile(appDir, reverification))}`,
-            `import { clerkPreflight, secondFactorRequired } from ${JSON.stringify(preflight)}`,
+            `import { clerkPreflight } from ${JSON.stringify(preflight)}`,
             existsSync(params)
                 ? `import * as config from ${JSON.stringify(params)}`
                 : 'const config: Record<string, any> = {}',
@@ -75,10 +75,8 @@ function networkEntry(appDir, realIndex) {
             '    process.exitCode = 1',
             '    void clerkPreflight({',
             "        host: frontendApiOf(process.env['NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY']),",
-            '        required: secondFactorRequired(',
-            "            process.env['AUTH_SECOND_FACTOR'],",
-            "            (config as Record<string, any>)['params']?.auth?.secondFactor,",
-            '        ),',
+            "        env: process.env['AUTH_SECOND_FACTOR'],",
+            "        params: (config as Record<string, any>)['params'],",
             '        fetch: globalThis.fetch,',
             '        reverificationIn,',
             '    }).then(({ passed, notices, failures }) => {',

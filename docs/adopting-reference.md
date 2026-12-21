@@ -1682,7 +1682,7 @@ the home org whatever it names).
 
 Before go-live, `pnpm exec sssb check-real-env --network`, run from the app with the server's environment, asks the
 Clerk instance itself after the environment's checks pass (safeinsights/sssb#1141). Where a second factor is required
-(`AUTH_SECOND_FACTOR`, or `params.auth.secondFactor` in `config/params.ts`) it fails when the instance has no
+(`AUTH_SECOND_FACTOR`, or `params.auth.secondFactor` in `apps/<app>/config/params.ts`) it fails when the instance has no
 authenticator-app strategy, since nobody covered could set one up, or when it cannot read the instance; it reports
 `reverification: false` either way. Without `--network` the command reaches no network.
 

@@ -4,9 +4,10 @@
 // branch is one of the COPY's names. A branch named there and not in the trigger is a branch whose pushes go unscanned
 // with every pull request green. Reported, never failed, as the pins are: the workflow is the workspace's own file.
 //
-// It says `ok` only where it read both lists. Anything it cannot read (an expression, a pattern that excludes, a trigger
-// in another workflow, a file that is not YAML) is reported as not checked. A YAML parser rather than a line reader: a
-// misread here would call a gap closed.
+// It says `ok` only where it read both lists and nothing it can see skips a push. What it cannot read or weigh (an
+// expression, a pattern that excludes, a path filter, an `if:`, a script that names the variable, a trigger in another
+// workflow, a file that is not YAML) is reported as not checked. A YAML parser rather than a line reader: a misread here
+// would call a gap closed.
 import { parse } from 'yaml'
 
 /** The variable the secret scan's range script reads. */
@@ -17,6 +18,12 @@ const VARIABLE = 'PUSH_BRANCHES'
 
 /** @param {unknown} value @returns {value is Record<string, unknown>} */
 const isMap = (value) => typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/** A script's own use of the variable other than reading it (`$PUSH_BRANCHES`): a name it may set. */
+const NAMED_IN_SCRIPT = /(?<![$\w{])PUSH_BRANCHES\b/
+
+/** A name as printed: a workflow's control characters must not reach the terminal. */
+const shown = (/** @type {string[]} */ names) => names.join(', ').replace(/\p{Cc}/gu, '?')
 
 /**
  * The workflow's push trigger, as GitHub reads `on`: `absent` (no push runs it), `called` (none of its own, but
@@ -42,30 +49,39 @@ function pushTrigger(on) {
 }
 
 /**
- * Every `env` of the workflow, its jobs and their steps that sets the variable, and whether a step's script assigns it.
+ * Every `env` of the workflow, its jobs and their steps that sets the variable, whether an `if:` can skip one of them,
+ * and whether a step's script (`run`, or an action's `with.script`) names the variable other than to read it.
  * @param {Record<string, unknown>} workflow
  */
 function declarations(workflow) {
     /** @type {{ where: string, value: unknown }[]} */
     const declared = []
-    let assigned = false
+    let conditional = false
+    let scripted = false
     const read = (/** @type {string} */ where, /** @type {unknown} */ env) => {
-        if (isMap(env) && VARIABLE in env) declared.push({ where, value: env[VARIABLE] })
+        if (!isMap(env) || !(VARIABLE in env)) return false
+        declared.push({ where, value: env[VARIABLE] })
+        return true
     }
     read('the workflow’s env', workflow['env'])
     for (const [id, job] of Object.entries(isMap(workflow['jobs']) ? workflow['jobs'] : {})) {
         if (!isMap(job)) continue
-        read(`job ${id}`, job['env'])
+        const inJob = read(`job ${id}`, job['env'])
+        if (inJob && job['if'] !== undefined) conditional = true
         for (const step of Array.isArray(job['steps']) ? job['steps'] : []) {
             if (!isMap(step)) continue
-            read(`job ${id}`, step['env'])
-            const script = typeof step['run'] === 'string' ? step['run'] : ''
-            assigned ||= script
-                .split('\n')
-                .some((line) => !line.trimStart().startsWith('#') && /\bPUSH_BRANCHES\+?=/.test(line))
+            const inStep = read(`job ${id}`, step['env'])
+            if (inStep && job['if'] !== undefined) conditional = true
+            if ((inStep || inJob) && step['if'] !== undefined) conditional = true
+            const inputs = isMap(step['with']) ? step['with'] : {}
+            scripted ||= [step['run'], inputs['script']].some(
+                (script) =>
+                    typeof script === 'string' &&
+                    script.split('\n').some((line) => !line.trimStart().startsWith('#') && NAMED_IN_SCRIPT.test(line)),
+            )
         }
     }
-    return { declared, assigned }
+    return { declared, conditional, scripted }
 }
 
 /**
@@ -89,12 +105,22 @@ function readWorkflow(file, text) {
         return unread(`not YAML doctor can read (${error instanceof Error ? error.message.split('\n')[0] : error})`)
     }
     if (!isMap(workflow)) return reading
-    const { declared, assigned } = declarations(workflow)
-    if (assigned) return unread(`a step's script assigns ${VARIABLE}, which doctor does not run`)
-    if (declared.length === 0) return reading
+    const { declared, conditional, scripted } = declarations(workflow)
+    if (scripted) return unread(`a step's script names ${VARIABLE}, and doctor does not run scripts`)
+    if (declared.length === 0)
+        return JSON.stringify(workflow).includes(VARIABLE)
+            ? unread(`it names ${VARIABLE} somewhere doctor does not read`)
+            : reading
     const trigger = pushTrigger(workflow['on'])
     if (trigger.kind === 'unread') return unread(trigger.why)
     if (trigger.kind === 'called') return unread('it runs when called, so its caller holds the push trigger')
+    // The lists are still compared under either of these, but agreeing no longer says every push is scanned.
+    const skips = []
+    if (conditional) skips.push(`an \`if:\` can skip the job or step that sets ${VARIABLE}`)
+    const push = isMap(workflow['on']) ? workflow['on']['push'] : null
+    if (isMap(push) && ('paths' in push || 'paths-ignore' in push))
+        skips.push('on.push filters by path, so some pushes run no scan')
+    for (const why of skips) unread(why)
 
     for (const { where, value } of declared) {
         const at = `${file} (${where})`
@@ -102,32 +128,38 @@ function readWorkflow(file, text) {
             unread(`${VARIABLE} is an expression`)
             continue
         }
-        // The script's `read -r -a` splits the FIRST line on blanks and never sees another.
-        const [first = '', ...rest] = typeof value === 'string' ? value.split('\n') : []
+        // The script's `read -r -a` splits the FIRST line on blanks and never sees another. A number or a boolean is
+        // passed as its text.
+        const text = typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' ? value : ''
+        const [first = '', ...rest] = String(text).split('\n')
         const named = [...new Set(first.split(/[ \t]+/).filter(Boolean))]
         const problems = []
         if (rest.some((line) => line.trim() !== ''))
             problems.push(`${at}: ${VARIABLE} has a second line, and the scan reads only the first`)
         if (trigger.kind === 'absent' || trigger.kind === 'none') {
             problems.push(
-                `${at}: ${VARIABLE} names ${named.join(', ') || 'nothing'}, but no push to a branch runs this workflow`,
+                `${at}: ${VARIABLE} names ${shown(named) || 'nothing'}, but no push to a branch runs this workflow`,
             )
         } else if (trigger.kind === 'branches') {
             const unscanned = named.filter((name) => !trigger.branches.includes(name))
             const unnamed = trigger.branches.filter((name) => !named.includes(name))
+            const patterns = trigger.branches.some((name) => /[*?+[\]]/.test(name))
             if (unscanned.length > 0)
                 problems.push(
-                    `${at}: ${VARIABLE} names ${unscanned.join(', ')}, which on.push.branches does not: a pull ` +
-                        "request's scan takes a default branch of that name as scanned on push, and it is not",
+                    `${at}: ${VARIABLE} names ${shown(unscanned)}, which on.push.branches does not: a pull ` +
+                        "request's scan takes a default branch of that name as scanned on push, and " +
+                        (patterns
+                            ? 'it is not unless a pattern there matches it, which doctor does not evaluate'
+                            : 'it is not'),
                 )
             if (unnamed.length > 0)
                 problems.push(
-                    `${at}: on.push.branches names ${unnamed.join(', ')}, which ${VARIABLE} does not: with such a ` +
+                    `${at}: on.push.branches names ${shown(unnamed)}, which ${VARIABLE} does not: with such a ` +
                         "branch as the default one, every pull request's scan fails",
                 )
         }
         reading.problems.push(...problems)
-        if (problems.length === 0) reading.agreed = file
+        if (problems.length === 0 && skips.length === 0) reading.agreed = file
     }
     return reading
 }

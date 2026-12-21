@@ -61,14 +61,26 @@ async function read(host, fetcher) {
  * could not be checked), `notices` never do. Never throws.
  * @param {object} deps
  * @param {string | null} deps.host the Frontend API host the publishable key names
- * @param {boolean} deps.required
+ * @param {string | undefined} deps.env `AUTH_SECOND_FACTOR`
+ * @param {unknown} deps.params the app's `params`, from `config/params.ts`, when it has one to read
  * @param {typeof fetch} deps.fetch
  * @param {(body: unknown) => 'on' | 'off' | 'unreadable'} deps.reverificationIn the framework's reading
  * @returns {Promise<{ passed: string[], notices: string[], failures: string[] }>}
  */
-export async function clerkPreflight({ host, required, fetch: fetcher, reverificationIn }) {
+export async function clerkPreflight({ host, env, params, fetch: fetcher, reverificationIn }) {
     /** @type {{ passed: string[], notices: string[], failures: string[] }} */
     const verdict = { passed: [], notices: [], failures: [] }
+    const auth = isMap(params) && isMap(params['auth']) ? params['auth'] : undefined
+    const required = secondFactorRequired(env, auth?.['secondFactor'])
+    // Said, so a setting this command did not find does not read as one it checked.
+    if (!required)
+        verdict.notices.push(
+            `no second factor is required here (AUTH_SECOND_FACTOR is ${env || 'unset'}; ` +
+                (auth
+                    ? "config/params.ts's params.auth.secondFactor is off"
+                    : 'no params.auth read from config/params.ts') +
+                '), so the authenticator-app strategy was not checked',
+        )
     const unchecked = (/** @type {string} */ why) => {
         const line = `could not read the Clerk instance's settings (${why})`
         if (required)

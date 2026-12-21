@@ -9,14 +9,14 @@
 - **The workflow cannot derive the list.** The event payload does not carry the workflow's own triggers, and reading the
   YAML from the range script would need a parser in bash, in a file a generated workspace owns and never regenerates.
   A doctor check reaches existing workspaces on upgrade.
-- **`ok` only where both lists were read.** An expression, `branches-ignore`, a `!` exclusion, a called workflow, a
-  script that assigns the variable and a file that is not YAML are each reported as not checked.
+- **`ok` only where both lists were read and nothing seen skips a push.** An expression, `branches-ignore`, a `!`
+  exclusion, a `paths` filter, an `if:` on what sets the variable, a script that names it, a called workflow and a file
+  that is not YAML are each reported as not checked. Review found the first cut said `ok` under a path filter.
 - **`@sssb/tools` takes `yaml`.** `parseWorkspaceYaml` reads a subset by hand to avoid the dependency, and fails on what
   it does not understand. A workflow uses far more of YAML than `pnpm-workspace.yaml`, and a misread here would call a
   gap closed.
 - **Every workflow is read**, not only `checks.yml`, so a renamed or split workflow is still held.
-- **Not covered:** a `paths` or `paths-ignore` filter on `on.push`, or an `if:` on the job, that skips some pushes. The
-  lists agree there and doctor says only that.
+- **Not covered:** a script that sets the variable without naming it, or a job that runs no scan at all.
 
 ## `sssb check-real-env --network` (#1141)
 
@@ -25,6 +25,8 @@
   the real framework, so a move shows.
 - **Required means either source:** `AUTH_SECOND_FACTOR`, which the server reads, or `params.auth.secondFactor`, which
   `SssbApp` sets it from and a local run has when the variable is unset.
+- **What was not checked is said.** Where neither source requires a second factor, the command prints that, and what it
+  read, since a `config/params` of another shape reads as none.
 - **A required second factor that could not be checked fails.** A preflight that was asked to look and could not has not
   passed. Where none is required, an unread instance is a notice. `reverification: false` is a notice: the issue asks for
   it to be reported, and the cutover row holds the go-live gate.

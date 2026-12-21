@@ -100,7 +100,6 @@ describe('secretScanBranchReport', () => {
         ['on: push', 'on: push'],
         ['a list of events', 'on: [push, pull_request]'],
         ['a bare push key', 'on:\n    push:\n    pull_request:'],
-        ['a paths filter alone', push("paths-ignore: ['docs/**']")],
     ])('takes %s as every branch, where no name can go unscanned', (_, on) => {
         expect(said(workflow(on, 'main trunk')).status).toBe('ok')
     })
@@ -125,9 +124,86 @@ describe('secretScanBranchReport', () => {
         expect(result.text).toContain('not YAML doctor can read')
     })
 
-    it('says it did not check a script that assigns the variable', () => {
-        const text = workflow(push('branches: [main]')).replace('run: bash', 'run: PUSH_BRANCHES="main trunk" bash')
-        expect(said(text).text).toContain("a step's script assigns PUSH_BRANCHES")
+    it.each([
+        ['assigns', 'run: PUSH_BRANCHES="main trunk" bash'],
+        ['reads into', 'run: read -r PUSH_BRANCHES <<< "main trunk"; bash'],
+        ['exports', 'run: export PUSH_BRANCHES; bash'],
+    ])('says it did not check a script that %s the variable', (_, run) => {
+        const result = said(workflow(push('branches: [main]')).replace('run: bash', run))
+        expect(result.status).toBe('report')
+        expect(result.text).toContain("a step's script names PUSH_BRANCHES")
+    })
+
+    it('reads an action’s inline script too', () => {
+        const text = workflow(push('branches: [main]')).replace(
+            '        steps:',
+            "        steps:\n            - uses: actions/github-script@x\n              with:\n                  script: core.exportVariable('PUSH_BRANCHES', 'main trunk')",
+        )
+        expect(said(text).text).toContain("a step's script names PUSH_BRANCHES")
+    })
+
+    it('agrees where a script only reads the variable', () => {
+        const text = workflow(push('branches: [main]')).replace(
+            'run: bash',
+            'run: echo "$PUSH_BRANCHES ${PUSH_BRANCHES}"; bash',
+        )
+        expect(said(text).status).toBe('ok')
+    })
+
+    it.each([
+        ['paths-ignore', push("branches: [main]\n        paths-ignore: ['docs/**']"), 'filters by path'],
+        ['paths', push("paths: ['src/**']"), 'filters by path'],
+    ])('never says ok under an on.push %s filter, where some pushes run no scan', (_, on, why) => {
+        const result = said(workflow(on))
+        expect(result.status).toBe('report')
+        expect(result.text).toContain('not checked')
+        expect(result.text).toContain(why)
+    })
+
+    it.each([
+        [
+            'job',
+            '        runs-on: ubuntu-latest',
+            "        if: github.event_name == 'pull_request'\n        runs-on: ubuntu-latest",
+        ],
+        [
+            'step',
+            '            - name: gitleaks',
+            "            - if: github.event_name == 'pull_request'\n              name: gitleaks",
+        ],
+    ])('never says ok where an `if:` can skip the %s', (_, at, conditional) => {
+        const result = said(workflow(push('branches: [main]')).replace(at, conditional))
+        expect(result.status).toBe('report')
+        expect(result.text).toContain('an `if:` can skip')
+    })
+
+    it('still reports disagreeing lists under a path filter', () => {
+        const result = said(workflow(push("branches: [main]\n        paths: ['src/**']"), 'main trunk'))
+        expect(result.text).toContain('PUSH_BRANCHES names trunk')
+        expect(result.text).toContain('filters by path')
+    })
+
+    it('says it did not check a variable set where it does not read', () => {
+        const text = workflow(push('branches: [main]'), null).replace(
+            '        steps:',
+            '        container:\n            env:\n                PUSH_BRANCHES: main trunk\n        steps:',
+        )
+        expect(said(text).text).toContain('somewhere doctor does not read')
+    })
+
+    it('reads a number as its text', () => {
+        expect(said(workflow(push("branches: ['123']"), '123')).status).toBe('ok')
+    })
+
+    it('says when a pattern might match a name it reports', () => {
+        const result = said(workflow(push("branches: ['ma*']"), 'main'))
+        expect(result.text).toContain('unless a pattern there matches it')
+    })
+
+    it('prints no control character a workflow holds', () => {
+        const result = said(workflow(push('branches: [main]'), '"main \\e[2Ktrunk"'))
+        expect(result.text).toContain('?[2Ktrunk')
+        expect(result.text).not.toContain('\u001b')
     })
 
     it.each(['workflow', 'job'])('reads a value set in the %s env', (level) => {
