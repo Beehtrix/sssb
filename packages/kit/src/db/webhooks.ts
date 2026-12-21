@@ -75,6 +75,11 @@ export async function enqueueWebhookEventIn(
             'SSSB: enqueueWebhookEventIn takes no tenantId: the event is queued in the tenant its transaction is scoped to',
         )
     }
+    // Outside a tenant's transaction a deployment's row-level security shows no endpoint and the event would be lost
+    // without a word, where the simulated database (which bypasses it) would fail the insert instead: refuse it alike.
+    if ((await family.tenantInScope(trx)) === null) {
+        throw new Error('SSSB: enqueueWebhookEventIn runs inside db.withTenant(), on the transaction it hands you')
+    }
     const endpoints = await trx
         .selectFrom('webhook_endpoints')
         .select(['id', 'event_kinds'])

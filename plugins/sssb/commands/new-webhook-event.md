@@ -46,7 +46,7 @@ registered, so the steps below end at an event that is delivered, not one that i
 5. **Test** the whole path: register an endpoint through the route, queue the event in a transaction, drain, and
    verify the caught delivery's signature, as `src/app/api/webhook-endpoints/webhook-endpoints.test.ts` does for
    `job.status_changed` (copy it, with your kind and payload); and the route that emits, that it queues on its own
-   transaction. A Playwright spec registers an endpoint through the card with `registerWebhookEndpoint` (or picks
-   kinds with `pickWebhookEventKinds`) from `@sssb/kit/testing/e2e`: the picker's input sits under Mantine's pills, so
-   a plain click never opens it. If the static demo emits your kind, mirror the emit in `src/demo-static/app.tsx` with
+   transaction. A Playwright spec registers an endpoint through the card with `registerWebhookEndpoint` from
+   `@sssb/kit/testing/e2e`, which picks the kinds for it: the picker's input sits under Mantine's pills, so a plain
+   click never opens it. If the static demo emits your kind, mirror the emit in `src/demo-static/app.tsx` with
    `world.enqueueWebhook(kind, payload)` and inspect it in the panel's Hooks tab. Finish with `pnpm verify`.

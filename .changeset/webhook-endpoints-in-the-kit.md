@@ -12,7 +12,7 @@
 endpoints with, and read their deliveries through (`@sssb/kit/server-lib/webhook-endpoint-handlers`), a deliveries card
 and a hook that feeds both cards (`WebhookDeliveriesCard`, `useWebhookEndpoints` in
 `@sssb/kit/components/webhook-endpoints-card`), `enqueueWebhookEventIn` and `listDeliveriesForOrg`
-(`@sssb/kit/db/webhooks`), and Playwright helpers for the card (`registerWebhookEndpoint`, `pickWebhookEventKinds` in
+(`@sssb/kit/db/webhooks`), and a Playwright helper that registers an endpoint through the card (`registerWebhookEndpoint` in
 `@sssb/kit/testing/e2e`). A new conformance check, `webhook-endpoints`, fails an app that registers event kinds of its
 own and exports `webhookEndpoints = false`, and an app that offers endpoints (no such export) with no route that
 registers one. Reading a team's endpoints is now its managers' alone (`WebhookEndpoint` read was every member's), since

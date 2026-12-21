@@ -183,13 +183,23 @@ describe('outbound webhooks, from a registered endpoint to a verified delivery',
     test("another tenant's admin sees none of the team's endpoints or deliveries", async () => {
         await signInAs(seedPeople.teamAdmin.id)
         expect((await register()).status).toBe(201)
+        const { fakeDb } = await import('@sssb/kit/adapters/fake/db')
+        const { enqueueWebhookEventIn } = await import('@sssb/kit/db/webhooks')
+        const { tenantId, orgId } = await adminTeam()
+        await fakeDb.withTenant(tenantId, (trx) =>
+            enqueueWebhookEventIn(fakeDb, trx, {
+                orgId,
+                kind: KIND,
+                payload: { jobId: 'job-3', jobKind: 'export', status: 'completed', orgId },
+            }),
+        )
+        // The team's own admin sees its endpoint and the queued delivery...
+        expect(((await (await list()).json()) as { endpoints: unknown[] }).endpoints).toHaveLength(1)
+        expect(await deliveryRows()).toHaveLength(1)
 
-        // The team's admin is refused nothing; the other tenant's admin is a stranger to this team, in a tenant whose
-        // rows row-level security hides. (A plain member of an ordinary team is refused with a 403 by the same
-        // rules; here the member's team is the operator team, whose members may manage every team of the tenant.)
+        // ...and the other tenant's admin, a stranger to this team, sees neither.
         await signInAs(seedPeople.otherTenantAdmin.id)
-        const body = (await (await list()).json()) as { endpoints: unknown[] }
-        expect(body.endpoints).toEqual([])
+        expect(((await (await list()).json()) as { endpoints: unknown[] }).endpoints).toEqual([])
         expect(await deliveryRows()).toEqual([])
     })
 

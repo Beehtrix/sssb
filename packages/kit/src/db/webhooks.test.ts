@@ -537,6 +537,18 @@ describe('enqueueWebhookEventIn and listDeliveriesForOrg', () => {
         ).rejects.toThrow(/takes no tenantId/)
     })
 
+    test("a transaction that is no tenant's is refused, so no event is lost to row-level security", async () => {
+        const { fakeDb } = await import('../adapters/fake/db')
+        const { enqueueWebhookEventIn } = await import('./webhooks')
+        const team = await ids('harbor', 'depot')
+        await expect(
+            fakeDb
+                .getDb()
+                .transaction()
+                .execute((trx) => enqueueWebhookEventIn(fakeDb, trx, filed(team.orgId, 'x'))),
+        ).rejects.toThrow(/runs inside db.withTenant/)
+    })
+
     test("listDeliveriesForOrg pages only the org's deliveries, newest first, clamps the limit and drops a deleted endpoint's", async () => {
         const { fakeDb } = await import('../adapters/fake/db')
         const { enqueueWebhookEvent, listDeliveriesForOrg, listEndpointsForOrg, deleteEndpoint, DELIVERY_PAGE_LIMIT } =

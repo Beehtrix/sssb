@@ -3,6 +3,7 @@ import { auth, db } from '../adapters/index'
 import { authorize } from '../authz/authorize'
 import { clampKeysetLimit } from '../core/keyset'
 import { isWebhookEventKind, type WebhookEventKind } from '../core/webhook-events'
+import { webhookHttpUrl } from '../core/webhook-url'
 import { recordAuditEventIn } from '../db/audit'
 import { parseDbKeysetCursor } from '../db/keyset'
 import { orgIdForSlug } from '../db/org-lookup'
@@ -118,6 +119,8 @@ export async function createWebhookEndpointPOST(request: Request): Promise<Respo
         const url = typeof body['url'] === 'string' ? body['url'].trim() : ''
         const eventKinds = eventKindsOf(body)
         if (!eventKinds) return Response.json({ error: 'invalid-event-kinds' }, { status: 400 })
+        // What the URL alone shows is answered before the step-up, so a typo never costs a second factor.
+        if (!webhookHttpUrl(url)) return Response.json({ error: 'invalid-url' }, { status: 400 })
         if (await auth.secondFactorCoversPerson?.())
             requireRecentSecondFactor(user, { maxAgeMinutes: ENDPOINT_STEP_UP_MINUTES })
         // A delivery goes only to a public address (safeinsights/sssb#330): checked after authorize, since resolving the

@@ -142,6 +142,12 @@ async function enqueue(orgSlug: string, label: string): Promise<void> {
     })
 }
 
+// A fresh simulated world migrates and seeds on its first read: paid once here, with time to do it on a loaded machine.
+beforeAll(async () => {
+    const { fakeDb } = await import('../adapters/fake/db')
+    await fakeDb.ready()
+}, 120_000)
+
 /** Each test starts with no endpoint in either team (their deliveries go with them). */
 beforeEach(async () => {
     const { fakeDb } = await import('../adapters/fake/db')
@@ -226,6 +232,15 @@ describe('createWebhookEndpointPOST and webhookEndpointsGET', () => {
         expect(response.status).toBe(400)
         expect(await response.json()).toEqual({ error: 'no-public-address' })
         expect(await listed()).toHaveLength(0)
+    })
+
+    test('a URL that is no http(s) URL is refused before a second factor is asked for', async () => {
+        await signInAs('fixture-lead')
+        const { auth } = await import('../adapters/index')
+        vi.spyOn(auth, 'secondFactorCoversPerson').mockResolvedValue(true)
+        const response = await register({ url: 'not a url', eventKinds: ['docket.filed'] })
+        expect(response.status).toBe(400)
+        expect(await response.json()).toEqual({ error: 'invalid-url' })
     })
 
     test('a recent second factor is asked for where the deployment requires one, and nothing is created', async () => {

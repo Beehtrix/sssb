@@ -346,11 +346,15 @@ export function useWebhookEndpoints({
     // last must not overwrite the newer list on screen.
     const endpointsSeq = useRef(0)
     const deliveriesSeq = useRef(0)
+    // The first page being read again (its sequence number), during which an older page is not asked for: its cursor
+    // would be the old list's, and the read it supersedes would leave the old rows on screen.
+    const refreshing = useRef<number | null>(null)
 
     const refreshEndpoints = useCallback(async () => {
         const seq = ++endpointsSeq.current
-        const response = await fetchKit(endpointsPath)
-        if (!response.ok) return
+        // A read that cannot connect (offline, or failing past its retries) leaves the list as it was.
+        const response = await fetchKit(endpointsPath).catch(() => null)
+        if (!response?.ok) return
         const data = (await response.json()) as { endpoints: WebhookEndpointItem[] }
         if (seq === endpointsSeq.current) setEndpoints(data.endpoints)
     }, [fetchKit, endpointsPath])
@@ -362,15 +366,17 @@ export function useWebhookEndpoints({
     const readDeliveries = useCallback(
         async (cursor: string | null) => {
             const seq = ++deliveriesSeq.current
+            if (cursor === null) refreshing.current = seq
             try {
                 const query = cursor === null ? '' : `?cursor=${encodeURIComponent(cursor)}`
-                const response = await fetchKit(`${deliveriesPath}${query}`)
-                if (!response.ok || seq !== deliveriesSeq.current) return
+                const response = await fetchKit(`${deliveriesPath}${query}`).catch(() => null)
+                if (!response?.ok || seq !== deliveriesSeq.current) return
                 const data = (await response.json()) as { deliveries: WebhookDeliveryItem[]; nextCursor: string | null }
                 if (seq !== deliveriesSeq.current) return
                 setDeliveries((shown) => (cursor === null ? data.deliveries : [...shown, ...data.deliveries]))
                 setNextCursor(data.nextCursor)
             } finally {
+                if (refreshing.current === seq) refreshing.current = null
                 if (seq === deliveriesSeq.current) setLoading(false)
             }
         },
@@ -409,17 +415,18 @@ export function useWebhookEndpoints({
                 setNewSecret(secret)
                 await afterChange()
             },
+            // A toggle or a removal that fails (refused, or unable to connect) leaves the lists as they were.
             onToggle: async (id: string, on: boolean) => {
                 const response = await fetchKit(endpoint(id), {
                     method: 'PATCH',
                     headers: { 'content-type': 'application/json' },
                     body: JSON.stringify({ enabled: on }),
-                })
-                if (response.ok) await afterChange()
+                }).catch(() => null)
+                if (response?.ok) await afterChange()
             },
             onDelete: async (id: string) => {
-                const response = await fetchKit(endpoint(id), { method: 'DELETE' })
-                if (response.ok) await afterChange()
+                const response = await fetchKit(endpoint(id), { method: 'DELETE' }).catch(() => null)
+                if (response?.ok) await afterChange()
             },
         },
         deliveriesCard: {
@@ -427,7 +434,7 @@ export function useWebhookEndpoints({
             hasMore: nextCursor !== null,
             loading,
             onMore: () => {
-                if (nextCursor === null) return
+                if (nextCursor === null || refreshing.current !== null) return
                 setLoading(true)
                 void readDeliveries(nextCursor)
             },

@@ -24,7 +24,7 @@ duplicate record. Decided while building both:
    the team's endpoints (`endpoint_id IN (…)`, a subquery, since the keyset pager names `id` and `created_at`
    unqualified). No index was added: the table's one serves the drain (`webhook_deliveries_due_idx`), so a page reads
    the tenant's deliveries newest first until it has a page of the team's. A tenant with a long history may want one on
-   `(endpoint_id, created_at DESC, id DESC)`; that is a migration, and a follow-up issue.
+   `(endpoint_id, created_at DESC, id DESC)`; that is a migration, left to safeinsights/sssb#1138.
 4. **The delivery list is a card of its own** (`WebhookDeliveriesCard`), exported beside the endpoints card with
    `useWebhookEndpoints`, the hook that feeds both through `useKitFetch`. The issue left this open; a separate card
    keeps the endpoints card's props unchanged for the static demo's shell, which renders it over the in-memory world
@@ -49,4 +49,8 @@ duplicate record. Decided while building both:
 9. **The event picker still offers every kind** (`WEBHOOK_EVENT_KINDS`, the framework's `job.status_changed`
    included). Offering only the kinds an app can emit would have `@sssb/kit/core/webhook-events` read the jobs seam,
    which imports job handlers, into every client bundle that imports the event kinds. Left as a follow-up issue,
-   with the Simulator's delivery test-id prefix the probe also named.
+   with the Simulator's delivery test-id prefix the probe also named: safeinsights/sssb#1137.
+10. **Under a fixed org source the check is met by an opt-out.** There every person is `none` or `restricted`, so the
+    `WebhookEndpoint` rule admits no one, and `appAbilityRules` never sees a kit subject: an app there that registers
+    event kinds registers its endpoints its own way (a route of its own authorizing on a subject of its own, which the
+    check counts when it calls `createEndpoint`), or opts the check out with its reason, as its message says.

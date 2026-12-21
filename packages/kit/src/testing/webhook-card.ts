@@ -28,9 +28,9 @@ export interface WebhookCardPage {
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
 /** Chooses `kinds` in the card's event picker, each by its option's name, and closes the list. */
-export async function pickWebhookEventKinds(page: WebhookCardPage, kinds: readonly string[]): Promise<void> {
+async function pickWebhookEventKinds(page: WebhookCardPage, kinds: readonly string[]): Promise<void> {
     for (const kind of kinds) {
-        // The list closes after each choice on some versions, so it is opened again for each kind.
+        // Escape closed the list after the last choice, so a forced click opens it again.
         await page.getByTestId('webhook-event-kinds').click({ force: true })
         const option = page.getByRole('option', { name: kind, exact: true })
         await option.waitFor({ state: 'visible' })
