@@ -171,9 +171,9 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
     }
     ```
 
-    It reads your registry, so it needs no editing for later tours. On CI, run it with at most 2 workers, or tours
-    starve and miss their targets: add `workers: process.env['CI'] ? 2 : undefined` to `playwright.demo.config.ts` with
-    your first tour. Run it with
+    It reads your registry, so it needs no editing for later tours. On CI it runs with at most 2 workers, or tours
+    starve and miss their targets: the generated app's `playwright.demo.config.ts` sets
+    `workers: process.env['CI'] ? 2 : undefined`; keep it, or add it to a config written before it. Run it with
     `pnpm build:demo-static && pnpm e2e:demo-static`. `walkTour` starts the tour from the Tours tab at Fast, waits on
     each step until the bar says it has SETTLED (its script has run, its light has a verdict, a switch scene is up),
     then reads its misses once and fails naming each; at the end it reads the run report. A step's own checks go in its
