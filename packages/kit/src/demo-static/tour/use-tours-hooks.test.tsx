@@ -56,8 +56,10 @@ const messages = {
 }
 
 const unmounts: Array<() => void> = []
+const dropdowns: HTMLElement[] = []
 afterEach(() => {
     for (const unmount of unmounts.splice(0)) act(unmount)
+    for (const dropdown of dropdowns.splice(0)) dropdown.remove()
     window.sessionStorage.clear()
 })
 
@@ -86,6 +88,21 @@ async function mount(
     const buttonClicks = vi.fn()
     const linkClicks = vi.fn((event: { preventDefault: () => void }) => event.preventDefault())
     const readings: Array<RunningTour | null> = []
+    const itemClicks = vi.fn()
+    // A menu's dropdown, as a component library portals it: a new element at the end of the page, outside the light.
+    const openDropdown = () => {
+        const dropdown = document.createElement('div')
+        dropdown.dataset.testid = 'app-dropdown'
+        const item = document.createElement('button')
+        item.setAttribute('role', 'menuitem')
+        item.dataset.testid = 'app-menu-item'
+        item.addEventListener('click', itemClicks)
+        const blank = document.createElement('p')
+        blank.dataset.testid = 'app-dropdown-blank'
+        dropdown.append(item, blank)
+        document.body.append(dropdown)
+        dropdowns.push(dropdown)
+    }
     const handle = {} as { current: ToursHandle }
     function Reader() {
         readings.push(useRunningTour())
@@ -107,6 +124,7 @@ async function mount(
                         {LINK_GLYPH}
                     </a>
                     <input data-testid="app-field" />
+                    <button type="button" data-testid="app-menu" onClick={openDropdown} />
                 </section>
                 <Reader />
                 {options.app}
@@ -132,7 +150,7 @@ async function mount(
         window.localStorage.removeItem('app-simulator-tour-fast')
         setDriverSpeed(1)
     })
-    return { handle, buttonClicks, linkClicks, readings }
+    return { handle, buttonClicks, linkClicks, itemClicks, readings }
 }
 
 /** A viewer's click at the point of `at`: it lands on the shield, with the app's elements under it. */
@@ -233,6 +251,26 @@ describe('lightHit', () => {
         expect(lightHit(0, 0, '#lit')).toBe('light')
     })
 
+    it('takes a label for neither a field nor a click control (a meter) for the light', () => {
+        const get = page('<section id="lit"><label id="meter-label">m<meter id="m"></meter></label></section>')
+        under(get('meter-label'), get('lit'))
+        expect(lightHit(0, 0, '#lit')).toBe('light')
+    })
+
+    it('judges a layer `opened` names: its control and its field, and null elsewhere in it', () => {
+        const get = page(
+            '<section id="lit"></section><div id="layer"><button id="item">i</button><input id="f"><p id="blank"></p></div>',
+        )
+        const opened = (element: Element) => (get('layer').contains(element) ? get('layer') : null)
+        under(get('item'), get('layer'))
+        expect(lightHit(0, 0, '#lit', opened)).toBe(get('item'))
+        expect(lightHit(0, 0, '#lit')).toBeNull()
+        under(get('f'), get('layer'))
+        expect(lightHit(0, 0, '#lit', opened)).toBe('field')
+        under(get('blank'), get('layer'))
+        expect(lightHit(0, 0, '#lit', opened)).toBeNull()
+    })
+
     it('takes the light itself, a control or not, and a control around the light, for the light', () => {
         const get = page(
             '<button id="lit-button"><span id="label">x</span></button><a href="#" id="around"><b id="lit">y</b></a>',
@@ -259,6 +297,25 @@ describe('useTours, a click on a show-only light (safeinsights/sssb#1133)', () =
         expect(byTestId('tour-guard')).toBeNull()
     })
 
+    it('judges the element the light is on, though another has come to match its selector first', async () => {
+        const { handle } = await mount()
+        await startAndSettle(handle, 'shown')
+        const newcomer = document.createElement('section')
+        newcomer.dataset.testid = 'app-card'
+        const text = document.createElement('p')
+        newcomer.append(text)
+        document.body.prepend(newcomer)
+        dropdowns.push(newcomer)
+        // The dimmed newcomer asks; the lit card's text is Next.
+        await viewerClickOn(text)
+        expect(byTestId('tour-guard')).not.toBeNull()
+        await act(async () => {
+            byTestId('tour-guard-continue')!.click()
+        })
+        await viewerClickOn(document.querySelectorAll<HTMLElement>('[data-testid="app-text"]')[0]!)
+        await until(() => step() === '2')
+    })
+
     it('gives a control inside the light its own click, and the story stays on its step', async () => {
         const { handle, buttonClicks, linkClicks } = await mount()
         await startAndSettle(handle, 'shown')
@@ -269,6 +326,29 @@ describe('useTours, a click on a show-only light (safeinsights/sssb#1133)', () =
         await act(() => sleep(100))
         expect(step()).toBe('1')
         expect(byTestId('tour-guard')).toBeNull()
+    })
+
+    it('lets the viewer use a dropdown a forwarded click opened outside the light, and asks about its blank space', async () => {
+        const { handle, itemClicks } = await mount()
+        await startAndSettle(handle, 'shown')
+        // Before any forwarded click, a dropdown already on the page is no part of the light.
+        await viewerClickOn(byTestId('app-menu')!)
+        await viewerClickOn(byTestId('app-menu-item')!)
+        expect(itemClicks).toHaveBeenCalledTimes(1)
+        await viewerClickOn(byTestId('app-dropdown-blank')!)
+        expect(byTestId('tour-guard')).not.toBeNull()
+        expect(step()).toBe('1')
+    })
+
+    it('counts no layer the page gained before a click was forwarded on the step', async () => {
+        const { handle, itemClicks } = await mount()
+        await startAndSettle(handle, 'shown')
+        act(() => {
+            byTestId('app-menu')!.click()
+        })
+        await viewerClickOn(byTestId('app-menu-item')!)
+        expect(itemClicks).not.toHaveBeenCalled()
+        expect(byTestId('tour-guard')).not.toBeNull()
     })
 
     it('asks about a click on a field inside the light, and on the page outside it', async () => {

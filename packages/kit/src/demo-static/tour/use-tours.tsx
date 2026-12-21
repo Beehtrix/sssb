@@ -62,7 +62,7 @@ import { publishRunningTour } from './running-registry'
 import type { RunningTour, TourEnd } from './running-tour'
 import { registerTourStarter, type TourStarter } from './start-registry'
 import { isTourLayer } from './reveal'
-import { judgeLooks, lightSettleCapMs, lightSettled, useSpotlight } from './spotlight'
+import { judgeLooks, lightSettleCapMs, lightSettled, litTarget, useSpotlight } from './spotlight'
 import { barClearance } from './tokens'
 import { TourOverlay } from './tour-overlay'
 import {
@@ -624,32 +624,49 @@ const FIELD =
     'input, select, textarea, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], [role="searchbox"], [role="spinbutton"], [role="slider"]'
 
 /**
- * Where a click at a point lands in the light: the element `selector` matches first, which is the one the spotlight
- * lights. Judged on the app's topmost element at the point, under the tour's own layers (the shield the click landed
- * on): one that is not inside the light, an app layer over it included (the Simulator panel, a menu, a toast), is off it
- * (null). Inside it: a control (which gets the click), a label (its control's: forwarded where that is a control, a
- * field where it is one, the light where it has none), a field (`'field'`), or anything else (`'light'`, Next). The
- * light itself counts as light even where it is a control: the tour points at it whole.
+ * Where a click lands in `root` (the light, or a layer a click forwarded into it opened): on a control inside it (the
+ * control, which gets the click), on a label (its control's: forwarded where that is a click control, a field where it
+ * is one, `rest` where it is neither or has none), on a field (`'field'`), or elsewhere in it (`rest`). `root` itself
+ * counts as `rest` even where it is a control: the tour points at it whole.
  */
-export function lightHit(x: number, y: number, selector: string): HTMLElement | 'field' | 'light' | null {
+function judgeIn<Rest extends 'light' | null>(root: Element, top: Element, rest: Rest): HTMLElement | 'field' | Rest {
+    const inside = (element: Element | null): element is Element =>
+        element !== null && element !== root && root.contains(element)
+    const control = top.closest(CLICK_CONTROL)
+    if (inside(control) && control instanceof HTMLElement) return control
+    const label = top.closest('label')
+    if (inside(label) && label instanceof HTMLLabelElement) {
+        const target = label.control
+        if (target?.matches(CLICK_CONTROL)) return label
+        return target?.matches(FIELD) ? 'field' : rest
+    }
+    if (inside(top.closest(FIELD))) return 'field'
+    return rest
+}
+
+/**
+ * Where a click at a point lands, judged on the app's topmost element there, under the tour's own layers (the shield
+ * the click landed on). In the light (the element the spotlight is on, else the first `selector` matches): what
+ * `judgeIn` says, anything not a control or a field being `'light'`, Next. In a layer `opened` names (a menu or a dialog
+ * a forwarded click opened, which the app renders outside the light): a control or a field as in the light, and
+ * anything else null. Anywhere else, an app layer over the light included (the Simulator panel, a toast): null.
+ */
+export function lightHit(
+    x: number,
+    y: number,
+    selector: string,
+    opened?: (element: Element) => Element | null,
+): HTMLElement | 'field' | 'light' | null {
     if (typeof document.elementsFromPoint !== 'function') return null
-    const lit = queryNow(selector)
-    if (!lit) return null
     try {
+        const shown = litTarget()
+        const lit = shown?.matches(selector) ? shown : queryNow(selector)
+        if (!lit) return null
         const top = document.elementsFromPoint(x, y).find((element) => !isTourLayer(element))
-        if (!top || !lit.contains(top)) return null
-        const inside = (element: Element | null): element is Element =>
-            element !== null && element !== lit && lit.contains(element)
-        const control = top.closest(CLICK_CONTROL)
-        if (inside(control) && control instanceof HTMLElement) return control
-        const label = top.closest('label')
-        if (inside(label) && label instanceof HTMLLabelElement) {
-            const target = label.control
-            if (!target) return 'light'
-            return target.matches(CLICK_CONTROL) ? label : 'field'
-        }
-        if (inside(top.closest(FIELD))) return 'field'
-        return 'light'
+        if (!top) return null
+        if (lit.contains(top)) return judgeIn(lit, top, 'light')
+        const layer = opened?.(top) ?? null
+        return layer ? judgeIn(layer, top, null) : null
     } catch {
         return null // a selector the browser refuses is a miss the light reports, never a crash here
     }
@@ -1202,6 +1219,12 @@ export function useTours(
     const runningIdRef = useRef<string | null>(null)
     // Ends noted since the last commit, told to `onTourEnd` after the next one.
     const endsRef = useRef<TourEnd[]>([])
+    /**
+     * The page's top-level elements when a click in a show-only light was first forwarded on this step (its run token):
+     * one added since is a layer that click opened (a menu, a dialog the app portals outside the light), whose controls
+     * the viewer can still use.
+     */
+    const forwardedRef = useRef<{ token: number; before: ReadonlySet<Element> } | null>(null)
     const onTourEndRef = useRef(onTourEnd)
     useEffect(() => {
         onTourEndRef.current = onTourEnd
@@ -2461,7 +2484,16 @@ export function useTours(
         // points, and a click there means Next, or the control they clicked.
         const light = showOnlyLight(step)
         if (light && ready && spotlit && !derailed && entering === null && replayTo === null) {
-            const hit = lightHit(x, y, light)
+            const forwarded = forwardedRef.current?.token === runTokenRef.current ? forwardedRef.current : null
+            // The top-level element of the page `element` is in, where the page has gained it since the step's first
+            // forwarded click.
+            const opened = (element: Element): Element | null => {
+                if (!forwarded) return null
+                let node = element
+                while (node.parentElement && node.parentElement !== document.body) node = node.parentElement
+                return node.parentElement === document.body && !forwarded.before.has(node) ? node : null
+            }
+            const hit = lightHit(x, y, light, opened)
             if (hit === 'light') {
                 void next()
                 return
@@ -2470,6 +2502,8 @@ export function useTours(
                 // A move the control makes is the viewer's, however soon after the tour last moved the page: the derail
                 // guard must not take it for the tour's own late move, and write it into the step's place.
                 quietSinceRef.current = 0
+                if (!forwarded)
+                    forwardedRef.current = { token: runTokenRef.current, before: new Set(document.body.children) }
                 hit.click()
                 return
             }

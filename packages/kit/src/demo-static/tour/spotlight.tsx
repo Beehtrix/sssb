@@ -144,6 +144,14 @@ export function lightSettleCapMs(): number {
 }
 
 /** Put a light out, if it is still the one lit (a later request is not this one's to put out). */
+/**
+ * The element the light is on now, while it is in the page: the one the step's selector first matched when it lit, which
+ * the light keeps while it stays connected, though another element may since match first. Null when nothing is lit.
+ */
+export function litTarget(): HTMLElement | null {
+    return request?.target.isConnected ? request.target : null
+}
+
 export function releaseLight(mine: LightRequest) {
     if (request === mine) setRequest(null)
 }
