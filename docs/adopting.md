@@ -62,7 +62,7 @@ instructions in SSSB's `plugins/sssb/commands/`.
   may manage everything in its tenant, and never in another. Your routes decide what that reaches: one that filters by the active team, as Items'
   does, shows staff their own team's rows.
 
-Your app still shows the starter's world: two tenants, a team in each, three people, and an Items list on the dashboard.
+Your app still shows the starter's world: two tenants, three teams (one of them the operator team), four people, and an Items list on the dashboard.
 Read the Items slice first (the reference, "The starter's content is still wired into your UI", lists its files), and
 keep its migration `1001_items.ts` and its keyset index `1002_items_keyset_index.ts` open: they are the pattern for your
 first table. Then take Items out in one step, from `apps/<app>`:

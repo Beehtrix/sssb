@@ -161,14 +161,17 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
 
     for (const tour of tours) {
         test(`tour "${tour.id}" runs to its end, missing nothing`, async ({ page }) => {
-            test.setTimeout(180_000)
+            // 45 s a step: Playwright's own 30 s per test is too little for a long tour on a busy runner.
+            test.setTimeout(tour.steps.length * 45_000)
             await page.goto(indexUrl)
             await walkTour(page, tour)
         })
     }
     ```
 
-    It reads your registry, so it needs no editing for later tours. Run it with
+    It reads your registry, so it needs no editing for later tours. On CI, run it with at most 2 workers, or tours
+    starve and miss their targets: add `workers: process.env['CI'] ? 2 : undefined` to `playwright.demo.config.ts` with
+    your first tour. Run it with
     `pnpm build:demo-static && pnpm e2e:demo-static`. `walkTour` starts the tour from the Tours tab at Fast, waits on
     each step until the bar says it has SETTLED (its script has run, its light has a verdict, a switch scene is up),
     then reads its misses once and fails naming each; at the end it reads the run report. A step's own checks go in its

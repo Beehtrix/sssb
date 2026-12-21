@@ -30,7 +30,7 @@ registered, so the steps below end at an event that is delivered, not one that i
    An app whose seam exports `webhookEndpoints = false` turns those back on by removing the export, mounting the
    routes and rendering the cards; `src/app-config/capabilities.test.ts` pins the setting, so change it there too. The
    conformance suite's `webhook-endpoints` check fails an app that registers kinds and offers no endpoints, or offers
-   them with no route that registers one. The card's event picker offers what the glue passes as `eventKindOptions`
+   them with no route that registers one. Under a fixed org source (`params.auth`), SSSB's `WebhookEndpoint` rule admits no one (everyone is `none` or `restricted`), so those handlers refuse everybody there: register endpoints through a route of your own that authorizes on a subject of your own and calls `createEndpoint` (`@sssb/kit/db/webhooks`) in the route, which the check counts, or opt the check out with its reason. The card's event picker offers what the glue passes as `eventKindOptions`
    (`WEBHOOK_EVENT_KINDS` from `@sssb/kit/core/webhook-events` is every kind, the framework's `job.status_changed`
    included, which fires only for jobs).
 3. **Emit** at the mutation choke point, in the transaction that makes the change:
