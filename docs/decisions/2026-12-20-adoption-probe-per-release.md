@@ -3,8 +3,13 @@
 2026-12-20 · `feat/adoption-probe-per-release` · safeinsights/sssb#863
 
 `/adoption-probe` (`.claude/commands/adoption-probe.md`) and the release step that runs it (`.changeset/README.md`,
-"Before a release") landed with the first probe on 2026-12-18; #863 stayed open until a probe ran on a release. The
-maintainer chose "at every release" over "on demand" when the wave that closes it was planned. Decisions:
+"Before a release") landed with the first probe on 2026-12-18; #863 stayed open until a probe ran on a release. Decisions:
+
+- **The probe runs before every minor release, never a patch** (the maintainer, 2026-12-21, narrowing "at every
+  release", chosen over "on demand" when this wave was planned). A run costs up to about two agent-hours of Opus,
+  releases have come about daily, and a minor is the release that changes what adopters see: on 0.x a breaking change
+  is a minor, and a patch must be compatible. `pnpm release:check` on the integration branch's head prints the version
+  it would release, so the step keys on that.
 
 - **The tallies stay in `docs/adoption-probes/`, not `docs/releases/`.** `docs/releases/v<version>.md` is written by
   `release.mjs prepare` in the release commit, and `verify-release` accepts exactly that file there; a probe record is

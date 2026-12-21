@@ -9,9 +9,12 @@ sees: rules an agent cannot find, gates whose message does not say the fix, patt
 that pass every gate and fail in a deployment. Each run is compared with the last (`docs/adoption-probes/`), so a
 release that makes adoption harder is seen like a red gate.
 
-**When:** before each release's integration-to-main pull request (`.changeset/README.md`, "Before a release"), and on
-demand after a change to the guide, the generator, the plugin or the starter. It costs about an agent-hour (35 agent-minutes on 2026-12-20): run the
-agents at Opus, and keep the review at Fable, as below.
+**When:** before the integration-to-main pull request of each **minor** release (`.changeset/README.md`, "Before a
+release"), never a patch release: `pnpm release:check` on the branch's head prints the version it would release, and
+the probe runs when that is a `0.x.0`. A run costs up to about two agent-hours of Opus, releases have come about daily,
+and a minor release is the one that changes what adopters see (a breaking change is a minor on 0.x), so a patch's
+probe would mostly measure the same commit again. Also on demand after a change to the guide, the generator, the
+plugin or the starter. Run the agents at Opus, and keep the review at Fable, as below.
 
 ## 1. Generate the workspace, outside this repository
 
