@@ -19,3 +19,7 @@ Lessons from the first probe run on a release, each of which cost time before it
   found as many defects in the first round's quote-aware tokenizer as in the regex it replaced. The tally's lists are
   therefore checked by eye against each agent's log before a number is recorded; a new shape that fools the script gets
   a test, not another round.
+
+**Renamed, 2026-12-21.** The command is now `/agent-trial` (`.claude/commands/agent-trial.md`), its script
+`scripts/trial-tally.mjs` and its records `docs/agent-trials/`, so that "adoption probe" is the name of CI's
+`adoption-probe` job alone, which runs a generated workspace's gates with no LLM.

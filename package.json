@@ -145,7 +145,7 @@
                 "docs/releases/",
                 ".claude/future-tasks/resolved/",
                 ".claude/worktrees/",
-                "docs/adoption-probes/"
+                "docs/agent-trials/"
             ],
             "referenceApps": [
                 "showcase",

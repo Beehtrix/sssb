@@ -4,7 +4,7 @@ import { expect, type Locator, type Page, test } from '@playwright/test'
 // The e2e VERIFIES the egress signature the app produced, proving the template teaches both halves of the
 // scheme end to end. A spec reaches the kit only through `@sssb/kit/testing/e2e`: Node loads specs, and that
 // entry is the seam-free one SSSB ships compiled (ADR-0014 part 2).
-import { verifyWebhookSignature, WEBHOOK_REPLAY_TOLERANCE_MS } from '@sssb/kit/testing/e2e'
+import { registerWebhookEndpoint, verifyWebhookSignature, WEBHOOK_REPLAY_TOLERANCE_MS } from '@sssb/kit/testing/e2e'
 import { openSimulatorPanel } from '../support/simulator'
 import { worldPath } from '../support/worlds'
 
@@ -38,28 +38,9 @@ async function signInAs(page: Page, personId: string) {
     await page.waitForURL('**/dashboard')
 }
 
-/** Register an endpoint via the org-admin card, returning the once-shown signing secret. */
-async function registerEndpoint(page: Page, url: string): Promise<string> {
-    await page.getByTestId('webhook-url').fill(url)
-    // The data-testid lands on Mantine v9's hidden `role="combobox"` input (size-collapsed for a
-    // non-searchable MultiSelect, so a normal click is intercepted by the pills box on top). It carries
-    // `data-pointer`, so a force-click dispatches to it and opens the listbox.
-    await page.getByTestId('webhook-event-kinds').click({ force: true })
-    const option = page.getByRole('option', { name: 'job.status_changed' })
-    await expect(option).toBeVisible()
-    await option.click()
-    await page.keyboard.press('Escape')
-    // The selection must register before create enables (disabled while no kind is chosen).
-    await expect(page.getByTestId('webhook-create')).toBeEnabled()
-    // Create is disabled until a kind is selected, so a successful click also confirms the selection.
-    await page.getByTestId('webhook-create').click()
-    const secretEl = page.getByTestId('webhook-new-secret-value')
-    await expect(secretEl).toBeVisible()
-    const secret = (await secretEl.textContent())?.trim() ?? ''
-    await page.getByTestId('webhook-secret-dismiss').click()
-    await expect(secretEl).toBeHidden()
-    return secret
-}
+/** Register an endpoint via the org-admin card, returning the once-shown signing secret (SSSB's e2e helper). */
+const registerEndpoint = (page: Page, url: string): Promise<string> =>
+    registerWebhookEndpoint(page, { url, eventKinds: ['job.status_changed'] })
 
 /**
  * Reads the delivery id off a `simulator-hook-delivery-<id>` row's own `data-testid` — so a caller can
