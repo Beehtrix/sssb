@@ -45,7 +45,8 @@ const COMMANDS = {
     },
     'check-real-env': {
         load: () => import('../src/commands/check-real-env.js'),
-        summary: "the dev:real preflight: name every cutover item the real adapters' environment still lacks",
+        summary:
+            "the dev:real preflight: name every cutover item the real adapters' environment still lacks (--network: ask the Clerk instance too)",
     },
     'check-fences': {
         load: () => import('../src/commands/check-fences.js'),

@@ -2,6 +2,8 @@
 // `sssb check-real-env`: the `dev:real` preflight. Prints exactly which cutover items the real adapters' environment
 // still lacks, instead of letting the server crash on its first request. After a pass it prints the framework's
 // `realEnvNotices()` too, advisory lines on optional settings (a `notice:` each), which never change the exit code.
+// Nothing leaves the machine, unless `--network` asks: then, after a pass, the Clerk instance is asked what only it
+// knows (../clerk-preflight.js), and a required second factor it cannot enrol fails the command.
 //
 // THROUGH esbuild, NOT tsx OR NODE (ADR-0014 part 2). @sssb/kit ships TypeScript source, and Node refuses to strip
 // types from a file under node_modules, so the framework is bundled first. The bundle holds the framework and every
@@ -21,8 +23,8 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
-import { takeAppDir, UsageError } from '../app.js'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { takeAppDir, takeFlag, UsageError } from '../app.js'
 import { assertAppsKitFile, assertNoForeignFramework, isFrameworkFile, resolveAppsKit } from '../kit.js'
 
 const NODE_MODULES = `${path.sep}node_modules${path.sep}`
@@ -43,14 +45,62 @@ const SERVER_SEAM_NS = 'sssb-empty-server-seam'
 /** The in-memory entry's name, as the metafile lists it. */
 const ENTRY = 'sssb-check-real-env.ts'
 
+/**
+ * What `--network` adds to the bundle's entry: its imports and the code that runs after a pass. The host is derived,
+ * and reverification read, by the app's own framework, from the module the real auth adapter reads them with. The
+ * second factor counts as required by the environment or by the app's `config/params.ts`.
+ * @param {string} appDir
+ * @param {string} realIndex
+ */
+function networkEntry(appDir, realIndex) {
+    const reverification = path.join(path.dirname(realIndex), 'clerk-reverification.ts')
+    if (!existsSync(reverification))
+        throw new UsageError(
+            'sssb check-real-env --network: this @sssb/kit has no adapters/real/clerk-reverification.ts to read the ' +
+                'Clerk instance with: upgrade @sssb/kit and @sssb/tools together',
+        )
+    const params = path.join(appDir, 'config', 'params.ts')
+    const preflight = fileURLToPath(new URL('../clerk-preflight.js', import.meta.url))
+    return {
+        imports: [
+            `import { frontendApiOf, reverificationIn } from ${JSON.stringify(assertAppsKitFile(appDir, reverification))}`,
+            `import { clerkPreflight, secondFactorRequired } from ${JSON.stringify(preflight)}`,
+            existsSync(params)
+                ? `import * as config from ${JSON.stringify(params)}`
+                : 'const config: Record<string, any> = {}',
+        ],
+        // CommonJS has no top-level await, so the verdict sets the exit code when it arrives.
+        after: [
+            // Failed until the verdict says otherwise: a process that ends with the read unanswered has not passed.
+            '    process.exitCode = 1',
+            '    void clerkPreflight({',
+            "        host: frontendApiOf(process.env['NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY']),",
+            '        required: secondFactorRequired(',
+            "            process.env['AUTH_SECOND_FACTOR'],",
+            "            (config as Record<string, any>)['params']?.auth?.secondFactor,",
+            '        ),',
+            '        fetch: globalThis.fetch,',
+            '        reverificationIn,',
+            '    }).then(({ passed, notices, failures }) => {',
+            "        for (const line of passed) console.log('clerk: ' + line)",
+            "        for (const line of notices) console.log('notice: ' + line)",
+            "        for (const line of failures) console.error('clerk: ' + line)",
+            '        process.exitCode = failures.length > 0 ? 1 : 0',
+            '    })',
+        ],
+    }
+}
+
 /** @param {string[]} args */
 export async function run(args) {
     const appDir = realpathSync(takeAppDir(args))
-    if (args.length > 0) throw new UsageError('usage: sssb check-real-env [--app <dir>]')
+    const network = takeFlag(args, '--network')
+    if (args.length > 0) throw new UsageError('usage: sssb check-real-env [--app <dir>] [--network]')
     const seam = path.join(appDir, 'src', 'app-config')
     if (!existsSync(seam)) throw new UsageError(`sssb check-real-env: ${appDir} has no seam at src/app-config`)
     const realIndex = resolveAppsKit(appDir, 'adapters/real/index')
     const errors = resolveAppsKit(appDir, 'ports/errors')
+    const asked = network ? networkEntry(appDir, realIndex) : null
 
     const { build, transform } = await import('esbuild')
     const outDir = mkdtempSync(path.join(tmpdir(), 'sssb-check-real-env-'))
@@ -62,9 +112,11 @@ export async function run(args) {
                 contents: [
                     `import * as real from ${JSON.stringify(realIndex)}`,
                     `import { CutoverPendingError } from ${JSON.stringify(errors)}`,
+                    ...(asked?.imports ?? []),
                     'try {',
                     '    real.assertRealEnv()',
-                    "    console.log('real-mode env complete: starting dev:real')",
+                    // `--network` is not the run before `dev:real`, and may yet fail.
+                    `    console.log('real-mode env complete${asked ? '' : ': starting dev:real'}')`,
                     // Advisory lines the framework may offer (safeinsights/sssb#192), after a pass and never a failure.
                     // A framework without `realEnvNotices` (the packages move in one version group, but a guard costs
                     // one line) offers none. The lookup is by name, at run time: esbuild warns about any static
@@ -77,6 +129,7 @@ export async function run(args) {
                     // Advice that fails is advice missed, not a failed check.
                     "        console.log('notice: the notices could not be read: ' + (error && error.message))",
                     '    }',
+                    ...(asked?.after ?? []),
                     '} catch (error) {',
                     '    if (!(error instanceof CutoverPendingError)) throw error',
                     "    console.error('\\ndev:real is not available yet.\\n')",

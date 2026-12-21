@@ -880,6 +880,29 @@ const E2E_TIMEOUT = 120_000
 
 describe.concurrent('sssb doctor, end to end over a workspace on disk', () => {
     it(
+        'reports, without failing, a secret scan whose PUSH_BRANCHES is not the push trigger (safeinsights/sssb#1128)',
+        async () => {
+            const ws = doctorWorkspace('sssb-doctor-e2e-secret-scan-', 'in-repo', ['a'])
+            const checks = (pushBranches: string) =>
+                write(
+                    path.join(ws, '.github', 'workflows', 'checks.yml'),
+                    'on:\n    push:\n        branches: [main]\njobs:\n    secret-scan:\n        steps:\n' +
+                        `            - env:\n                  PUSH_BRANCHES: ${pushBranches}\n              run: 'true'\n`,
+                )
+            checks('main trunk')
+            const differing = await doctor(ws, 'apps/a')
+            expect(differing.out).toMatch(/^report +secret scan: PUSH_BRANCHES does not repeat on\.push\.branches/m)
+            expect(differing.out).toContain('PUSH_BRANCHES names trunk, which on.push.branches does not')
+            expect(differing.code).toBe(0)
+            checks('main')
+            const agreeing = await doctor(ws, 'apps/a')
+            expect(agreeing.out).toMatch(/^ok +secret scan: PUSH_BRANCHES agrees with the push trigger/m)
+            expect(agreeing.out).not.toContain('does not repeat')
+        },
+        E2E_TIMEOUT,
+    )
+
+    it(
         'passes a conforming workspace, reporting each opt-out with its reason, the scripts that narrow a vitest run, and the contract script',
         async () => {
             const ws = doctorWorkspace('sssb-doctor-e2e-ok-', 'in-repo')

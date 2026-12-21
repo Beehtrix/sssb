@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { makeTestTmpDir } from '../support/tmp-dir'
 
@@ -16,6 +17,60 @@ const SSSB = path.resolve(__dirname, '../../packages/tools/bin/sssb.js')
 function write(file: string, text: string) {
     mkdirSync(path.dirname(file), { recursive: true })
     writeFileSync(file, text)
+}
+
+const REVERIFICATION = path.resolve(__dirname, '../../packages/kit/src/adapters/real/clerk-reverification.ts')
+/** A publishable key naming `clerk.example.org`, as Clerk builds one. */
+const PUBLISHABLE_KEY = `pk_test_${Buffer.from('clerk.example.org$').toString('base64')}`
+
+/** A Frontend API environment answer, in the shape of @clerk/shared's `EnvironmentJSON`, cut to what is read. */
+function environment({ totp = true, reverification = true }) {
+    return {
+        status: 200,
+        body: {
+            auth_config: { reverification },
+            user_settings: { attributes: { authenticator_app: { enabled: totp, used_for_second_factor: totp } } },
+        },
+    }
+}
+
+/**
+ * A run with `--network` (or `args`) whose `fetch` is replaced, in every process of the run, by `answer` (`hang`: never
+ * answered). `asked` is every URL fetched: no test reaches a network.
+ */
+function preflight(
+    appDir: string,
+    env: Record<string, string>,
+    answer: { status: number; body?: unknown } | 'hang',
+    args = ['--network'],
+) {
+    const scratch = makeTestTmpDir('sssb-check-real-env-fetch-')
+    const log = path.join(scratch, 'asked')
+    const stub = path.join(scratch, 'fetch.mjs')
+    write(log, '')
+    write(
+        stub,
+        [
+            "import { appendFileSync } from 'node:fs'",
+            `const answer = ${JSON.stringify(answer)}`,
+            'globalThis.fetch = async (url) => {',
+            `    appendFileSync(${JSON.stringify(log)}, String(url) + '\\n')`,
+            "    if (answer === 'hang') return new Promise(() => {})",
+            '    return new Response(JSON.stringify(answer.body ?? {}), { status: answer.status })',
+            '}',
+        ].join('\n'),
+    )
+    const run = checkRealEnv(
+        appDir,
+        {
+            FAKE_READY: '1',
+            NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: PUBLISHABLE_KEY,
+            NODE_OPTIONS: `--import ${pathToFileURL(stub).href}`,
+            ...env,
+        },
+        args,
+    )
+    return { ...run, asked: readFileSync(log, 'utf8').split('\n').filter(Boolean) }
 }
 
 /** `notices`, when given, is the body of the fake framework's `realEnvNotices`, which a kit before #192 lacks. */
@@ -60,11 +115,11 @@ function writeApp(root: string, name: string, identity: string | undefined, noti
     return appDir
 }
 
-function checkRealEnv(appDir: string, env: Record<string, string> = {}) {
-    const result = spawnSync(process.execPath, [SSSB, 'check-real-env'], {
+function checkRealEnv(appDir: string, env: Record<string, string> = {}, args: string[] = []) {
+    const result = spawnSync(process.execPath, [SSSB, 'check-real-env', ...args], {
         cwd: appDir,
         encoding: 'utf8',
-        env: { ...process.env, FAKE_READY: '', ...env },
+        env: { ...process.env, FAKE_READY: '', AUTH_SECOND_FACTOR: '', NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: '', ...env },
     })
     return { status: result.status, output: result.stdout + result.stderr }
 }
@@ -292,6 +347,80 @@ describe('sssb check-real-env', () => {
         expect(result.output).toContain('has no seam at src/app-config')
     })
 
+    describe('--network: the Clerk preflight (safeinsights/sssb#1141)', () => {
+        // The fake kit derives the host with the framework's own module, which imports nothing.
+        const appN = writeApp(root, 'n', "export const APP_SLUG = 'nu'\n")
+        write(
+            path.join(appN, 'node_modules/@sssb/kit/src/adapters/real/clerk-reverification.ts'),
+            readFileSync(path.join(REVERIFICATION), 'utf8'),
+        )
+
+        it('reads the instance the publishable key names, and passes one that offers an authenticator app', () => {
+            const run = preflight(appN, { AUTH_SECOND_FACTOR: 'all' }, environment({}))
+            expect(run.asked).toEqual(['https://clerk.example.org/v1/environment'])
+            expect(run.output).toContain('clerk: clerk.example.org offers an authenticator app')
+            expect(run.output).toContain('clerk: clerk.example.org has reverification on')
+            expect(run.output).not.toContain('starting dev:real')
+            expect(run.status).toBe(0)
+        })
+
+        it('fails a required second factor on an instance with no authenticator app', () => {
+            const run = preflight(appN, { AUTH_SECOND_FACTOR: 'all' }, environment({ totp: false }))
+            expect(run.output).toContain('has no authenticator-app (TOTP) second factor')
+            expect(run.status).toBe(1)
+        })
+
+        it('counts params.auth.secondFactor where the environment says nothing', () => {
+            write(
+                path.join(appN, 'config/params.ts'),
+                "export const params = { auth: { secondFactor: { some: { roles: ['admin'] } } } }\n",
+            )
+            const run = preflight(appN, {}, environment({ totp: false }))
+            rmSync(path.join(appN, 'config'), { recursive: true })
+            expect(run.output).toContain('this deployment requires a second factor')
+            expect(run.status).toBe(1)
+        })
+
+        it('passes the same instance where no second factor is required, and reports reverification off', () => {
+            const run = preflight(appN, {}, environment({ totp: false, reverification: false }))
+            expect(run.output).toContain('notice: reverification: false at clerk.example.org')
+            expect(run.status).toBe(0)
+        })
+
+        it('fails a required second factor it could not check', () => {
+            const run = preflight(appN, { AUTH_SECOND_FACTOR: 'all' }, { status: 503 })
+            expect(run.output).toContain('could not read the Clerk instance')
+            expect(run.output).toContain('HTTP 503')
+            expect(run.status).toBe(1)
+        })
+
+        it('fails when the process ends with the read unanswered', () => {
+            const run = preflight(appN, { AUTH_SECOND_FACTOR: 'all' }, 'hang')
+            expect(run.status).not.toBe(0)
+        })
+
+        it('asks nothing of a network without the flag', () => {
+            const run = preflight(appN, { AUTH_SECOND_FACTOR: 'all' }, environment({ totp: false }), [])
+            expect(run.asked).toEqual([])
+            expect(run.output).toContain('real-mode env complete: starting dev:real')
+            expect(run.status).toBe(0)
+        })
+
+        it('asks nothing while the environment itself is incomplete', () => {
+            const run = preflight(appN, { FAKE_READY: '' }, environment({}))
+            expect(run.asked).toEqual([])
+            expect(run.status).toBe(1)
+        })
+
+        it('says so for a framework without the module it reads the instance with', () => {
+            const appO = writeApp(root, 'o', "export const APP_SLUG = 'omicron'\n")
+            const run = preflight(appO, {}, environment({}))
+            expect(run.output).toContain('upgrade @sssb/kit and @sssb/tools together')
+            expect(run.asked).toEqual([])
+            expect(run.status).toBe(1)
+        })
+    })
+
     // The tests above bundle a stub kit. This one bundles the real framework, on each of SSSB's apps: what is
     // bundled must build as the preflight's CommonJS, which a module reaching the adapter registry (its top-level
     // await) would not.
@@ -315,6 +444,37 @@ describe('sssb check-real-env', () => {
             expect(result.output).toContain('dev:real is not available yet')
             expect(result.output).toMatch(/Missing env: .*CLERK_SECRET_KEY/)
             expect(result.status).toBe(1)
+        },
+        120_000,
+    )
+
+    // `--network` bundles two things more: the framework's module that derives the Frontend API host, which no
+    // `exports` entry names, and the app's `config/params.ts`. A move of either shows here.
+    it.each(['showcase', 'starter'])(
+        'runs the Clerk preflight through the real framework for the %s app',
+        (app) => {
+            const env = {
+                APP_MODE: 'real',
+                AUTH_SECOND_FACTOR: 'all',
+                DATABASE_TRANSPORT: 'pg',
+                DATABASE_URL: 'postgres://u:p@localhost:5432/d',
+                CLERK_SECRET_KEY: 'sk_test_x',
+                NEXT_PUBLIC_CLERK_KEYLESS_DISABLED: '1',
+                WEBHOOK_SECRET: 'w'.repeat(40),
+                ERASURE_LOG_KEY: 'k'.repeat(64),
+                ANTHROPIC_API_KEY: 'x',
+                MAILGUN_DOMAIN: 'example.org',
+                MAILGUN_API_KEY: 'x',
+                EMAIL_FROM: 'a@example.org',
+                MAILGUN_WEBHOOK_SIGNING_KEY: 'x',
+                JOBS_CODEBUILD_PROJECT: 'x',
+                AWS_REGION: 'us-east-1',
+                STORAGE_BUCKET: 'x',
+            }
+            const run = preflight(path.resolve(__dirname, '../../apps', app), env, environment({ totp: false }))
+            expect(run.asked).toEqual(['https://clerk.example.org/v1/environment'])
+            expect(run.output).toContain('has no authenticator-app (TOTP) second factor')
+            expect(run.status).toBe(1)
         },
         120_000,
     )
