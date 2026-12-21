@@ -3,23 +3,23 @@ description: Measure what adopting this commit of SSSB costs a coding agent, and
 argument-hint: '[entity | webhook | page | upgrade] (the feature the adopter agent builds; default: the next in the rotation)'
 ---
 
-Run an adoption probe of this checkout's `HEAD`: generate a workspace the way an adopter would, let a coding agent that
+Run an agent trial of this checkout's `HEAD`: generate a workspace the way an adopter would, let a coding agent that
 sees only what an adopter's agent sees build a realistic feature in it, and record what that cost. It finds what no gate
 sees: rules an agent cannot find, gates whose message does not say the fix, patterns only the showcase has, and changes
-that pass every gate and fail in a deployment. Each run is compared with the last (`docs/adoption-probes/`), so a
+that pass every gate and fail in a deployment. Each run is compared with the last (`docs/agent-trials/`), so a
 release that makes adoption harder is seen like a red gate.
 
 **When:** before the integration-to-main pull request of each **minor** release (`.changeset/README.md`, "Before a
 release"), never a patch release: `pnpm release:check` on the branch's head prints each package's move
-(`@sssb/kit: 0.37.0 -> 0.38.0 (minor)`), and the probe runs when that says `minor`. A run costs up to about two agent-hours of Opus, releases have come about daily,
+(`@sssb/kit: 0.37.0 -> 0.38.0 (minor)`), and the trial runs when that says `minor`. A run costs up to about two agent-hours of Opus, releases have come about daily,
 and a minor release is the one that changes what adopters see (a breaking change is a minor on 0.x), so a patch's
-probe would mostly measure the same commit again. Also on demand after a change to the guide, the generator, the
+trial would mostly measure the same commit again. Also on demand after a change to the guide, the generator, the
 plugin or the starter. Run the agents at Opus, and keep the review at Fable, as below.
 
 ## 1. Generate the workspace, outside this repository
 
 Start from a clean checkout (`git status --porcelain` prints nothing): the kit's packing stamps `HEAD`, and a dirty tree
-would be probed and recorded as it. Use a scratch directory of the session's (never inside a worktree). From this
+would be tried and recorded as it. Use a scratch directory of the session's (never inside a worktree). From this
 checkout, installed:
 
 ```sh
@@ -71,7 +71,7 @@ app's New session, or `claude` in a terminal there); its transcript is then the 
 desktop app lets a session start another session only on a turn its person began, so a session working on another
 session's task (a manager's child) cannot start these: its manager can, on a turn of the maintainer's.
 
-**The feature** (the argument, else the next one after the last probe's in `docs/adoption-probes/`):
+**The feature** (the argument, else the next one after the last trial's in `docs/agent-trials/`):
 
 | Brief     | What the product owner asks for                                                                                                |
 | --------- | ------------------------------------------------------------------------------------------------------------------------------ |
@@ -80,7 +80,7 @@ session's task (a manager's child) cannot start these: its manager can, on a tur
 | `page`    | A new page on an existing entity: its detail with an edit form, for admins only, in both languages                             |
 | `upgrade` | The workspace generated from the previous release, upgraded to this commit by the release notes alone                          |
 
-Every probe also runs a **first-day** agent: remove the starter's Items slice, replace the seed world with the product's
+Every trial also runs a **first-day** agent: remove the starter's Items slice, replace the seed world with the product's
 own (two customers, three teams), set the welcome copy, and get every gate green.
 
 **The common brief** (paste it, with the paths filled in):
@@ -92,7 +92,7 @@ own (two customers, three teams), set the welcome copy, and get every gate green
 > checkout at `<scratch>/sssb-repo` (read only), and log every file you open there. Commit in the workspace only; never
 > push. Use the ports you are given.
 >
-> Keep a friction log at `.git/probe-friction.md` in the workspace, appended AS YOU GO, one entry per incident: `### F<n>: title`,
+> Keep a friction log at `.git/trial-friction.md` in the workspace, appended AS YOU GO, one entry per incident: `### F<n>: title`,
 > then step, kind (`lost`, `guessed-wrong`, `gate-message-unhelpful`, `read-internals`, `read-sssb-repo`,
 > `context-burn`, `doc-wrong`, `doc-missing`, `tool-broken`, `slow`, `would-ship`, `good`), what happened, evidence
 > (file:line, the command, the message), cost, and what would have helped. Cite a path relative to the workspace or to
@@ -104,7 +104,7 @@ own (two customers, three teams), set the welcome copy, and get every gate green
 
 The log sits inside the workspace's `.git`, so it is never committed, the agent need not write outside its folder, and
 neither the workspace's Prettier nor its ESLint reads it: a log at the workspace's root failed `pnpm verify`'s lint in the
-2026-12-20 probe, `.git/info/exclude` notwithstanding.
+2026-12-20 trial, `.git/info/exclude` notwithstanding.
 
 Also start one review at Fable, read only (a subagent of this session is fine for it), of what an adopter's agent loads (the generated `CLAUDE.md`, the guide's core
 and topics, the plugin, `docs/adopting.md`): verdict, top problems by cost to an agent, and steps sized S/M/L.
@@ -114,7 +114,7 @@ and topics, the plugin, `docs/adopting.md`): verdict, top problems by cost to an
 When the agents report, count what each did from its transcript, not from its own log:
 
 ```sh
-node scripts/probe-tally.mjs --workspace <scratch>/fieldlog --sssb <scratch>/sssb-repo <scratch>/transcript-first-day.jsonl
+node scripts/trial-tally.mjs --workspace <scratch>/fieldlog --sssb <scratch>/sssb-repo <scratch>/transcript-first-day.jsonl
 ```
 
 It lists the files read in SSSB's repository and in the installed `@sssb/*` packages (the API index apart), every gate
@@ -125,12 +125,12 @@ fool, so strike what is not a read and add what the agent's log names and the li
 background shows no outcome there; take it from the agent's log. Whether a failure's message named the fix, what would
 ship and whose red it was are judged from the friction logs, each read against the transcript.
 
-Then write `docs/adoption-probes/<YYYY-MM-DD>.md` (a dated record, never edited later): the commit, the feature brief,
-how it was run, and this table. The previous column is the newest earlier record's column for its own probe (headed
-"This probe", or "This probe (sessions)" in 2026-12-20's), copied as it stands, so each record holds the comparison it
+Then write `docs/agent-trials/<YYYY-MM-DD>.md` (a dated record, never edited later): the commit, the feature brief,
+how it was run, and this table. The previous column is the newest earlier record's column for its own run (headed
+"This trial"; "This probe" in 2026-12-17's and "This probe (sessions)" in 2026-12-20's), copied as it stands, so each record holds the comparison it
 was judged by:
 
-| Measure                                                                  | This probe | Previous |
+| Measure                                                                  | This trial | Previous |
 | ------------------------------------------------------------------------ | ---------- | -------- |
 | Untouched workspace's `pnpm verify`                                      |            |          |
 | Bytes an agent loads before starting (`CLAUDE.md` with the guide's core) |            |          |
@@ -144,14 +144,14 @@ was judged by:
 | Plugin commands the agents used                                          |            |          |
 | Agent time (and cost, for a headless run)                                |            |          |
 
-Then the findings, ranked by cost, each with its evidence, and which are new since the previous probe. A measure that
+Then the findings, ranked by cost, each with its evidence, and which are new since the previous trial. A measure that
 got worse is said first. (`docs/README.md` lists the directory, not each record.)
 
 ## 4. File what it found
 
 Each finding that is not already an open issue (search the `adoption-friction` label first) becomes one, by
 `/backlog-triage`'s rules: `gh issue create --type Bug|Feature|Task`, a `P0`-`P3` label, one or two `area:*` labels and
-`adoption-friction`, with Problem, What we know (the probe's date and numbers), Proposed approach, Open questions and
+`adoption-friction`, with Problem, What we know (the trial's date and numbers), Proposed approach, Open questions and
 Done when. A finding that only confirms an open issue is a comment on it, with the new numbers. Issues are public:
-write "an adoption probe" and "an adopter's agent", never a person or an adopter, and cite paths relative to a
+write "an agent trial" and "an adopter's agent", never a person or an adopter, and cite paths relative to a
 repository, never a local one.
