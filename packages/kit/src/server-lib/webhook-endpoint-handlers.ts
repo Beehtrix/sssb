@@ -47,7 +47,8 @@ import { checkWebhookTarget } from './webhook-dispatch'
  * the request names, and is judged by the authorization scan here, in the kit's source, by the rules it judges a route
  * by: it opens with `withPortErrors(request, …)` (the cross-site guard), refuses another method (405), resolves the
  * caller with `auth.requireUser()` (a session: a token never manages endpoints), and calls `authorize(...)` on the
- * `WebhookEndpoint` subject on its own path, before it reads anything: the team's managers (admin, staff) only, for a
+ * `WebhookEndpoint` subject on its own path, after the kit's session-keyed lookups that give it the team and before
+ * it reads the request's body, id or query or any endpoint or delivery: the team's managers (admin, staff) only, for a
  * read as for a change, since an endpoint's URL may carry its receiver's credential. A handler that acts on one
  * endpoint authorizes on the team first, then looks the endpoint up in it, so another team's endpoint and a missing one
  * are the same 404 and no id can be probed.

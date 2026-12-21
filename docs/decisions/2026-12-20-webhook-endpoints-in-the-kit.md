@@ -22,8 +22,8 @@ duplicate record. Decided while building both:
    (denied to everyone, named only in the audit trail). A team's deliveries are its endpoints' (a delivery carries no
    team of its own), so the list authorizes `read` on the team's `WebhookEndpoint`, and its query scopes every page to
    the team's endpoints (`endpoint_id IN (…)`, a subquery, since the keyset pager names `id` and `created_at`
-   unqualified). No index was added: the table's one serves the drain (`webhook_deliveries_due_idx`), so a page reads
-   the tenant's deliveries newest first until it has a page of the team's. A tenant with a long history may want one on
+   unqualified). No index was added: the table's only other index serves the drain (`webhook_deliveries_due_idx`, on
+   `(status, next_attempt_at)`), so each page scans the deliveries row-level security lets it see and sorts them. A tenant with a long history may want one on
    `(endpoint_id, created_at DESC, id DESC)`; that is a migration, left to safeinsights/sssb#1138.
 4. **The delivery list is a card of its own** (`WebhookDeliveriesCard`), exported beside the endpoints card with
    `useWebhookEndpoints`, the hook that feeds both through `useKitFetch`. The issue left this open; a separate card

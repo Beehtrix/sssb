@@ -8,7 +8,7 @@ import { GET as listDeliveries } from '../webhook-deliveries/route'
 
 /**
  * Outbound webhooks, from a registered endpoint to a verified delivery, over the simulated world: the real routes, the
- * fake auth port and the fake database, nothing mocked but the cookie jar and the registry that hands them over.
+ * fake auth port and the fake database, nothing mocked but the cookie jar, the server translator and the registry that hands them over.
  *
  * It proves that a team's admin can register an endpoint, that an event queued in the transaction that makes a change
  * is delivered signed (and is never queued when the change rolls back), that another tenant's admin sees none of it,

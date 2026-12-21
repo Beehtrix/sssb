@@ -25,7 +25,8 @@ registered, so the steps below end at an event that is delivered, not one that i
    (`webhookEndpointsGET`, `createWebhookEndpointPOST`), `src/app/api/webhook-endpoints/[id]/route.ts`
    (`updateWebhookEndpointPATCH`, `deleteWebhookEndpointDELETE`) and `src/app/api/webhook-deliveries/route.ts`
    (`webhookDeliveriesGET`). They authorize on SSSB's `WebhookEndpoint` subject (the team's managers), check the
-   target with `checkWebhookTarget`, ask for a recent second factor before registering one, and audit every change.
+   target with `checkWebhookTarget`, ask for a recent second factor before registering one where the deployment
+   requires one, and audit every change.
    An app whose seam exports `webhookEndpoints = false` turns those back on by removing the export, mounting the
    routes and rendering the cards; `src/app-config/capabilities.test.ts` pins the setting, so change it there too. The
    conformance suite's `webhook-endpoints` check fails an app that registers kinds and offers no endpoints, or offers

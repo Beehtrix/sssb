@@ -95,7 +95,7 @@ const filed = (orgId: string, label: string) => ({
     payload: { docketId: label, label, orgId },
 })
 
-/** Every delivery row, read past RLS, as the owner. */
+/** Every delivery row, read past RLS, as the server's superuser. */
 async function allDeliveries(database: string) {
     const superuser = server.connectAsSuperuser(database)
     try {

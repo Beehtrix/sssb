@@ -56,7 +56,8 @@ export interface WebhookEventInTransaction {
  * endpoint in `orgId` subscribed to `kind`, in the tenant `trx` is scoped to (`db.withTenant`'s), never one the caller
  * names. Call it inside the `withTenant` that makes the change, beside its `recordAuditEventIn`, so the change, its
  * audit row and its deliveries commit together or not at all: a failed enqueue rolls the change back, and a client's
- * retry cannot make the record twice. Outside a tenant's transaction the insert is refused (no tenant to write).
+ * retry cannot make the record twice. Outside a tenant's transaction it throws before it reads anything, whether or
+ * not an endpoint would match, since a deployment's row-level security would show it none and lose the event.
  *
  * Endpoints are few per org, so the subscription filter is a JS `.includes` over the parsed `event_kinds` array rather
  * than a jsonb-operator predicate (portable across pglite/pg without the `?`/`@>` operator-vs-placeholder ambiguity).
@@ -435,7 +436,7 @@ export interface DeliveryView {
     deliveredAt: string | null
 }
 
-/** The most deliveries one page of `listDeliveriesForOrg` holds, whatever the route asks (`clampKeysetLimit`'s cap too). */
+/** The most deliveries one page of `listDeliveriesForOrg` holds, whatever the route asks (the route's own clamp is 100). */
 export const DELIVERY_PAGE_LIMIT = 50
 
 /**

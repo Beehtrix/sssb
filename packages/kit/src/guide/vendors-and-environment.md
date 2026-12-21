@@ -71,7 +71,7 @@ Read this before adding a vendor SDK, reading configuration or the environment, 
   `timed out`, an HTTP status.
 - A team's managers register its outbound webhook endpoints and read their deliveries through SSSB's handlers, mounted
   one line each from `@sssb/kit/server-lib/webhook-endpoint-handlers` (its header lists the paths), which make that
-  check, ask for a recent second factor and audit each change; the team page renders `WebhookEndpointsCard` and
+  check, ask for a recent second factor where the deployment requires one, and audit each change; the team page renders `WebhookEndpointsCard` and
   `WebhookDeliveriesCard` through `useWebhookEndpoints` (`@sssb/kit/components/webhook-endpoints-card`). An app that
   offers endpoints (its webhooks seam does not export `webhookEndpoints = false`) mounts a route that registers one, and
   one that registers event kinds offers endpoints: the conformance suite's `webhook-endpoints` check.
