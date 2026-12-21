@@ -41,7 +41,9 @@ Read this before accepting a personal API token, a service key, a machine upload
   `trx` of the `withTenant` that makes the change, after the route authorizes it, as `recordAuditEventIn` records on
   it: the revocations and their audit rows commit with your change, or roll back with it. It revokes every live token of
   the person in the transaction's tenant, or one team's with `orgId`, and answers how many; outside a tenant's
-  transaction it throws. Each is revoked with reason
+  transaction it throws. It revokes the tokens that exist when it runs: a mint not yet committed, or a command-line or
+  device login already approved and not yet traded, still makes a live token after it, so a
+  route a token may call checks your role when the token is used, too. Each is revoked with reason
   `app`, which the person's list shows as revoked by the app, and audited under `by` (`{ actorUserId, credential }`,
   the person acting, or a system actor of yours) with your `code`, a lower-case slug of up to 32 characters
   (`role-removed`): a code, never a name. Never write `personal_tokens` yourself: it is SSSB's store, and its shape

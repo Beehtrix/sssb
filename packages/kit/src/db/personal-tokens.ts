@@ -677,6 +677,10 @@ const CODE = /^[a-z][a-z0-9-]{0,31}$/
  * (reason `app`, with the app's `code`) commit with the app's own change, or roll back with it. Returns how many it
  * revoked. An expired token is left as it is: it acts as nobody.
  *
+ * It revokes the tokens that exist when it runs. A mint another transaction has not yet committed, and a command-line
+ * or device login the person approved and has not yet traded, still make a live token afterwards
+ * (safeinsights/sssb#1124), so a route that a token may call checks the app's role when it is used, too.
+ *
  * Call it inside `db.withTenant(tenantId, async (trx) => …)`, after the route has authorized the change it belongs to;
  * it takes no tenant, since the tenant is the transaction's, and authorizes nothing. Outside a tenant's transaction it
  * throws, revoking nothing.

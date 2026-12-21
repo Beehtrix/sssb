@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vit
 import { makeTestTmpDir } from '../testing/tmp-dir'
 import type { MemberStanding, Membership } from '../ports/auth'
 import { AuthRequiredError } from '../ports/errors'
+import type { RevokedBy, RevokePersonalTokensIn } from './personal-tokens'
 
 // The token service and its verifier against the fake database (the fixture seam's world: tenant `harbor`, its org
 // `depot`; tenant `lakeside`), through `requirePersonCaller` as a route calls it, with the auth port's member standing
@@ -690,21 +691,19 @@ describe('revoking', () => {
             label: 'elsewhere',
             expiresAt: null,
         })
-        const by = { actorUserId: 'fixture-lead' }
+        // typed by the public subpath's own exports, as an app's change would be
+        const by: RevokedBy = { actorUserId: 'fixture-lead' }
+        const input: RevokePersonalTokensIn = { personId: who, code: 'role-removed', by }
         // Rolled back with the app's change: nothing revoked, nothing audited.
         await expect(
             fakeDb.withTenant(harbor, async (trx) => {
-                expect(
-                    await tokens.revokePersonalTokensIn(fakeDb, trx, { personId: who, code: 'role-removed', by }),
-                ).toBe(1)
+                expect(await tokens.revokePersonalTokensIn(fakeDb, trx, input)).toBe(1)
                 throw new Error('the app change failed')
             }),
         ).rejects.toThrow('the app change failed')
         expect((await tokens.listOwnPersonalTokens(harbor, who))[0]).toMatchObject({ revokedAt: null })
         // Committed with it: the tenant's token alone, under the app's actor, reason `app` with its code.
-        const revoked = await fakeDb.withTenant(harbor, (trx) =>
-            tokens.revokePersonalTokensIn(fakeDb, trx, { personId: who, code: 'role-removed', by }),
-        )
+        const revoked = await fakeDb.withTenant(harbor, (trx) => tokens.revokePersonalTokensIn(fakeDb, trx, input))
         expect(revoked).toBe(1)
         expect((await tokens.listOwnPersonalTokens(harbor, who))[0]).toMatchObject({ revokedReason: 'app' })
         expect((await tokens.listOwnPersonalTokens(lakeside, who))[0]).toMatchObject({

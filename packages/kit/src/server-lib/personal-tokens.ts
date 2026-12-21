@@ -23,6 +23,7 @@ import type { PersonCredentialVerifier, VerifiedPersonCredential } from './perso
 
 export type { PersonalTokenRow } from '../db/personal-tokens'
 export { PERSONAL_TOKENS_MAX_DAILY, PERSONAL_TOKENS_MAX_LIVE, revokePersonalTokensIn } from '../db/personal-tokens'
+export type { RevokePersonalTokensIn, RevokedBy } from '../db/personal-tokens'
 
 /**
  * Personal API tokens (safeinsights/sssb#108, phase 1): a secret a person mints from their own session, which a
