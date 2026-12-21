@@ -1,4 +1,4 @@
-import { MantineProvider } from '@mantine/core'
+import { MantineProvider, Menu } from '@mantine/core'
 import { NextIntlClientProvider } from 'next-intl'
 import { act, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -89,16 +89,17 @@ async function mount(
     const linkClicks = vi.fn((event: { preventDefault: () => void }) => event.preventDefault())
     const readings: Array<RunningTour | null> = []
     const itemClicks = vi.fn()
+    const mantineItemClicks = vi.fn()
     // A menu's dropdown, as a component library portals it: a new element at the end of the page, outside the light.
     const openDropdown = () => {
         const dropdown = document.createElement('div')
-        dropdown.dataset.testid = 'app-dropdown'
+        dropdown.setAttribute('data-testid', 'app-dropdown')
         const item = document.createElement('button')
         item.setAttribute('role', 'menuitem')
-        item.dataset.testid = 'app-menu-item'
+        item.setAttribute('data-testid', 'app-menu-item')
         item.addEventListener('click', itemClicks)
         const blank = document.createElement('p')
-        blank.dataset.testid = 'app-dropdown-blank'
+        blank.setAttribute('data-testid', 'app-dropdown-blank')
         dropdown.append(item, blank)
         document.body.append(dropdown)
         dropdowns.push(dropdown)
@@ -125,6 +126,17 @@ async function mount(
                     </a>
                     <input data-testid="app-field" />
                     <button type="button" data-testid="app-menu" onClick={openDropdown} />
+                    {/* Mantine's own menu, whose dropdown goes into the portal node the page's Mantine layers share. */}
+                    <Menu>
+                        <Menu.Target>
+                            <button type="button" data-testid="app-mantine-menu" />
+                        </Menu.Target>
+                        <Menu.Dropdown>
+                            <Menu.Item data-testid="app-mantine-item" onClick={mantineItemClicks}>
+                                {LINK_GLYPH}
+                            </Menu.Item>
+                        </Menu.Dropdown>
+                    </Menu>
                 </section>
                 <Reader />
                 {options.app}
@@ -150,7 +162,7 @@ async function mount(
         window.localStorage.removeItem('app-simulator-tour-fast')
         setDriverSpeed(1)
     })
-    return { handle, buttonClicks, linkClicks, itemClicks, readings }
+    return { handle, buttonClicks, linkClicks, itemClicks, mantineItemClicks, readings }
 }
 
 /** A viewer's click at the point of `at`: it lands on the shield, with the app's elements under it. */
@@ -301,7 +313,7 @@ describe('useTours, a click on a show-only light (safeinsights/sssb#1133)', () =
         const { handle } = await mount()
         await startAndSettle(handle, 'shown')
         const newcomer = document.createElement('section')
-        newcomer.dataset.testid = 'app-card'
+        newcomer.setAttribute('data-testid', 'app-card')
         const text = document.createElement('p')
         newcomer.append(text)
         document.body.prepend(newcomer)
@@ -338,6 +350,34 @@ describe('useTours, a click on a show-only light (safeinsights/sssb#1133)', () =
         await viewerClickOn(byTestId('app-dropdown-blank')!)
         expect(byTestId('tour-guard')).not.toBeNull()
         expect(step()).toBe('1')
+    })
+
+    it("lets the viewer use a Mantine menu's item, in the portal node the page's Mantine layers share", async () => {
+        const { handle, mantineItemClicks } = await mount()
+        await startAndSettle(handle, 'shown')
+        // The shared portal node is on the page before the menu opens: the item arrives inside it.
+        expect(document.querySelector('[data-mantine-shared-portal-node]')).not.toBeNull()
+        await viewerClickOn(byTestId('app-mantine-menu')!)
+        await until(() => byTestId('app-mantine-item') !== null)
+        await viewerClickOn(byTestId('app-mantine-item')!)
+        expect(mantineItemClicks).toHaveBeenCalledTimes(1)
+        expect(byTestId('tour-guard')).toBeNull()
+        expect(step()).toBe('1')
+    })
+
+    it('counts no layer the page gains once a second has passed since the last forwarded click', async () => {
+        const { handle, buttonClicks, itemClicks } = await mount()
+        await startAndSettle(handle, 'shown')
+        await viewerClickOn(byTestId('app-button')!)
+        expect(buttonClicks).toHaveBeenCalledTimes(1)
+        await act(() => sleep(1_200))
+        // Something else opens it now (an actor, a timer): it is not the viewer's click's doing.
+        act(() => {
+            byTestId('app-menu')!.click()
+        })
+        await viewerClickOn(byTestId('app-menu-item')!)
+        expect(itemClicks).not.toHaveBeenCalled()
+        expect(byTestId('tour-guard')).not.toBeNull()
     })
 
     it('counts no layer the page gained before a click was forwarded on the step', async () => {

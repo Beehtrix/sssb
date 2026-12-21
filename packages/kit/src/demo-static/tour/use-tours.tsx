@@ -118,6 +118,12 @@ const OWN_MOVE_UNLOAD_MS = 15_000
  * page that goes before it resumes after the press, as the press's own record says.
  */
 const PRESS_STAYED_MS = 45_000
+/**
+ * How long after a click forwarded from a show-only light what the page gains is that click's doing (a menu's dropdown,
+ * a dialog, mounted as the app's state changes): long enough for a render and a transition's mount, short enough that
+ * an actor's toast or a timer's dialog later in the step is not taken for it (safeinsights/sssb#1133).
+ */
+const OPENED_WINDOW_MS = 1_000
 
 /** A step's own move to another document, as its `navigate` event flagged it (#714): the step, when, how far its script got. */
 interface OwnMove {
@@ -1220,11 +1226,47 @@ export function useTours(
     // Ends noted since the last commit, told to `onTourEnd` after the next one.
     const endsRef = useRef<TourEnd[]>([])
     /**
-     * The page's top-level elements when a click in a show-only light was first forwarded on this step (its run token):
-     * one added since is a layer that click opened (a menu, a dialog the app portals outside the light), whose controls
-     * the viewer can still use.
+     * What clicks forwarded from a show-only light opened on this step (its run token): the elements the page gained
+     * within `OPENED_WINDOW_MS` of one (a menu's dropdown, a dialog, which the app portals outside the light, into a
+     * portal node of its own or one shared with the rest of the page), whose controls the viewer can still use.
      */
-    const forwardedRef = useRef<{ token: number; before: ReadonlySet<Element> } | null>(null)
+    const openedRef = useRef<{
+        token: number
+        roots: Set<Element>
+        observer: MutationObserver | null
+        timer: number | undefined
+    } | null>(null)
+    /** Stop watching for what forwarded clicks open, and forget what they opened. */
+    function forgetOpened() {
+        const opened = openedRef.current
+        if (!opened) return
+        opened.observer?.disconnect()
+        window.clearTimeout(opened.timer)
+        openedRef.current = null
+    }
+    /** A click is about to be forwarded: watch what the page gains for `OPENED_WINDOW_MS`, as this step's. */
+    function watchOpened() {
+        const token = runTokenRef.current
+        if (openedRef.current?.token !== token) {
+            forgetOpened()
+            openedRef.current = { token, roots: new Set(), observer: null, timer: undefined }
+        }
+        const opened = openedRef.current!
+        if (typeof MutationObserver === 'undefined') return
+        if (!opened.observer) {
+            opened.observer = new MutationObserver((records) => {
+                for (const record of records)
+                    for (const node of record.addedNodes)
+                        if (node instanceof Element && !isTourLayer(node)) opened.roots.add(node)
+            })
+            opened.observer.observe(document.body, { childList: true, subtree: true })
+        }
+        window.clearTimeout(opened.timer)
+        opened.timer = window.setTimeout(() => {
+            opened.observer?.disconnect()
+            opened.observer = null
+        }, OPENED_WINDOW_MS)
+    }
     const onTourEndRef = useRef(onTourEnd)
     useEffect(() => {
         onTourEndRef.current = onTourEnd
@@ -2484,14 +2526,11 @@ export function useTours(
         // points, and a click there means Next, or the control they clicked.
         const light = showOnlyLight(step)
         if (light && ready && spotlit && !derailed && entering === null && replayTo === null) {
-            const forwarded = forwardedRef.current?.token === runTokenRef.current ? forwardedRef.current : null
-            // The top-level element of the page `element` is in, where the page has gained it since the step's first
-            // forwarded click.
+            const forwarded = openedRef.current?.token === runTokenRef.current ? openedRef.current : null
+            // The layer a forwarded click on this step opened that `element` is in, if any.
             const opened = (element: Element): Element | null => {
-                if (!forwarded) return null
-                let node = element
-                while (node.parentElement && node.parentElement !== document.body) node = node.parentElement
-                return node.parentElement === document.body && !forwarded.before.has(node) ? node : null
+                for (const root of forwarded?.roots ?? []) if (root.isConnected && root.contains(element)) return root
+                return null
             }
             const hit = lightHit(x, y, light, opened)
             if (hit === 'light') {
@@ -2502,8 +2541,7 @@ export function useTours(
                 // A move the control makes is the viewer's, however soon after the tour last moved the page: the derail
                 // guard must not take it for the tour's own late move, and write it into the step's place.
                 quietSinceRef.current = 0
-                if (!forwarded)
-                    forwardedRef.current = { token: runTokenRef.current, before: new Set(document.body.children) }
+                watchOpened()
                 hit.click()
                 return
             }
@@ -2708,6 +2746,7 @@ export function useTours(
             if (held) restoreSpeed()
             // An app reads no tour from an engine that is gone (an engine mounted after it publishes its own).
             publishRunningTour(settingsOwner, null)
+            forgetOpened()
             // A wait for this page to unload sets state when it ends: it ends with the engine instead.
             engineMountedRef.current = false
             for (const wait of unloadWaits) window.clearTimeout(wait)
