@@ -751,7 +751,8 @@ export async function revokePersonalTokensIn(
         throw new Error("SSSB: revokePersonalTokensIn runs inside a tenant's transaction (db.withTenant)")
     }
     // Before the UPDATE reads anything: a mint holding it has committed by the time it is granted, so the UPDATE's
-    // snapshot, taken when it starts, sees its token (READ COMMITTED).
+    // snapshot, taken when it starts, sees its token (READ COMMITTED). The scope is read back as its canonical uuid text,
+    // as the mints' lookups give it, so a transaction scoped by another spelling of the same uuid takes the same lock.
     await family.lockKey(trx, personalTokenLockKey(tenantId, personId), { boundIdle: false })
     const revoked = await trx
         .updateTable('personal_tokens')
