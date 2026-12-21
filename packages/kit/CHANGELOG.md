@@ -1,5 +1,26 @@
 # @sssb/kit
 
+## 0.39.0
+
+### Minor Changes
+
+- Seams in the static demo's world and the Simulator's actors for an app's demo of its own
+- `revokePersonalTokensIn` no longer leaves a mint in flight or an approved login to make a token after it
+- The Migrator makes a single tenancy's tenant and home org rows
+- Read the running tour, hear its end, and a click in a show-only step's light is Next
+- Reading a team's webhook endpoints is its managers' alone
+- Outbound webhook endpoints a team can register, their deliveries, and a new conformance check that asks for them
+
+### Patch Changes
+
+- `sssb check-real-env --network` asks the Clerk instance whether a required second factor can be set up
+- Guide: CI limits for tour specs, and a smoke test per locale
+- The app guide and the commands say what an agent trial tripped on
+- A tour's script and a Simulator notice stop with the host that started them
+- Fixes to the static demo's tours, token revocation and the secret-scan report
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.39.0/docs/releases/v0.39.0.md
+
 ## 0.38.0
 
 ### Minor Changes

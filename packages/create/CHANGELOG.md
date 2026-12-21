@@ -1,5 +1,22 @@
 # @sssb/create
 
+## 0.39.0
+
+### Minor Changes
+
+- Seams in the static demo's world and the Simulator's actors for an app's demo of its own
+- Read the running tour, hear its end, and a click in a show-only step's light is Next
+
+### Patch Changes
+
+- Guide: CI limits for tour specs, and a smoke test per locale
+- The app guide and the commands say what an agent trial tripped on
+- A generated app gives its operators a team of their own, and records a new item on the audit trail
+- The generated app offers its teams outbound webhook endpoints
+- Fixes to the static demo's tours, token revocation and the secret-scan report
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.39.0/docs/releases/v0.39.0.md
+
 ## 0.38.0
 
 ### Patch Changes

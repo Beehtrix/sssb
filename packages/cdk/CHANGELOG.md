@@ -1,5 +1,13 @@
 # @sssb/cdk
 
+## 0.39.0
+
+### Minor Changes
+
+- The Migrator makes a single tenancy's tenant and home org rows
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.39.0/docs/releases/v0.39.0.md
+
 ## 0.38.0
 
 ### Minor Changes

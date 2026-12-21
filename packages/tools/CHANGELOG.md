@@ -1,5 +1,16 @@
 # @sssb/tools
 
+## 0.39.0
+
+### Patch Changes
+
+- `sssb check-real-env --network` asks the Clerk instance whether a required second factor can be set up
+- `sssb doctor` reports a secret scan whose `PUSH_BRANCHES` is not its push trigger
+- A generated app gives its operators a team of their own, and records a new item on the audit trail
+- Fixes to the static demo's tours, token revocation and the secret-scan report
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.39.0/docs/releases/v0.39.0.md
+
 ## 0.38.0
 
 ### Patch Changes
