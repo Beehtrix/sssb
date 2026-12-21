@@ -21,12 +21,17 @@ const h = vi.hoisted(() => ({
     covers: false,
     stepUp: null as Error | null,
     member: { role: 'member', restricted: false } as MemberStanding | null,
+    /** Run while the trade asks whether the person is still a member: the app's change landing mid-trade. */
+    duringGetMember: null as (() => Promise<unknown>) | null,
 }))
 vi.mock('../adapters/index', async () => ({
     db: (await import('../adapters/fake/db')).fakeDb,
     auth: {
         requireUser: () => Promise.resolve(h.user),
-        getMember: () => Promise.resolve(h.member),
+        getMember: async () => {
+            await h.duringGetMember?.()
+            return h.member
+        },
         listMembers: () => Promise.resolve([]),
         secondFactorCoversPerson: () => Promise.resolve(h.covers),
     },
@@ -48,7 +53,7 @@ vi.mock('@sssb/app-config/identity', async (original) => ({
 
 const { approveCliLoginPOST, cliLoginTokenPOST } = await import('./cli-login-handlers')
 const { requirePersonCaller } = await import('./person-caller')
-const { personalTokens, listOwnPersonalTokens } = await import('./personal-tokens')
+const { personalTokens, listOwnPersonalTokens, revokePersonalTokensIn } = await import('./personal-tokens')
 const { fakeDb } = await import('../adapters/fake/db')
 const { tenantIdForSlug } = await import('../db/tenant-lookup')
 
@@ -72,8 +77,16 @@ beforeEach(async () => {
     h.covers = false
     h.stepUp = null
     h.member = { role: 'member', restricted: false } as MemberStanding
+    h.duringGetMember = null
     capSeam.value = undefined
 })
+
+/** An app's change that takes away a role of its own: `revokePersonalTokensIn` on its transaction, committed. */
+function appRevokes(personId: string): Promise<number> {
+    return fakeDb.withTenant(harbor, (trx) =>
+        revokePersonalTokensIn(fakeDb, trx, { personId, code: 'role-removed', by: { actorUserId: 'app-admin' } }),
+    )
+}
 
 /** A CLI's PKCE pair. */
 function pkce(): { verifier: string; challenge: string } {
@@ -210,6 +223,28 @@ describe('the command-line login, end to end', () => {
         h.member = null
         expect((await trade({ code, codeVerifier: verifier, redirectUri: REDIRECT })).status).toBe(400)
         expect(await listOwnPersonalTokens(harbor, h.user!.id)).toEqual([])
+    })
+
+    test("an app's revocation after the approval leaves the code nothing to trade for (safeinsights/sssb#1124)", async () => {
+        const { code, verifier } = await approved()
+        expect(await appRevokes(h.user!.id)).toBe(0)
+        const response = await trade({ code, codeVerifier: verifier, redirectUri: REDIRECT })
+        expect(response.status).toBe(400)
+        expect(await response.json()).toEqual({ error: 'invalid-grant' })
+        expect(await listOwnPersonalTokens(harbor, h.user!.id)).toEqual([])
+    })
+
+    test("an app's revocation landing while the trade checks the person makes no token (safeinsights/sssb#1124)", async () => {
+        const { code, verifier } = await approved()
+        h.duringGetMember = () => appRevokes(h.user!.id)
+        expect((await trade({ code, codeVerifier: verifier, redirectUri: REDIRECT })).status).toBe(400)
+        expect(await listOwnPersonalTokens(harbor, h.user!.id)).toEqual([])
+        // an approval after it is the person's new one, and trades
+        h.duringGetMember = null
+        const later = await approved()
+        expect((await trade({ code: later.code, codeVerifier: later.verifier, redirectUri: REDIRECT })).status).toBe(
+            200,
+        )
     })
 
     test('anything that is not a code is the same 400', async () => {

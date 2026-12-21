@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// The measured half of an adoption probe's tally (`.claude/commands/adoption-probe.md`, safeinsights/sssb#863): read the
+// The measured half of an agent trial's tally (`.claude/commands/agent-trial.md`, safeinsights/sssb#863): read the
 // transcript of one adopter agent, a `claude -p --output-format stream-json --verbose` run, and count what the agent
 // did rather than what it says it did.
 //
-//   node scripts/probe-tally.mjs --workspace <dir> --sssb <dir> <transcript.jsonl> [--json]
+//   node scripts/trial-tally.mjs --workspace <dir> --sssb <dir> <transcript.jsonl> [--json]
 //
 // `--workspace` is the agent's generated workspace and `--sssb` the read-only copy of SSSB's repository it was given.
 // A transcript line is a stream-json event, or `{ "receivedAt": <unix seconds>, "event": <event> }` when the run's
@@ -502,7 +502,7 @@ export function main(argv, log = console.log) {
         else args.file = argv[i]
     }
     if (!args.workspace || !args.sssb || !args.file) {
-        console.error('usage: node scripts/probe-tally.mjs --workspace <dir> --sssb <dir> <transcript.jsonl> [--json]')
+        console.error('usage: node scripts/trial-tally.mjs --workspace <dir> --sssb <dir> <transcript.jsonl> [--json]')
         return 2
     }
     const tally = tallyTranscript(readFileSync(args.file, 'utf8'), args)

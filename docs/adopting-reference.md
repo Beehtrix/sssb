@@ -525,8 +525,8 @@ analyser — and importing one fails
 `pnpm lint` with the rule `sssb/public-surface`, which reads that map directly. Your Playwright specs may import
 less: Node loads a spec without your seam and without compiling anything under `node_modules`, so a spec reaches
 SSSB only through `@sssb/kit/testing/e2e`, which ships compiled and seam-free (today, the webhook signature
-verifier, the TOTP code a second-factor spec types, and the tour walk, `walkTour` and its parts, which `/sssb:new-tour`
-sets up). A spec that needs one of your app's constants reads it from a module that imports nothing from SSSB
+verifier, the TOTP code a second-factor spec types, the tour walk, `walkTour` and its parts, which `/sssb:new-tour`
+sets up, and `registerWebhookEndpoint`, which registers an endpoint through the team page's card). A spec that needs one of your app's constants reads it from a module that imports nothing from SSSB
 but types, as the showcase's pagination spec reads `apps/showcase/src/domain/ticket-page-size.ts`. If you find yourself
 reaching for an internal, that is a signal the capability needs a seam, not a wider fence; if a module
 really is part of the contract and merely has no importer yet, that is an SSSB change, which reaches you in a release
@@ -1502,7 +1502,11 @@ older server that migration cannot run. Everything SSSB targets already meets it
 they are in, and which orgs and roles they have. `SssbApp` sets `AUTH_TENANCY`, `AUTH_ORG_SOURCE` and their settings
 from it, and validates them at synth; the framework validates them again at boot. A deployment that does not use
 `SssbApp` sets them itself. Left out, both are the defaults, as every deployment was before the settings existed. Real
-mode seeds nothing: create the tenant and org rows the slugs below name (cutover row `auth-tenancy`).
+mode seeds nothing: under `tenancy: 'single'` with `orgSource: 'fixed'` the Migrator makes the tenant and home org
+rows the two slugs name in an empty tenancy, keeps any that exist, and fails on a slug that names no row where others
+exist, a changed or mistyped setting (a migrator of your own infra needs `AUTH_TENANCY`,
+`AUTH_TENANT_SLUG`, `AUTH_ORG_SOURCE` and `AUTH_HOME_ORG_SLUG`); otherwise create the rows the slugs below name
+(cutover row `auth-tenancy`).
 
 **Where the tenant comes from: `tenancy`.**
 

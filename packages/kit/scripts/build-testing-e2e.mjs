@@ -80,6 +80,7 @@ const ALLOWED = new Set([
     'src/core/totp.ts',
     'src/core/webhook-hmac.ts',
     'src/testing/tour-walk.ts',
+    'src/testing/webhook-card.ts',
 ])
 
 /** Empties the output directory; one this run created (or the package's dist) goes entirely. */

@@ -13,7 +13,7 @@ const h = vi.hoisted(() => ({
     escalationForActiveOrg: vi.fn(),
     transitionEscalation: vi.fn(),
     recordAuditEventIn: vi.fn(),
-    enqueueWebhookEvent: vi.fn(),
+    enqueueWebhookEventIn: vi.fn(),
 }))
 vi.mock('@sssb/kit/adapters/index', () => ({ auth: { requireUser: h.requireUser }, db: {} }))
 vi.mock('@sssb/kit/db/tenant-lookup', () => ({ tenantIdForSlug: h.tenantIdForSlug }))
@@ -23,7 +23,7 @@ vi.mock('@/domain/db/escalations', () => ({
     escalationForActiveOrg: h.escalationForActiveOrg,
     transitionEscalation: h.transitionEscalation,
 }))
-vi.mock('@sssb/kit/db/webhooks', () => ({ enqueueWebhookEvent: h.enqueueWebhookEvent }))
+vi.mock('@sssb/kit/db/webhooks', () => ({ enqueueWebhookEventIn: h.enqueueWebhookEventIn }))
 
 function user(overrides: Partial<AuthUser> = {}): AuthUser {
     return {

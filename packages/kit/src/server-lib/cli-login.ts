@@ -8,14 +8,14 @@ import {
     loopbackRedirect,
     loopbackRedirectWith,
 } from '../core/cli-login'
-import { insertCliLoginCode, takeCliLoginCode } from '../db/cli-login-codes'
+import { findCliLoginCode, insertCliLoginCode, spendCliLoginCode, takeCliLoginCodeIn } from '../db/cli-login-codes'
 import { orgIdentityForId } from '../db/org-lookup'
 import {
     type IssuedPersonalToken,
     PERSONAL_TOKEN_MAX_DAYS,
-    issuePersonalToken,
+    issueToken,
     personalTokenLabel,
-} from './personal-tokens'
+} from './personal-token-issue'
 
 /**
  * The command-line login (safeinsights/sssb#108, phase 2): a CLI on the person's own machine gets a personal API token
@@ -25,8 +25,10 @@ import {
  *
  * THE CODE. `sssb_clc_<tenant>_<secret>`, the tenant's id (32 hex digits) and 32 random bytes (64 hex digits), so the
  * trade finds its row under the tenant's row-level security. It is stored as a SHA-256 only, lives five minutes, and is
- * taken once: the trade deletes it whether or not the verifier and the redirect then match (RFC 6749 4.1.2's
- * "authorization code MUST NOT be used more than once").
+ * used once (RFC 6749 4.1.2's "authorization code MUST NOT be used more than once"): a trade whose verifier or redirect
+ * does not match deletes it, and so does one whose person is no longer in the team, and a trade that passes deletes it
+ * in the transaction that makes its token, under the person's lock, so `revokePersonalTokensIn` either cancels the code
+ * first or revokes the token after (safeinsights/sssb#1124).
  */
 
 /** How long a code lives, in milliseconds. The table's CHECK allows at most ten, a backstop for a caller of its own. */
@@ -145,11 +147,12 @@ export interface CliLoginTrade {
 }
 
 /**
- * Trades a one-time code for a personal API token: takes the code (once, whatever follows), then checks that the
- * verifier's `S256` is the approved challenge and the redirect is the approved one exactly, and issues the token for
- * the person, team, label and life the approval recorded (`issuePersonalToken`, `via: 'cli-login'`), while the person
- * is still a member of that team (the auth port's `getMember`). Null, for one answer, when the code is unknown, used,
- * expired or malformed, the verifier or the redirect does not match, or the person is no longer in the team.
+ * Trades a one-time code for a personal API token: reads the code, checks that the verifier's `S256` is the approved
+ * challenge and the redirect is the approved one exactly, and that the person is still a member of the team (the auth
+ * port's `getMember`), then issues the token for the person, team, label and life the approval recorded
+ * (`issuePersonalToken`'s rules, `via: 'cli-login'`), taking the code in the token's own transaction. A failed check
+ * spends the code. Null, for one answer, when the code is unknown, used, cancelled by `revokePersonalTokensIn`, expired
+ * or malformed, the verifier or the redirect does not match, or the person is no longer in the team.
  *
  * It acts as nobody: possession of the code and its verifier is what authorizes it, as an invitation's id authorizes its
  * acceptance. A route that calls it is the login trade the guide's callers-and-tokens topic names, exempt from
@@ -163,26 +166,37 @@ export async function redeemCliLoginCode(trade: CliLoginTrade): Promise<IssuedPe
     const redirectUri = loopbackRedirect(trade.redirectUri)
     const tenantId = tenantOf(code)
     if (tenantId === null || redirectUri === null) return null
-    const taken = await takeCliLoginCode(db, tenantId, sha256(code).toString('hex'))
+    const hash = sha256(code).toString('hex')
+    const taken = await findCliLoginCode(db, tenantId, hash)
     if (!taken) return null
     const challenge = Buffer.from(sha256(codeVerifier).toString('base64url'))
     const approved = Buffer.from(taken.codeChallenge)
-    if (challenge.length !== approved.length || !timingSafeEqual(challenge, approved)) return null
-    if (redirectUri !== taken.redirectUri) return null
+    const matches =
+        taken.live &&
+        challenge.length === approved.length &&
+        timingSafeEqual(challenge, approved) &&
+        redirectUri === taken.redirectUri
     // Still a member of the team now: a code approved just before the person was removed mints nothing after it.
-    const org = await orgIdentityForId(db, tenantId, taken.orgId)
-    if (!org || !(await auth.getMember(org.slug, taken.userId, { tenantId }))) return null
-    return issuePersonalToken({
-        tenantId,
-        orgId: taken.orgId,
-        userId: taken.userId,
-        label: taken.label,
-        expiresAt:
-            taken.expiresInDays === null
-                ? null
-                : new Date(currentInstant().getTime() + taken.expiresInDays * 86_400_000),
-        credential: { kind: 'session', id: null },
-        secondFactor: taken.secondFactor,
-        via: VIA,
-    })
+    const org = matches ? await orgIdentityForId(db, tenantId, taken.orgId) : null
+    if (!org || !(await auth.getMember(org.slug, taken.userId, { tenantId }))) {
+        await spendCliLoginCode(db, tenantId, hash)
+        return null
+    }
+    return issueToken(
+        {
+            tenantId,
+            orgId: taken.orgId,
+            userId: taken.userId,
+            label: taken.label,
+            expiresAt:
+                taken.expiresInDays === null
+                    ? null
+                    : new Date(currentInstant().getTime() + taken.expiresInDays * 86_400_000),
+            credential: { kind: 'session', id: null },
+            secondFactor: taken.secondFactor,
+            via: VIA,
+        },
+        // Taken once, here: a second trade of the code, or one `revokePersonalTokensIn` cancelled it before, stores nothing.
+        (trx) => takeCliLoginCodeIn(trx, tenantId, hash),
+    )
 }

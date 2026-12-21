@@ -16,7 +16,7 @@ const h = vi.hoisted(() => ({
     createEscalation: vi.fn(),
     listEscalations: vi.fn(),
     recordAuditEventIn: vi.fn(),
-    enqueueWebhookEvent: vi.fn(),
+    enqueueWebhookEventIn: vi.fn(),
     notifyAdmins: vi.fn(),
     makeNotifyDeps: vi.fn(),
 }))
@@ -35,9 +35,9 @@ vi.mock('@/domain/db/escalations', () => ({
     createEscalation: h.createEscalation,
     listEscalations: h.listEscalations,
 }))
-vi.mock('@sssb/kit/db/webhooks', () => ({ enqueueWebhookEvent: h.enqueueWebhookEvent }))
+vi.mock('@sssb/kit/db/webhooks', () => ({ enqueueWebhookEventIn: h.enqueueWebhookEventIn }))
 // The notification fan-out is mocked away — the route test isolates the create path, not the
-// notify seam (mirrors the mocked enqueueWebhookEvent beside it).
+// notify seam (mirrors the mocked enqueueWebhookEventIn beside it).
 vi.mock('@sssb/kit/server-lib/notify', () => ({ notifyAdmins: h.notifyAdmins }))
 vi.mock('@sssb/kit/server-lib/notify-deps', () => ({ makeNotifyDeps: h.makeNotifyDeps }))
 
@@ -115,6 +115,12 @@ describe('POST /api/escalations (create)', () => {
             {},
             TRX,
             expect.objectContaining({ action: 'escalation.created', subjectId: 'req-1' }),
+        )
+        // The event is queued in the transaction that creates the escalation (safeinsights/sssb#1116), never after it.
+        expect(h.enqueueWebhookEventIn).toHaveBeenCalledWith(
+            {},
+            TRX,
+            expect.objectContaining({ orgId: 'org-frontline', kind: 'escalation.created' }),
         )
     })
 
