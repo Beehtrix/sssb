@@ -1,0 +1,366 @@
+import { MantineProvider } from '@mantine/core'
+import { NextIntlClientProvider } from 'next-intl'
+import { act, type ReactNode } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import enFramework from '../../i18n/messages/en.json'
+import { setDriverSpeed } from './pace'
+import { currentRunningTour } from './running-registry'
+import { type RunningTour, type TourEnd, useRunningTour } from './running-tour'
+import { startTour } from './start-tour'
+import { lightHit, showOnlyLight, type ToursHandle, useTours } from './use-tours'
+
+/**
+ * What an app reads of the tour engine (safeinsights/sssb#1133): the running tour (`useRunningTour`, the bar's
+ * `data-tour-id`), its end (`onTourEnd`), and a click on a show-only step's light, which is Next unless it lands on a
+ * control inside the light, which gets the click itself.
+ */
+
+vi.mock('@sssb/app-config/tours', () => ({
+    tours: [
+        {
+            // Two show-only steps lit on the app's card, then a step with nothing lit.
+            id: 'shown',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                { textKey: 'probe.one', spotlight: '[data-testid="app-card"]' },
+                { textKey: 'probe.two', spotlight: '[data-testid="app-card"]' },
+                { textKey: 'probe.one' },
+            ],
+        },
+        {
+            // A lit step whose Next does something: a click in its light is no Next.
+            id: 'advancing',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                { textKey: 'probe.one', spotlight: '[data-testid="app-card"]', advance: [['pause', 10]] },
+                { textKey: 'probe.two' },
+            ],
+        },
+        {
+            // An opening page, then one step.
+            id: 'opening',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            intro: { textKey: 'probe.one' },
+            steps: [{ textKey: 'probe.two' }],
+        },
+    ],
+}))
+
+const messages = {
+    ...enFramework,
+    probe: { title: 'Probe', summary: 'Probe', one: 'One', two: 'Two' },
+}
+
+const unmounts: Array<() => void> = []
+afterEach(() => {
+    for (const unmount of unmounts.splice(0)) act(unmount)
+    window.sessionStorage.clear()
+})
+
+/** The test link's content, which only needs to be there. */
+const LINK_GLYPH = String.fromCodePoint(0x2192)
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const byTestId = (testId: string) => document.querySelector<HTMLElement>(`[data-testid="${testId}"]`)
+const bar = () => byTestId('tour-bar')
+const step = () => byTestId('tour-progress')?.getAttribute('data-step') ?? null
+
+async function until(done: () => boolean) {
+    for (let tries = 0; tries < 150 && !done(); tries += 1) await act(() => sleep(20))
+    expect(done()).toBe(true)
+}
+
+/**
+ * The engine over an app with a card the tours light: a link, a button and a field inside it, and text that is none of
+ * those. `readings` is what an app component reads through `useRunningTour`, render by render.
+ */
+async function mount(options: { onTourEnd?: (end: TourEnd) => void; app?: ReactNode } = {}) {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    window.localStorage.setItem('app-simulator-tour-fast', 'true')
+    const buttonClicks = vi.fn()
+    const linkClicks = vi.fn((event: { preventDefault: () => void }) => event.preventDefault())
+    const readings: Array<RunningTour | null> = []
+    const handle = {} as { current: ToursHandle }
+    function Reader() {
+        readings.push(useRunningTour())
+        return null
+    }
+    function Probe() {
+        handle.current = useTours({ onTourEnd: options.onTourEnd })
+        return (
+            <>
+                <section data-testid="app-card">
+                    <p data-testid="app-text" />
+                    <button type="button" data-testid="app-button" onClick={buttonClicks}>
+                        <span data-testid="app-button-label" />
+                    </button>
+                    <a href="#/elsewhere" data-testid="app-link" onClick={linkClicks}>
+                        {LINK_GLYPH}
+                    </a>
+                    <input data-testid="app-field" />
+                </section>
+                <Reader />
+                {options.app}
+                {handle.current.overlay}
+            </>
+        )
+    }
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+    await act(async () => {
+        root.render(
+            <NextIntlClientProvider locale="en" messages={messages}>
+                <MantineProvider>
+                    <Probe />
+                </MantineProvider>
+            </NextIntlClientProvider>,
+        )
+    })
+    unmounts.push(() => {
+        root.unmount()
+        container.remove()
+        window.localStorage.removeItem('app-simulator-tour-fast')
+        setDriverSpeed(1)
+    })
+    return { handle, buttonClicks, linkClicks, readings }
+}
+
+/** A viewer's click at the point of `at`: it lands on the shield, with the app's elements under it. */
+async function viewerClickOn(at: HTMLElement) {
+    const shield = byTestId('tour-shield')!
+    const original = document.elementsFromPoint
+    // Top to bottom, as the browser answers: the shield, then the element and each of its ancestors.
+    const stack: Element[] = [shield]
+    for (let node: Element | null = at; node; node = node.parentElement) stack.push(node)
+    document.elementsFromPoint = () => stack
+    try {
+        await act(async () => {
+            shield.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 10, clientY: 10 }))
+        })
+    } finally {
+        document.elementsFromPoint = original
+    }
+}
+
+/** Start a tour and wait until its first step has settled (its light up and judged). */
+async function startAndSettle(handle: { current: ToursHandle }, id: string) {
+    await act(async () => {
+        handle.current.tab!.onStart(id)
+    })
+    await until(() => bar()?.getAttribute('data-step-settled') === '1')
+}
+
+describe('showOnlyLight', () => {
+    it('names the light of a step that lights a target and gives Next nothing to do', () => {
+        expect(showOnlyLight({ textKey: 'a', spotlight: '#x' })).toBe('#x')
+        expect(showOnlyLight({ textKey: 'a', spotlight: '#x', advance: [] })).toBe('#x')
+        expect(showOnlyLight({ textKey: 'a', spotlight: '#x', advance: [['click', '#x']] })).toBeNull()
+        expect(showOnlyLight({ textKey: 'a', spotlight: '#x', switchTo: { person: 'p', reasonKey: 'r' } })).toBeNull()
+        expect(showOnlyLight({ textKey: 'a' })).toBeNull()
+        expect(showOnlyLight(undefined)).toBeNull()
+    })
+})
+
+describe('lightHit', () => {
+    const original = document.elementsFromPoint
+    afterEach(() => {
+        document.elementsFromPoint = original
+        document.body.replaceChildren()
+    })
+
+    function page(html: string) {
+        document.body.innerHTML = html
+        return (id: string) => document.getElementById(id)!
+    }
+    const under = (...stack: Element[]) => {
+        document.elementsFromPoint = () => stack
+    }
+
+    it('finds the control inside the light, the field, the light, or nothing', () => {
+        const get = page(
+            '<div id="cover"></div><section id="lit"><p id="text">t</p><button id="b"><span id="in">x</span></button>' +
+                '<div role="tab" id="tab">t</div><textarea id="area"></textarea></section><p id="out">o</p>',
+        )
+        under(get('cover'), get('in'), get('b'), get('lit'), document.body)
+        expect(lightHit(0, 0, '#lit')).toBe(get('b'))
+        under(get('tab'), get('lit'))
+        expect(lightHit(0, 0, '#lit')).toBe(get('tab'))
+        under(get('area'), get('lit'))
+        expect(lightHit(0, 0, '#lit')).toBe('field')
+        under(get('text'), get('lit'))
+        expect(lightHit(0, 0, '#lit')).toBe('light')
+        under(get('out'), document.body)
+        expect(lightHit(0, 0, '#lit')).toBeNull()
+    })
+
+    it('takes the light itself, a control or not, and a control around the light, for the light', () => {
+        const get = page(
+            '<button id="lit-button"><span id="label">x</span></button><a href="#" id="around"><b id="lit">y</b></a>',
+        )
+        under(get('label'), get('lit-button'))
+        expect(lightHit(0, 0, '#lit-button')).toBe('light')
+        under(get('lit'), get('around'))
+        expect(lightHit(0, 0, '#lit')).toBe('light')
+    })
+
+    it('answers nothing for a selector the browser refuses', () => {
+        const get = page('<p id="p"></p>')
+        under(get('p'))
+        expect(lightHit(0, 0, '[[nope')).toBeNull()
+    })
+})
+
+describe('useTours, a click on a show-only light (safeinsights/sssb#1133)', () => {
+    it('is Next', async () => {
+        const { handle } = await mount()
+        await startAndSettle(handle, 'shown')
+        await viewerClickOn(byTestId('app-text')!)
+        await until(() => step() === '2')
+        expect(byTestId('tour-guard')).toBeNull()
+    })
+
+    it('gives a control inside the light its own click, and the story stays on its step', async () => {
+        const { handle, buttonClicks, linkClicks } = await mount()
+        await startAndSettle(handle, 'shown')
+        await viewerClickOn(byTestId('app-button-label')!)
+        expect(buttonClicks).toHaveBeenCalledTimes(1)
+        await viewerClickOn(byTestId('app-link')!)
+        expect(linkClicks).toHaveBeenCalledTimes(1)
+        await act(() => sleep(100))
+        expect(step()).toBe('1')
+        expect(byTestId('tour-guard')).toBeNull()
+    })
+
+    it('asks about a click on a field inside the light, and on the page outside it', async () => {
+        const { handle } = await mount()
+        await startAndSettle(handle, 'shown')
+        await viewerClickOn(byTestId('app-field')!)
+        expect(byTestId('tour-guard')).not.toBeNull()
+        await act(async () => {
+            byTestId('tour-guard-continue')!.click()
+        })
+        await viewerClickOn(document.body)
+        expect(byTestId('tour-guard')).not.toBeNull()
+        expect(step()).toBe('1')
+    })
+
+    it("asks about a click on a light whose step's Next does something", async () => {
+        const { handle, buttonClicks } = await mount()
+        await startAndSettle(handle, 'advancing')
+        await viewerClickOn(byTestId('app-text')!)
+        expect(byTestId('tour-guard')).not.toBeNull()
+        await act(async () => {
+            byTestId('tour-guard-continue')!.click()
+        })
+        await viewerClickOn(byTestId('app-button')!)
+        expect(byTestId('tour-guard')).not.toBeNull()
+        expect(buttonClicks).not.toHaveBeenCalled()
+        expect(step()).toBe('1')
+    })
+})
+
+describe('useTours, the running tour and its end (safeinsights/sssb#1133)', () => {
+    it('reads the running tour step by step, on the bar and through useRunningTour, and tells a finished end', async () => {
+        const ends: TourEnd[] = []
+        const { handle, readings } = await mount({ onTourEnd: (end) => ends.push(end) })
+        expect(readings.at(-1)).toBeNull()
+        await startAndSettle(handle, 'shown')
+        expect(bar()!.getAttribute('data-tour-id')).toBe('shown')
+        expect(readings.at(-1)).toEqual({ id: 'shown', step: 1, total: 3 })
+        expect(currentRunningTour()).toEqual({ id: 'shown', step: 1, total: 3 })
+        await act(async () => {
+            byTestId('tour-next')!.click()
+        })
+        await until(() => readings.at(-1)?.step === 2)
+        await act(async () => {
+            byTestId('tour-next')!.click()
+        })
+        await until(() => readings.at(-1)?.step === 3)
+        expect(ends).toEqual([])
+        await act(async () => {
+            byTestId('tour-next')!.click()
+        })
+        await until(() => readings.at(-1) === null)
+        expect(ends).toEqual([{ tourId: 'shown', finished: true }])
+        expect(bar()).toBeNull()
+    })
+
+    it('reads step 0 under the opening page', async () => {
+        const { handle, readings } = await mount()
+        await act(async () => {
+            handle.current.tab!.onStart('opening')
+        })
+        await until(() => readings.at(-1)?.id === 'opening')
+        expect(readings.at(-1)).toEqual({ id: 'opening', step: 0, total: 1 })
+        expect(bar()!.getAttribute('data-tour-id')).toBe('opening')
+    })
+
+    it('tells an Exit as unfinished, once', async () => {
+        const onTourEnd = vi.fn()
+        const { handle, readings } = await mount({ onTourEnd })
+        await startAndSettle(handle, 'shown')
+        await act(async () => {
+            byTestId('tour-exit')!.click()
+        })
+        await until(() => readings.at(-1) === null)
+        await act(() => sleep(100))
+        expect(onTourEnd).toHaveBeenCalledTimes(1)
+        expect(onTourEnd).toHaveBeenCalledWith({ tourId: 'shown', finished: false })
+    })
+
+    it("tells Leave from the guard's prompt as unfinished", async () => {
+        const onTourEnd = vi.fn()
+        const { handle } = await mount({ onTourEnd })
+        await startAndSettle(handle, 'shown')
+        await viewerClickOn(document.body)
+        await act(async () => {
+            byTestId('tour-guard-leave')!.click()
+        })
+        await until(() => onTourEnd.mock.calls.length === 1)
+        expect(onTourEnd).toHaveBeenCalledWith({ tourId: 'shown', finished: false })
+    })
+
+    it('tells a tour another start takes over as unfinished, and a tour started from the end callback runs', async () => {
+        const ends: TourEnd[] = []
+        const { handle, readings } = await mount({
+            onTourEnd: (end) => {
+                ends.push(end)
+                // The app's own next step: the next tour, from the end of this one.
+                if (end.tourId === 'opening') startTour('advancing')
+            },
+        })
+        await startAndSettle(handle, 'shown')
+        await act(async () => {
+            expect(startTour('opening')).toBe(true)
+        })
+        await until(() => readings.at(-1)?.id === 'opening')
+        expect(ends).toEqual([{ tourId: 'shown', finished: false }])
+        // Start on the opening page, then Finish on its one step.
+        await act(async () => {
+            byTestId('tour-next')!.click()
+        })
+        await until(() => readings.at(-1)?.step === 1)
+        await act(async () => {
+            byTestId('tour-next')!.click()
+        })
+        await until(() => readings.at(-1)?.id === 'advancing')
+        expect(ends).toEqual([
+            { tourId: 'shown', finished: false },
+            { tourId: 'opening', finished: true },
+        ])
+        expect(bar()!.getAttribute('data-tour-id')).toBe('advancing')
+    })
+
+    it('reads no tour once the engine unmounts', async () => {
+        const { handle } = await mount()
+        await startAndSettle(handle, 'shown')
+        expect(currentRunningTour()?.id).toBe('shown')
+        act(unmounts.pop()!)
+        expect(currentRunningTour()).toBeNull()
+    })
+})
